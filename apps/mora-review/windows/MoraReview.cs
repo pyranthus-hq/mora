@@ -114,6 +114,12 @@ internal static class Program
         using (var channel = new DesktopChannel(input, output))
         {
             Check("desktop frame", ReviewForm.Bool(channel.Request(channel.Frame("status")), "enrolled") && output.Length > 4);
+            var plain = ReviewForm.DecisionRequest(channel, "keep", preview);
+            var own = ReviewForm.DecisionRequest(channel, "mine", preview);
+            Check("plain keep route has no proof action", (string)plain["op"] == "decision.keep" && !plain.ContainsKey("action") && (string)plain["canonical_revision"] == "r" && (string)plain["display_digest"] == "d");
+            Check("explicit mine uses proof challenge", (string)own["op"] == "decision.begin" && (string)own["action"] == "mine");
+            using (var form = new ReviewForm(null)) Check("owner action is never default", form.AcceptButton == null);
+
         }
         ExpectInvalid("desktop frame error", delegate {
             using (var input = DesktopResponse("{\"schema\":\"mora.review.desktop\",\"schema_version\":1,\"error\":{\"code\":\"ERR_REVIEW_UNAVAILABLE\"}}"))
@@ -248,6 +254,7 @@ internal sealed class ReviewForm : Form
     private readonly Button refresh = new Button { Text = "Refresh", AutoSize = true };
     private readonly Button enroll = new Button { Text = "Enroll Windows Hello", AutoSize = true, Enabled = false };
     private readonly Button keep = new Button { Text = "Keep", Enabled = false, Visible = false };
+    private readonly Button mine = new Button { Text = "Keep as my own words", Enabled = false, Visible = false, AutoSize = true };
     private readonly Button discard = new Button { Text = "Discard", Enabled = false, Visible = false };
     private readonly Button close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
     private readonly string fixture;
@@ -272,14 +279,15 @@ internal sealed class ReviewForm : Form
         FormClosing += delegate { lifetime.Cancel(); };
         status.AutoSize = false; status.Dock = DockStyle.Fill; status.TextAlign = System.Drawing.ContentAlignment.MiddleLeft; status.AccessibleName = "Review status";
         refresh.AccessibleName = "Refresh review queue"; queue.AccessibleName = "Agent notes waiting for review"; preview.AccessibleName = "Full bounded review preview";
-        enroll.AccessibleName = "Enroll Windows Hello"; keep.AccessibleName = "Keep reviewed note"; discard.AccessibleName = "Discard reviewed note"; close.AccessibleName = "Close review window";
+        enroll.AccessibleName = "Enroll Windows Hello"; keep.AccessibleName = "Keep reviewed note"; mine.AccessibleName = "Keep reviewed note as my own words"; discard.AccessibleName = "Discard reviewed note"; close.AccessibleName = "Close review window";
         refresh.Click += async delegate { await LoadQueueAsync(); }; queue.SelectedIndexChanged += async delegate { if (!binding) await ShowSelectedAsync(queue.SelectedItem as ReviewRow); };
         enroll.Click += async delegate { await EnrollAsync(); };
         keep.Click += async delegate { await DecideAsync("keep"); };
+        mine.Click += async delegate { await DecideAsync("mine"); };
         discard.Click += async delegate { await DecideAsync("discard"); };
         var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); top.Controls.Add(status, 0, 0); top.Controls.Add(refresh, 1, 0);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight }; actions.Controls.AddRange(new Control[] { enroll, keep, discard, close });
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight }; actions.Controls.AddRange(new Control[] { enroll, keep, mine, discard, close });
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 30)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 70)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         queue.Dock = DockStyle.Fill; preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true; preview.ScrollBars = ScrollBars.Vertical;
@@ -354,17 +362,22 @@ internal sealed class ReviewForm : Form
     {
         if (channel == null || !enrolled || busy || current == null) return;
         if (action == "discard" && MessageBox.Show(this, "Discard this note? This cannot be undone.", "Confirm discard", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
-        SetBusy(true, "Binding the displayed preview to a fresh Windows Hello prompt…");
+        if ((action == "keep" || action == "mine") && !Program.KeepEligible(current)) return;
+        SetBusy(true, action == "keep" ? "Applying the displayed preview…" : "Binding the displayed preview to a fresh Windows Hello prompt…");
         Exception failure = null;
         string outcome = null;
         try {
-            var begin = channel.Frame("decision.begin"); begin["action"] = action; begin["kind"] = current["kind"]; begin["id"] = current["id"]; begin["canonical_revision"] = current["canonical_revision"]; begin["display_digest"] = current["display_digest"];
+            var begin = DecisionRequest(channel, action, current);
+            if (action == "keep") {
+                outcome = Outcome(await ChannelAsync(begin));
+            } else {
             var started = await ChannelAsync(begin); pendingNonce = RequiredString(started, "nonce");
             if (enrolledCredentialID == null || enrolledCredentialID.Length == 0) throw new InvalidDataException("Mora did not provide the enrolled credential.");
             var assertion = WindowsHello.Assert(Handle, Decode(RequiredString(started, "challenge_bytes_b64")), enrolledCredentialID);
             var complete = channel.Frame("decision.complete"); complete["nonce"] = pendingNonce; AddProof(complete, assertion);
             var response = await ChannelAsync(complete); pendingNonce = null;
             outcome = Outcome(response);
+            }
         } catch (Exception error) { failure = error; }
         if (failure != null) {
             var recorded = await CancelIfPendingAsync(pendingNonce);
@@ -377,6 +390,15 @@ internal sealed class ReviewForm : Form
         SetBusy(false, null);
     }
 
+    internal static Dictionary<string, object> DecisionRequest(DesktopChannel channel, string action, Dictionary<string, object> preview)
+    {
+        if (action != "keep" && action != "mine" && action != "discard") throw new InvalidDataException("Unsupported decision action.");
+        var request = channel.Frame(action == "keep" ? "decision.keep" : "decision.begin");
+        if (action != "keep") request["action"] = action;
+        request["kind"] = preview["kind"]; request["id"] = preview["id"]; request["canonical_revision"] = preview["canonical_revision"]; request["display_digest"] = preview["display_digest"];
+        return request;
+    }
+
     private async Task<Dictionary<string, object>> CancelIfPendingAsync(string nonce) { if (channel == null || String.IsNullOrEmpty(nonce)) return null; try { var request = channel.Frame("cancel"); request["nonce"] = nonce; return await ChannelAsync(request); } catch (Exception) { return null; } finally { if (pendingNonce == nonce) pendingNonce = null; } }
     private async Task CancelEnrollmentAsync(string nonce) { if (channel == null || String.IsNullOrEmpty(nonce)) return; try { var request = channel.Frame("enroll.cancel"); request["nonce"] = nonce; await ChannelAsync(request); } catch (Exception) { } }
     private Task<Dictionary<string, object>> ChannelAsync(Dictionary<string, object> request) { return Task.Run(delegate { return channel.Request(request); }); }
@@ -386,7 +408,7 @@ internal sealed class ReviewForm : Form
     private static void AddProof(Dictionary<string, object> target, WindowsHello.Proof proof) { target["credential_id"] = Convert.ToBase64String(proof.CredentialID); target["client_data_json_b64"] = Convert.ToBase64String(proof.ClientDataJSON); target["authenticator_data_b64"] = Convert.ToBase64String(proof.AuthenticatorData); target["assertion_signature_der_b64"] = Convert.ToBase64String(proof.SignatureDER); }
     internal static string Outcome(Dictionary<string, object> response) { object raw; if (!response.TryGetValue("outcome", out raw)) throw new InvalidDataException("Mora returned no decision outcome."); var outcome = raw as Dictionary<string, object>; if (outcome == null) throw new InvalidDataException("Mora returned an invalid decision outcome."); object status; object lag; if (!outcome.TryGetValue("status", out status) || !(status is string) || !outcome.TryGetValue("index_visibility", out lag) || !(lag is string)) throw new InvalidDataException("Mora returned an incomplete decision outcome."); string state = (string)status; if (state != "applied" && state != "cancelled" && state != "stale") state = "unknown"; return "Decision " + state + ". Index visibility: " + lag + ". Refreshing queue…"; }
     private void SetBusy(bool value, string text) { busy = value; refresh.Enabled = !value; queue.Enabled = !value; if (text != null) status.Text = text; SetActions(); }
-    private void SetActions() { bool trusted = channel != null && !busy && WindowsHello.Available(); enroll.Visible = channel != null; enroll.Enabled = trusted && !enrolled; bool shown = trusted && enrolled && current != null; keep.Visible = shown && Program.KeepEligible(current); keep.Enabled = keep.Visible; discard.Visible = shown; discard.Enabled = shown; }
+    private void SetActions() { bool trusted = channel != null && !busy && WindowsHello.Available(); enroll.Visible = channel != null; enroll.Enabled = trusted && !enrolled; bool shown = trusted && enrolled && current != null; keep.Visible = shown && Program.KeepEligible(current); keep.Enabled = keep.Visible; mine.Visible = keep.Visible; mine.Enabled = mine.Visible; discard.Visible = shown; discard.Enabled = shown; }
 
     private async Task<string> RunMoraAsync(string[] arguments)
     {

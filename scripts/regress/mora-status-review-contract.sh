@@ -16,7 +16,7 @@ while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then shift; touch "$1"; fi; shift; do
 MOCK
 cat > "$tmp/bin/go" <<'MOCK'
 #!/bin/sh
-printf 'go %s\n' "$*" >> "$CONTRACT_LOG"
+printf 'go CGO_ENABLED=%s GOOS=%s GOARCH=%s %s\n' "${CGO_ENABLED-}" "${GOOS-}" "${GOARCH-}" "$*" >> "$CONTRACT_LOG"
 while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then shift; out=$1; fi; shift; done
 printf '#!/bin/sh\nexit 0\n' > "$out"; chmod +x "$out"
 MOCK
@@ -61,8 +61,10 @@ if bash "$root/scripts/mora-status-darwin-release.sh" "$tmp/out" 1.2.3 >"$tmp/re
 python3 - "$CONTRACT_LOG" <<'PY'
 import sys
 s=open(sys.argv[1]).read().splitlines()
-assert any('./cmd/mora-tentacles' in x for x in s)
-assert any('./cmd/mora' in x and './cmd/mora-tentacles' not in x for x in s)
+go_builds = [x for x in s if x.startswith('go ')]
+for package in ('./cmd/mora-tentacles', './cmd/mora'):
+    matches = [x for x in go_builds if x.split()[-1] == package]
+    assert len(matches) == 1 and 'CGO_ENABLED=0 GOOS=darwin GOARCH=arm64' in matches[0], matches
 signs=[x for x in s if x.startswith('codesign --force')]
 assert len(signs)==3, signs
 assert 'mora-tentacles' in signs[0] and '/MacOS/mora' in signs[1] and signs[2].endswith('Mora Status.app'), signs

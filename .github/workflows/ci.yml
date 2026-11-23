@@ -50,6 +50,11 @@ jobs:
         run: bash scripts/regress/mora-status-review-contract.sh
       - name: Native Mac review models
         run: bash apps/mora-menubar/test.sh
+      - name: Build unsigned native Mora Status app
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "$RUNNER_TEMP/mora" ./cmd/mora
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "$RUNNER_TEMP/mora-tentacles" ./cmd/mora-tentacles
+          APP_DIR="$RUNNER_TEMP/Mora Status.app" MORA_STATUS_VERSION=1.2.3 bash apps/mora-menubar/build.sh "$RUNNER_TEMP/mora-tentacles" "$RUNNER_TEMP/mora"
       - name: Mora.app release contract
         run: bash scripts/regress/app-bundle-contract.sh
       - name: Homebrew release contracts

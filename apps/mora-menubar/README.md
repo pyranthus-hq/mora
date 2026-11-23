@@ -90,6 +90,18 @@ collector, or a vault.
 ```sh
 "apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --preview
 "apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --review
+```
+
+The older Status 1.0 client uses `mora-tentacles review-act` and cannot provide
+native owner verification for confirm or proposal approval and rejection. Its
+Keep and Discard actions may be refused by current Mora authority checks; listing,
+reading, and status checks remain available. The native review window described
+above uses the trusted desktop transport and its enrolled owner-proof flow.
+
+## Checks
+
+```sh
+
 ./apps/mora-menubar/test.sh
 ```
 
