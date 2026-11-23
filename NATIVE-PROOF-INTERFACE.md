@@ -22,6 +22,7 @@ session. Every object includes `schema: "mora.review.desktop"` and
 | `enroll.begin` | — for Windows WebAuthn; Mac supplies `public_key_p256_b64`, `credential_id` | opaque `challenge_bytes_b64`, `key_id`, `nonce` |
 | `enroll.complete` | Windows: `nonce`, client data, authenticator data, credential ID; Mac: `nonce`, `signature_der_b64` | enrollment status |
 | `enroll.cancel` | `nonce` | cancellation receipt |
+| `decision.keep` | `kind`, `id`, `canonical_revision`, `display_digest` | non-owner Keep outcome for an enrolled, trusted desktop peer |
 | `decision.begin` | `action`, `kind`, `id`, `canonical_revision`, `display_digest` | opaque `challenge_bytes_b64` |
 | `decision.complete` | Windows: `nonce`, client data, authenticator data, credential ID, assertion signature; Mac: `nonce`, `signature_der_b64` | mutation outcome |
 | `cancel` | `nonce` | cancelled decision outcome |
@@ -32,6 +33,11 @@ Go derives both credential ID and public key from the returned authenticator
 data. The peer signs no rebuilt enrollment or decision byte strings. The
 production Windows adapter must use this schema over Go-created private handles;
 it must not authenticate a claimed parent PID, package, signer, path, or key.
+
+The `mine` signed action requires fresh owner proof and confers owner attribution.
+Plain `decision.keep` does not sign or confer that attribution; it rechecks the
+complete displayed receipt. A signed legacy `keep` likewise does not confer it.
+Discard and resource decisions retain their signed authority.
 
 ## Platform proof envelope
 

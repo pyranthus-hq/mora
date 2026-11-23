@@ -100,9 +100,14 @@ struct NativeReviewClient {
     }
 
     func decide(_ action: String, preview: ReviewPreview, status: OwnerProofStatus) throws -> OwnerProofResponse.Outcome {
+        if action == "keep" {
+            let response = try call(OwnerProofRequest(op: "decision.keep", kind: preview.kind, id: preview.id, canonicalRevision: preview.canonicalRevision, displayDigest: preview.displayDigest))
+            guard let outcome = response.outcome else { throw OwnerProofError.invalidResponse }
+            return outcome
+        }
         let begin = try call(OwnerProofRequest(op: "decision.begin", kind: preview.kind, id: preview.id, action: action, canonicalRevision: preview.canonicalRevision, displayDigest: preview.displayDigest))
         guard let encoded = begin.challengeBytesB64, let bytes = Data(base64Encoded: encoded) else { throw OwnerProofError.invalidResponse }
-        let label = action == "keep" ? "Keep" : "Discard"
+        let label = action == "mine" ? "Keep as my own words" : "Discard"
         guard let nonce = begin.nonce else { throw OwnerProofError.invalidResponse }
         let complete: OwnerProofResponse
         do {

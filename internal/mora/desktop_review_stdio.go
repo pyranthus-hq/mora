@@ -281,6 +281,19 @@ func handleDesktopReviewFrame(ctx context.Context, cfg Config, authority *deskto
 		}
 		enrolled, readOnly := true, false
 		return desktopReviewFrameResponse{Enrolled: &enrolled, ReadOnly: &readOnly}
+	case "decision.keep":
+		// Only the authenticated desktop transport may use this unsigned action.
+		if _, trusted := verifier.peerTrusted(); !trusted {
+			return desktopReviewFrameFailure("ERR_OWNER_VERIFICATION_UNAVAILABLE", "desktop peer is unavailable")
+		}
+		if _, _, enrolled := verifier.TrustedIdentity(); !enrolled {
+			return desktopReviewFrameFailure("ERR_OWNER_VERIFICATION_UNAVAILABLE", "desktop is read-only")
+		}
+		out, err := authority.keepPlain(ctx, request.Kind, request.ID, request.CanonicalRevision, request.DisplayDigest)
+		if err != nil {
+			return desktopReviewFrameFailure(desktopReviewErrorCode(err), "desktop decision was not accepted")
+		}
+		return desktopReviewFrameResponse{Outcome: &out}
 	case "decision.begin":
 		var challenge desktopReviewChallenge
 		var err error

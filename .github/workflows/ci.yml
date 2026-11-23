@@ -46,6 +46,8 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      - name: Mora Status release contract
+        run: bash scripts/regress/mora-status-review-contract.sh
       - name: Native Mac review models
         run: bash apps/mora-menubar/test.sh
       - name: Mora.app release contract

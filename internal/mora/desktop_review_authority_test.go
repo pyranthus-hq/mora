@@ -90,9 +90,9 @@ func TestDesktopReviewAuthorityAppliesSavedAndHeldActions(t *testing.T) {
 		name, kind string
 		action     desktopReviewAction
 	}{
-		{"keep saved", reviewKindSaved, desktopReviewKeep},
+		{"keep saved", reviewKindSaved, desktopReviewMine},
 		{"discard saved", reviewKindSaved, desktopReviewDiscard},
-		{"keep held", reviewKindHeld, desktopReviewKeep},
+		{"keep held", reviewKindHeld, desktopReviewMine},
 		{"discard held", reviewKindHeld, desktopReviewDiscard},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestDesktopReviewAuthorityAppliesSavedAndHeldActions(t *testing.T) {
 				t.Fatalf("complete = %+v, %v", out, err)
 			}
 			switch tc.kind + "/" + string(tc.action) {
-			case "saved/keep":
+			case "saved/mine":
 				m, err := findMemory(cfg, id)
 				if err != nil || memory.IsTentative(m) || !memory.IsOwnerConfirmed(m) || !strings.Contains(strings.Join(m.Tags, ","), memory.OwnerConfirmedTagPrefix+memory.OwnerConfirmedDigest(m)) {
 					t.Fatalf("kept saved owner confirmation = %+v, %v", m, err)
@@ -117,7 +117,7 @@ func TestDesktopReviewAuthorityAppliesSavedAndHeldActions(t *testing.T) {
 				if _, err := findMemory(cfg, id); err == nil {
 					t.Fatal("discarded saved note remains")
 				}
-			case "held/keep":
+			case "held/mine":
 				d, err := readMCPProposalDecision(cfg, id)
 				if err != nil || d == nil || d.Status != "approved" {
 					t.Fatalf("decision = %+v, %v", d, err)
@@ -253,7 +253,7 @@ func TestDesktopReviewAuthorityRefusesWithoutTrustedVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newDesktopReviewAuthority(cfg, nil).begin(desktopReviewKeep, reviewKindSaved, id, p.CanonicalRevision, p.DisplayDigest); !errors.Is(err, errDesktopReviewProofUnavailable) {
+	if _, err := newDesktopReviewAuthority(cfg, nil).begin(desktopReviewMine, reviewKindSaved, id, p.CanonicalRevision, p.DisplayDigest); !errors.Is(err, errDesktopReviewProofUnavailable) {
 		t.Fatalf("begin without verifier = %v", err)
 	}
 	if !reviewTentative(t, cfg, id) {
@@ -280,7 +280,7 @@ func TestDesktopReviewAuthorityRefusesWrongActionAndCompetingDecision(t *testing
 	if _, err := a.begin("wrong", reviewKindSaved, id, p.CanonicalRevision, p.DisplayDigest); err == nil {
 		t.Fatal("invalid action issued a challenge")
 	}
-	first := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+	first := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
 	second := desktopChallenge(t, a, desktopReviewDiscard, reviewKindSaved, id)
 	if _, err := a.complete(testCtx(t), first.Nonce, verifier.proof(t, first), false); err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestDesktopReviewAuthorityRefusesChangedAndIncompletePreviews(t *testing.T)
 	cfg := reviewSetup(t)
 	id := reviewSaved(t, "Stale desktop preview")
 	a, verifier := desktopAuthority(t, cfg)
-	c := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+	c := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
 	m, err := findMemory(cfg, id)
 	if err != nil {
 		t.Fatal(err)
@@ -330,7 +330,7 @@ func TestDesktopReviewAuthorityRefusesChangedAndIncompletePreviews(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.begin(desktopReviewKeep, reviewKindSaved, incomplete, p.CanonicalRevision, p.DisplayDigest); err == nil || !strings.Contains(err.Error(), "incomplete") {
+	if _, err := a.begin(desktopReviewMine, reviewKindSaved, incomplete, p.CanonicalRevision, p.DisplayDigest); err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("incomplete keep = %v", err)
 	}
 	if !reviewTentative(t, cfg, incomplete) {
@@ -377,7 +377,7 @@ func TestDesktopReviewAuthorityBindsEverySignedFieldAndIssuedDigest(t *testing.T
 	cfg := reviewSetup(t)
 	id := reviewSaved(t, "Bound desktop preview")
 	a, verifier := desktopAuthority(t, cfg)
-	c := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+	c := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
 
 	for _, tc := range []struct {
 		name   string
@@ -434,7 +434,7 @@ func TestDesktopReviewAuthorityFinalReceiptFailureIsIndeterminateAndNeverReappli
 	cfg := reviewSetup(t)
 	id := reviewSaved(t, "Receipt failure desktop preview")
 	a, verifier := desktopAuthority(t, cfg)
-	c := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+	c := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
 	writeChallenge := a.writeChallenge
 	a.writeChallenge = func(path string, state desktopReviewChallenge) error {
 		if state.State == "applied" {
@@ -462,7 +462,7 @@ func TestDesktopReviewAuthorityConcurrentKeepDiscardHasOneWinner(t *testing.T) {
 				id = reviewHeld(t, "Concurrent held desktop preview")
 			}
 			a, verifier := desktopAuthority(t, cfg)
-			keep := desktopChallenge(t, a, desktopReviewKeep, tc.kind, id)
+			keep := desktopChallenge(t, a, desktopReviewMine, tc.kind, id)
 			discard := desktopChallenge(t, a, desktopReviewDiscard, tc.kind, id)
 			start := make(chan struct{})
 			results := make(chan desktopReviewOutcome, 2)
@@ -552,7 +552,7 @@ func TestDesktopReviewAuthoritySerializesWithPublicMemoryMutations(t *testing.T)
 			cfg := reviewSetup(t)
 			id := reviewSaved(t, "Desktop versus public "+tc.name)
 			a, verifier := desktopAuthority(t, cfg)
-			challenge := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+			challenge := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
 			start := make(chan struct{})
 			var desktop desktopReviewOutcome
 			var desktopErr, publicErr error
@@ -600,11 +600,11 @@ func TestDesktopReviewAuthorityRecordsStaleWhenPublicMutationWinsBeforeKernel(t 
 		action desktopReviewAction
 		mutate func(context.Context, Config, string) error
 	}{
-		{"confirm", desktopReviewKeep, func(ctx context.Context, cfg Config, id string) error {
+		{"confirm", desktopReviewMine, func(ctx context.Context, cfg Config, id string) error {
 			_, _, err := confirmMemory(ctx, cfg, id, "", "", io.Discard)
 			return err
 		}},
-		{"cli delete", desktopReviewKeep, func(ctx context.Context, cfg Config, id string) error {
+		{"cli delete", desktopReviewMine, func(ctx context.Context, cfg Config, id string) error {
 			m, err := findMemory(cfg, id)
 			if err != nil {
 				return err
@@ -657,5 +657,76 @@ func TestReviewDesktopStatusIsReadOnly(t *testing.T) {
 	}
 	if _, err := runErr(t, "review", "desktop"); err == nil || !strings.Contains(err.Error(), "usage: mora review desktop --json") {
 		t.Fatalf("desktop status refusal = %v", err)
+	}
+}
+
+func TestDesktopReviewPlainKeepDoesNotPromote(t *testing.T) {
+	for _, kind := range []string{reviewKindSaved, reviewKindHeld} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := reviewSetup(t)
+			id := reviewSaved(t, "plain saved")
+			if kind == reviewKindHeld {
+				id = reviewHeld(t, "plain held")
+			}
+			a, _ := desktopAuthority(t, cfg)
+			p, err := loadDesktopReviewPreview(cfg, kind, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale, err := a.keepPlain(testCtx(t), kind, id, p.CanonicalRevision, "wrong")
+			if err != nil || !desktopReviewNotApplied(stale) {
+				t.Fatalf("stale: %+v %v", stale, err)
+			}
+			out, err := a.keepPlain(testCtx(t), kind, id, p.CanonicalRevision, p.DisplayDigest)
+			if err != nil || !desktopReviewApplied(out) {
+				t.Fatalf("keep: %+v %v", out, err)
+			}
+			if kind == reviewKindHeld {
+				d, e := readMCPProposalDecision(cfg, id)
+				if e != nil || d == nil {
+					t.Fatalf("decision: %+v %v", d, e)
+				}
+				id = d.MemoryID
+			}
+			m, err := findMemory(cfg, id)
+			if err != nil || memory.IsOwnerConfirmed(m) {
+				t.Fatalf("plain keep promoted: %+v %v", m, err)
+			}
+		})
+	}
+}
+
+func TestDesktopReviewMineRejectsKeepSignatureSubstitution(t *testing.T) {
+	cfg := reviewSetup(t)
+	id := reviewSaved(t, "action substitution")
+	a, verifier := desktopAuthority(t, cfg)
+	mine := desktopChallenge(t, a, desktopReviewMine, reviewKindSaved, id)
+	keep := desktopChallenge(t, a, desktopReviewKeep, reviewKindSaved, id)
+	if _, err := a.complete(testCtx(t), mine.Nonce, verifier.proof(t, keep), false); !errors.Is(err, errDesktopReviewProofUnavailable) {
+		t.Fatalf("substitution accepted: %v", err)
+	}
+	m, err := findMemory(cfg, id)
+	if err != nil || memory.IsOwnerConfirmed(m) || !memory.IsTentative(m) {
+		t.Fatalf("substitution changed note: %+v %v", m, err)
+	}
+}
+
+func TestDesktopReviewPlainKeepRejectsUnknownAndReadOnlyPeers(t *testing.T) {
+	for _, peer := range []nativeOwnerTestPeer{{value: "unknown", trusted: false}, {value: "unenrolled", trusted: true}} {
+		cfg := reviewSetup(t)
+		id := reviewSaved(t, "peer gate")
+		preview, err := loadDesktopReviewPreview(cfg, reviewKindSaved, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifier := newNativeOwnerVerifierForPeer(cfg, peer)
+		response := handleDesktopReviewFrame(testCtx(t), cfg, newDesktopReviewAuthority(cfg, verifier), verifier, desktopReviewFrame{Op: "decision.keep", Kind: reviewKindSaved, ID: id, CanonicalRevision: preview.CanonicalRevision, DisplayDigest: preview.DisplayDigest})
+		if response.Error == nil {
+			t.Fatal("untrusted or read-only peer was accepted")
+		}
+		m, err := findMemory(cfg, id)
+		if err != nil || !memory.IsTentative(m) || memory.IsOwnerConfirmed(m) {
+			t.Fatalf("peer changed note: %+v %v", m, err)
+		}
 	}
 }

@@ -14,4 +14,8 @@ grep -Fq '.frame(width: 320)' Sources/MoraStatusApp.swift
 grep -Fq '["review", "desktop", "--stdio"]' Sources/OwnerProof.swift
 grep -Fq 'touchIDAuthenticationAllowableReuseDuration = 0' Sources/OwnerProof.swift
 grep -Fq 'kSecAttrTokenIDSecureEnclave' Sources/OwnerProof.swift
+grep -Fq 'Button("Keep as my own words")' Sources/ReviewWindow.swift
+! grep -E 'keyboardShortcut|defaultAction' Sources/ReviewWindow.swift
+grep -Fq 'if action == "keep" {' Sources/OwnerProof.swift
+grep -Fq 'op: "decision.keep"' Sources/OwnerProof.swift
 echo "Compact collapsed panel checks passed"

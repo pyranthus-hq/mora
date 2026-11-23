@@ -62,14 +62,14 @@ func (a *desktopReviewAuthority) begin(action desktopReviewAction, kind, id, rev
 	if !trusted || installationID == "" || keyID == "" {
 		return desktopReviewChallenge{}, errDesktopReviewProofUnavailable
 	}
-	if action != desktopReviewKeep && action != desktopReviewDiscard {
+	if action != desktopReviewMine && action != desktopReviewKeep && action != desktopReviewDiscard {
 		return desktopReviewChallenge{}, errors.New("invalid desktop review action")
 	}
 	preview, err := loadDesktopReviewPreview(a.cfg, kind, id)
 	if err != nil || preview.CanonicalRevision != revision || preview.DisplayDigest != digest {
 		return desktopReviewChallenge{}, errDesktopReviewUnavailable
 	}
-	if action == desktopReviewKeep && !preview.Complete {
+	if (action == desktopReviewMine || action == desktopReviewKeep) && !preview.Complete {
 		return desktopReviewChallenge{}, errors.New("cannot keep an incomplete desktop review preview")
 	}
 	var random [32]byte
@@ -101,6 +101,49 @@ func (a *desktopReviewAuthority) begin(action desktopReviewAction, kind, id, rev
 		return desktopReviewChallenge{}, err
 	}
 	return c, nil
+}
+
+// keepPlain applies only the displayed complete revision without owner attribution.
+func (a *desktopReviewAuthority) keepPlain(ctx context.Context, kind, id, revision, digest string) (out desktopReviewOutcome, err error) {
+	if kind != reviewKindSaved && kind != reviewKindHeld {
+		return out, errDesktopReviewUnavailable
+	}
+	err = leasefile.WithGuard(desktopReviewItemLockPath(a.cfg, kind, id), func() error {
+		preview, e := loadDesktopReviewPreview(a.cfg, kind, id)
+		if e != nil || !preview.Complete || preview.CanonicalRevision != revision || preview.DisplayDigest != digest {
+			out = desktopReviewStaleOutcome()
+			return nil
+		}
+		if kind == reviewKindSaved {
+			note, e := loadDesktopSavedReviewNote(a.cfg, id)
+			if e != nil || note.SHA != revision || note.Scope != preview.Scope {
+				out = desktopReviewStaleOutcome()
+				return nil
+			}
+			_, _, e = confirmMemory(ctx, a.cfg, id, note.SHA, "", io.Discard)
+			if e != nil {
+				if desktopReviewIsStale(e) {
+					out = desktopReviewStaleOutcome()
+				} else {
+					out = desktopReviewIndeterminateOutcome()
+				}
+				return nil
+			}
+		} else {
+			_, e = decideMCPWriteProposalVia(ctx, a.cfg, id, "approve", "", revision)
+			if e != nil {
+				if desktopReviewIsStale(e) {
+					out = desktopReviewStaleOutcome()
+				} else {
+					out = desktopReviewIndeterminateOutcome()
+				}
+				return nil
+			}
+		}
+		out = desktopReviewOutcome{Status: "applied", Applied: desktopReviewBool(true), IndexVisibility: "not_checked"}
+		return nil
+	})
+	return out, err
 }
 
 // beginProjectRule is intentionally separate from generic review. It resolves
@@ -274,7 +317,7 @@ func (a *desktopReviewAuthority) complete(ctx context.Context, nonce string, pro
 			}
 			preview, previewErr := loadDesktopReviewPreview(a.cfg, c.Kind, c.ID)
 			if previewErr != nil || preview.Scope != c.Scope || preview.CanonicalRevision != c.CanonicalRevision || preview.DisplayDigest != c.DisplayDigest ||
-				(c.Action == desktopReviewKeep && !preview.Complete) {
+				((c.Action == desktopReviewMine || c.Action == desktopReviewKeep) && !preview.Complete) {
 				out = desktopReviewStaleOutcome()
 				return nil
 			}
@@ -296,8 +339,12 @@ func (a *desktopReviewAuthority) complete(ctx context.Context, nonce string, pro
 					out = desktopReviewStaleOutcome()
 					return nil
 				}
-				if c.Action == desktopReviewKeep {
-					_, _, err = confirmMemory(ctx, a.cfg, c.ID, note.SHA, note.Confirm, io.Discard)
+				if c.Action == desktopReviewMine || c.Action == desktopReviewKeep {
+					ownerDigest := ""
+					if c.Action == desktopReviewMine {
+						ownerDigest = note.Confirm
+					}
+					_, _, err = confirmMemory(ctx, a.cfg, c.ID, note.SHA, ownerDigest, io.Discard)
 				} else {
 					m, findErr := findMemory(a.cfg, c.ID)
 					if findErr != nil {
@@ -317,7 +364,7 @@ func (a *desktopReviewAuthority) complete(ctx context.Context, nonce string, pro
 					verb = "reject"
 				}
 				opts := []createOption(nil)
-				if c.Action == desktopReviewKeep {
+				if c.Action == desktopReviewMine {
 					opts = []createOption{withOwnerConfirmed()}
 				}
 				_, err = decideMCPWriteProposalVia(ctx, a.cfg, c.ID, verb, "", c.CanonicalRevision, opts...)
