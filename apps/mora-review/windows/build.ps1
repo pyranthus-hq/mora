@@ -9,7 +9,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Compile failed with exit code $LASTEXITCODE." }
     $stdout = Join-Path $PSScriptRoot 'MoraReview-self-test.stdout.log'
     $stderr = Join-Path $PSScriptRoot 'MoraReview-self-test.stderr.log'
-    $test = Start-Process -FilePath (Join-Path $PSScriptRoot 'MoraReview.exe') -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    if ($test.ExitCode -ne 0) { throw "Self-test failed with exit code $($test.ExitCode). See $stdout and $stderr." }
-    if (!(Select-String -LiteralPath $stdout -SimpleMatch 'PASS:' -Quiet)) { throw "Self-test emitted no pass receipt. See $stdout." }
+    $test = Start-Process -FilePath (Join-Path $PSScriptRoot 'MoraReview.exe') -ArgumentList '--self-test' -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $null = $test.Handle
+    try {
+        if (!$test.WaitForExit(60000)) {
+            $test.Kill()
+            if (!$test.WaitForExit(5000)) { throw 'Self-test did not exit within 5 seconds after termination.' }
+            throw 'Self-test timed out after 60 seconds.'
+        }
+        $test.WaitForExit()
+        if ($test.ExitCode -ne 0) { throw "Self-test failed with exit code $($test.ExitCode)." }
+        if (!(Select-String -LiteralPath $stdout -SimpleMatch 'PASS:' -Quiet)) { throw 'Self-test emitted no pass receipt.' }
+    } catch {
+        foreach ($log in @($stdout, $stderr)) {
+            if (Test-Path -LiteralPath $log) { Write-Host "Self-test output ($log):"; Get-Content -LiteralPath $log | Write-Host }
+        }
+        throw
+    }
 } finally { Pop-Location }
