@@ -107,7 +107,8 @@ let reviewListJSON = #"{"schema":"mora.review","schema_version":1,"notes":[{"id"
 let reviewList = try JSONDecoder().decode(ReviewListReceipt.self, from: Data(reviewListJSON.utf8))
 let validatedRows = try reviewList.validated()
 check(validatedRows.count == 2, "canonical review queue decoded")
-check(reviewList.notes[0].summary == "Saved · global · insight", "queue fields remain plain text")
+check(reviewList.notes[1].summary.contains("Waiting for approval"), "held note remains distinguishable")
+check(reviewList.notes[0].summary == "Saved, awaiting review · global · insight", "queue fields remain plain text")
 let unsupportedList = try JSONDecoder().decode(ReviewListReceipt.self, from: Data(#"{"schema":"mora.review","schema_version":2,"notes":[]}"#.utf8))
 do { _ = try unsupportedList.validated(); check(false, "unsupported queue version is rejected") } catch { }
 check((try? JSONDecoder().decode(ReviewListReceipt.self, from: Data(#"{"schema":"mora.review","schema_version":1,"notes":null}"#.utf8))) == nil, "null queue is malformed")
@@ -118,6 +119,26 @@ let previewJSON = #"{"schema":"mora.review.preview","schema_version":1,"preview"
 let preview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(previewJSON.utf8))
 let validatedPreview = try preview.validated(for: reviewList.notes[0])
 check(validatedPreview.id == "mem_1", "canonical full preview decoded")
+check(validatedPreview.reviewExplanation.contains("already saved as tentative"), "saved note state explained")
+check(validatedPreview.authorExplanation.contains("Written by an agent"), "authored provenance explained")
+let heldJSON = previewJSON.replacingOccurrences(of: "\"kind\":\"saved\"", with: "\"kind\":\"held\"")
+let heldPreview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(heldJSON.utf8)).preview
+check(heldPreview.reviewExplanation.contains("waiting for approval") && heldPreview.reviewExplanation.contains("rejects the proposal"), "held decision explained")
+check(validatedPreview.reviewExplanation.contains("without claiming you wrote it"), "ordinary keep does not claim authorship")
+for kind in ["saved", "held"] {
+    let keep = ReviewPresentation.applied(action: "keep", kind: kind)
+    let mine = ReviewPresentation.applied(action: "mine", kind: kind)
+    let discard = ReviewPresentation.applied(action: "discard", kind: kind)
+    check(mine.contains("your own words") && !keep.contains("your own words"), "keep and owner attribution result differ")
+    check(discard.contains(kind == "saved" ? "removed" : "rejected"), "discard result matches note kind")
+    check(ReviewPresentation.confirmation(action: "discard", kind: kind).contains(kind == "saved" ? "Remove" : "Reject"), "discard dialog explains effect")
+    check(ReviewPresentation.confirmation(action: "mine", kind: kind).contains("authenticate"), "owner proof described")
+    check(ReviewPresentation.confirmation(action: "keep", kind: kind).contains(kind == "saved" ? "tentative" : "save"), "keep dialog explains effect")
+}
+check(ReviewPresentation.searchVisibility("not_checked") == "Search status was not checked.", "unchecked search does not claim visibility")
+let externalJSON = previewJSON.replacingOccurrences(of: "\"provenance\":\"authored\"", with: "\"provenance\":\"evidence\"")
+let externalPreview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(externalJSON.utf8)).preview
+check(!externalPreview.reviewExplanation.contains("agent") && externalPreview.authorExplanation.contains("evidence"), "non-authored source is not attributed to an agent")
 check(validatedPreview.canonicalRevision == "revision" && validatedPreview.displayDigest == "digest", "displayed preview keeps the Go-bound revision and digest")
 check(preview.preview.details.isEmpty, "omitted details decode as an empty list")
 check(preview.preview.incompleteness == ["redacted values", "omitted arguments"], "incomplete preview remains ineligible for Keep")
