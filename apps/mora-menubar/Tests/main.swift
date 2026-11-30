@@ -121,12 +121,27 @@ check(validatedPreview.id == "mem_1", "canonical full preview decoded")
 check(validatedPreview.canonicalRevision == "revision" && validatedPreview.displayDigest == "digest", "displayed preview keeps the Go-bound revision and digest")
 check(preview.preview.details.isEmpty, "omitted details decode as an empty list")
 check(preview.preview.incompleteness == ["redacted values", "omitted arguments"], "incomplete preview remains ineligible for Keep")
+let completeJSON = previewJSON.replacingOccurrences(of: "\"complete\":false", with: "\"complete\":true")
+    .replacingOccurrences(of: "\"redacted\":true", with: "\"redacted\":false")
+    .replacingOccurrences(of: "\"omitted_arguments\":true", with: "\"omitted_arguments\":false")
+let completePreview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(completeJSON.utf8)).preview
+check(completePreview.isKeepEligible, "complete preview permits Keep")
+for flag in ["redacted", "truncated", "escaped", "omitted_arguments"] {
+    let flagged = completeJSON.replacingOccurrences(of: "\"\(flag)\":false", with: "\"\(flag)\":true")
+    let receipt = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(flagged.utf8))
+    check(!receipt.preview.isKeepEligible && !receipt.preview.incompleteness.isEmpty, "\(flag) independently blocks Keep")
+}
+let incompleteOnly = completeJSON.replacingOccurrences(of: "\"complete\":true", with: "\"complete\":false")
+let incompleteReceipt = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(incompleteOnly.utf8))
+check(!incompleteReceipt.preview.isKeepEligible && incompleteReceipt.preview.incompleteness == ["Mora marked this preview incomplete"], "incomplete without flags blocks Keep")
 let unsupportedPreview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(#"{"schema":"wrong","schema_version":1,"preview":{"id":"mem_1","kind":"saved","title":"x","text":"x","scope":"global","type":"fact","source":"mcp","provenance":"authored","state":"tentative","details":[],"complete":true,"redacted":false,"truncated":false,"escaped":false,"omitted_arguments":false,"canonical_revision":"r","display_digest":"d"}}"#.utf8))
 do { _ = try unsupportedPreview.validated(for: reviewList.notes[0]); check(false, "wrong preview schema is rejected") } catch { }
 var selection = ReviewSelectionState()
 let queueOne = selection.beginRefresh()
 check(selection.acceptQueue(reviewList.notes, generation: queueOne), "current queue is accepted")
+check(selection.beginSelection(optionRow.notes[0]) == nil, "row outside current queue cannot be selected")
 let firstSelection = selection.beginSelection(reviewList.notes[0])!
+check(selection.acceptsPreview(completePreview, row: reviewList.notes[0], queue: firstSelection.queue, selection: firstSelection.selection), "current selection accepts matching preview")
 let queueTwo = selection.beginRefresh()
 check(!selection.acceptQueue(reviewList.notes, generation: queueOne), "stale queue is dropped")
 check(!selection.acceptsPreview(preview.preview, row: reviewList.notes[0], queue: firstSelection.queue, selection: firstSelection.selection), "late preview cannot reappear after refresh")
@@ -134,3 +149,12 @@ check(selection.acceptQueue(reviewList.notes, generation: queueTwo), "fresh queu
 let secondSelection = selection.beginSelection(reviewList.notes[1])!
 check(!selection.acceptsPreview(preview.preview, row: reviewList.notes[0], queue: secondSelection.queue, selection: secondSelection.selection), "different current selection rejects old preview")
 print("Review receipt checks passed")
+let settings = UserDefaults(suiteName: "mora-status-tests-\(UUID().uuidString)")!
+check(collectorEnvironment(["MORA_VAULT": "/keep"], defaults: settings)["MORA_VAULT"] == "/keep", "no setting keeps the environment")
+settings.set("relative/vault", forKey: "vault")
+settings.set(" /opt/homebrew/bin/mora ", forKey: "moraBin")
+let env = collectorEnvironment(["HOME": "/Users/x"], defaults: settings)
+check(env["MORA_VAULT"] == nil && env["MORA_BIN"] == "/opt/homebrew/bin/mora" && env["HOME"] == "/Users/x", "only absolute settings pass, trimmed")
+settings.set("/Users/x/vault", forKey: "vault")
+check(collectorEnvironment([:], defaults: settings)["MORA_VAULT"] == "/Users/x/vault", "vault setting reaches the collector")
+print("Collector settings checks passed")

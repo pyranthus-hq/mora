@@ -12,6 +12,7 @@ type desktopReviewAction string
 
 const (
 	desktopReviewKeep     desktopReviewAction = "keep"
+	desktopReviewMine     desktopReviewAction = "mine"
 	desktopReviewDiscard  desktopReviewAction = "discard"
 	desktopReviewActivate desktopReviewAction = "activate"
 	desktopReviewRetire   desktopReviewAction = "retire"
@@ -59,7 +60,7 @@ func (c desktopReviewChallenge) bytes() ([]byte, error) {
 		if (c.Action != desktopReviewActivate && c.Action != desktopReviewRetire) || c.Client != "codex" || c.ProjectRoot == "" || c.LoaderRelPath == "" || c.SourceMemoryID == "" {
 			return nil, errors.New("invalid project rule desktop review challenge")
 		}
-	} else if c.Action != desktopReviewKeep && c.Action != desktopReviewDiscard {
+	} else if c.Action != desktopReviewMine && c.Action != desktopReviewKeep && c.Action != desktopReviewDiscard {
 		return nil, errors.New("invalid desktop review action")
 	}
 	var out bytes.Buffer

@@ -13,13 +13,7 @@ a refresh fails.
 
 The Status entry always offers a separate read-only review window, even when
 the collector has not reported a pending count. That window uses the bundled `mora` binary
-and only these public commands:
-
-```sh
-mora review --list --json
-mora review --show saved ID --json
-mora review --show held ID --json
-```
+over its private trusted desktop review transport.
 
 It renders the bounded canonical preview as plain text, including the canonical
 revision and display digest. The window distinguishes an empty queue, loading,
@@ -31,8 +25,7 @@ An ad-hoc build remains read-only: Go verifies the running immediate parent with
 the pinned Developer ID requirement and rejects unsigned or wrong-identity apps.
 In a future released, signed `com.pyranthus.mora-status` bundle, **Enable desktop
 approvals** creates a permanent Secure Enclave P-256 key protected with fresh
-user presence. Keep and Discard send only the Go-issued opaque challenge to that
-key after the window has rendered the canonical preview. The Go core independently
+user presence. Plain Keep applies the complete displayed revision without owner attribution or signing. **Keep as my own words** and Discard send the Go-issued opaque challenge to that key after the window has rendered the canonical preview. The Go core independently
 checks the resulting DER proof, expiry, replay ledger, and a fresh preview before
 using its existing mutation kernel. A redacted, truncated, escaped, or
 omitted-argument preview still omits Keep. No UI or fixture path invokes
@@ -51,6 +44,40 @@ install or launch the app.
 Or set `MORA_TENTACLES` and `MORA_BINARY`. The bundle is written to
 `apps/mora-menubar/build/Mora Status.app` by default and contains both binaries
 plus the clearly labelled synthetic preview fixture.
+Set `MORA_STATUS_VERSION=X.Y.Z` for the bundle version (default `0.0.0`).
+
+## Install
+
+Signed releases are for Apple silicon Macs with macOS 13 or later:
+
+```sh
+brew install --cask pyranthus-hq/tap/mora-status
+```
+
+The release lane is `scripts/mora-status-darwin-release.sh`, run by the
+`Mora Status release` workflow. It builds the collector and the app, signs the
+nested collector and Mora executable and then the bundle with Mora's Developer ID (team
+VS8M5VJBZ5, hardened runtime, secure timestamp), notarizes, staples, checks
+Gatekeeper on the final zip, and writes `checksums-status.txt` (cosign-signed in
+CI). A manual run gives a signed test zip as a workflow artifact; a
+`mora-status-vX.Y.Z` tag also creates a draft release that is never marked
+latest. The asset is `mora-status_<version>_arm64.zip`, a name that the old
+`mora upgrade` matcher and the Mora.app updater both ignore. The Cask comes from
+`go run ./cmd/gencask --app status`.
+
+## Finding mora
+
+An app opened from Finder has no shell `PATH`. The collector runs the first
+`mora` it finds in this order: `MORA_BIN`, `~/.local/bin/mora`,
+`/opt/homebrew/bin/mora`, `/usr/local/bin/mora`,
+`/Applications/Mora.app/Contents/MacOS/mora`, then
+`~/Applications/Mora.app/Contents/MacOS/mora`. Two optional settings take
+absolute paths; anything else is ignored:
+
+```sh
+defaults write com.pyranthus.mora-status moraBin /path/to/mora   # sets MORA_BIN
+defaults write com.pyranthus.mora-status vault /path/to/vault    # sets MORA_VAULT
+```
 
 Open the bundle to run it as a menu-bar utility. The collector is stopped after
 30 seconds; the Details view retains its latest raw response or error.
@@ -63,6 +90,18 @@ collector, or a vault.
 ```sh
 "apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --preview
 "apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --review
+```
+
+The older Status 1.0 client uses `mora-tentacles review-act` and cannot provide
+native owner verification for confirm or proposal approval and rejection. Its
+Keep and Discard actions may be refused by current Mora authority checks; listing,
+reading, and status checks remain available. The native review window described
+above uses the trusted desktop transport and its enrolled owner-proof flow.
+
+## Checks
+
+```sh
+
 ./apps/mora-menubar/test.sh
 ```
 

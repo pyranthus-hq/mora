@@ -8,6 +8,8 @@ COLLECTOR="${MORA_TENTACLES:-}"
 MORA_BINARY="${MORA_BINARY:-}"
 [ "$#" -ge 1 ] && COLLECTOR="$1"
 [ "$#" -ge 2 ] && MORA_BINARY="$2"
+VERSION="${MORA_STATUS_VERSION:-0.0.0}"
+case "$VERSION" in *[!0-9.]*|"") echo "MORA_STATUS_VERSION must be numeric, like 1.0.0" >&2; exit 2 ;; esac
 if [ -z "$COLLECTOR" ] || [ ! -x "$COLLECTOR" ]; then
   echo "Usage: $0 /path/to/mora-tentacles /path/to/mora (or set MORA_TENTACLES and MORA_BINARY)" >&2
   exit 2
@@ -29,7 +31,7 @@ swiftc -O -target arm64-apple-macos13.0 -framework SwiftUI -framework AppKit \
 cp "$COLLECTOR" "$APP_DIR/Contents/MacOS/mora-tentacles"
 cp "$MORA_BINARY" "$APP_DIR/Contents/MacOS/mora"
 cp apps/mora-menubar/Fixtures/ReviewPreviewFixture.json "$APP_DIR/Contents/Resources/ReviewPreviewFixture.json"
-cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -41,6 +43,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundleExecutable</key><string>Mora Status</string>
   <key>CFBundleIconFile</key><string>Mora</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
 </dict></plist>
 PLIST
 echo "Built $APP_DIR"

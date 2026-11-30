@@ -126,7 +126,7 @@ final class ReviewModel: ObservableObject {
 
     func decide(_ action: String, preview: ReviewPreview) async {
         guard !previewMode, !applying, let status = ownerStatus, status.enrolled, !status.readOnly else { return }
-        if action == "keep" && !preview.isKeepEligible { return }
+        if (action == "keep" || action == "mine") && !preview.isKeepEligible { return }
         decisionResult = ""
         indexVisibilityResult = ""
         applying = true; defer { applying = false }
@@ -205,7 +205,7 @@ struct ReviewView: View {
                     .disabled(model.loadingQueue || model.loadingPreview || model.applying)
                     .accessibilityLabel("Refresh review queue")
             }
-            Text("This window renders Mora’s bounded canonical receipts. Keep and Discard require a fresh native owner proof bound to the preview shown here.")
+            Text("This window renders Mora’s bounded canonical receipts. Keep uses the displayed preview. Keep as my own words and Discard require a fresh native owner proof.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.decisionResult.isEmpty { Text(verbatim: model.decisionResult).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true) }
             if !model.indexVisibilityResult.isEmpty { Text(verbatim: model.indexVisibilityResult).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -226,12 +226,12 @@ struct ReviewView: View {
         .frame(minWidth: 400, minHeight: 360)
         .onExitCommand { ReviewWindowController.shared.close() }
         .confirmationDialog("Confirm review decision", isPresented: Binding(get: { confirmationAction != nil }, set: { if !$0 { confirmationAction = nil; confirmationPreview = nil } })) {
-            Button(confirmationAction == "keep" ? "Keep" : "Discard", role: confirmationAction == "discard" ? .destructive : nil) {
+            Button(confirmationAction == "mine" ? "Keep as my own words" : (confirmationAction == "keep" ? "Keep" : "Discard"), role: confirmationAction == "discard" ? .destructive : nil) {
                 if let action = confirmationAction, let preview = confirmationPreview { Task { await model.decide(action, preview: preview) } }
                 confirmationAction = nil; confirmationPreview = nil
             }
             Button("Cancel", role: .cancel) { confirmationAction = nil; confirmationPreview = nil }
-        } message: { Text("The displayed preview will be bound to a fresh native approval. Cancel leaves the note unchanged.") }
+        } message: { Text("The decision applies to the displayed preview. Owner approval requires a fresh native proof.") }
     }
 
     @ViewBuilder private var previewArea: some View {
@@ -280,6 +280,7 @@ struct ReviewView: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if preview.isKeepEligible { Button("Keep") { confirmationAction = "keep"; confirmationPreview = preview }.disabled(!model.canDecide) }
+                    if preview.isKeepEligible { Button("Keep as my own words") { confirmationAction = "mine"; confirmationPreview = preview }.disabled(!model.canDecide) }
                     Button("Discard") { confirmationAction = "discard"; confirmationPreview = preview }.disabled(!model.canDecide)
                 }
                 if model.ownerStatus?.enrolled != true {

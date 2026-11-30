@@ -155,11 +155,25 @@ func TestReviewActRefusesBadInputBeforeRunning(t *testing.T) {
 func TestReviewActFailureGivesFixedText(t *testing.T) {
 	fakeMora(t, "echo 'raw failure detail' >&2\necho 'raw stdout'\nexit 1\n")
 	out, stderr, err := capture(t, func() error { return reviewAct([]string{"discard", "saved", "mem_1"}) })
-	if err == nil || !strings.Contains(out, `"ok":false`) || !strings.Contains(out, `"error":"Mora could not complete the action."`) {
+	if err == nil || strings.TrimSpace(out) != `{"error":"Mora could not complete the action. This version of Status may lack the owner verification or write authority required by Mora. Refresh to see what changed.","ok":false}` {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	if strings.Contains(out+stderr, "raw") {
 		t.Fatalf("mora text passed through: %q %q", out, stderr)
+	}
+}
+
+func TestReviewActOwnerRefusalExplainsCompatibilityWithoutLeaking(t *testing.T) {
+	log := fakeMora(t, "echo 'ERR_OWNER_VERIFICATION_UNAVAILABLE secret /private/path' >&2\necho 'secret stdout'\nexit 1\n")
+	out, stderr, err := capture(t, func() error { return reviewAct([]string{"keep", "held", "p_1"}) })
+	if err == nil || !strings.Contains(out, "owner verification or write authority") || !strings.Contains(out, "Refresh to see what changed") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if strings.Contains(out+stderr, "secret") || strings.Contains(out+stderr, "/private/path") || strings.Contains(out+stderr, "ERR_OWNER") {
+		t.Fatalf("child output leaked: %q %q", out, stderr)
+	}
+	if c := calls(t, log); len(c) != 1 || c[0] != "mcp proposals approve p_1" {
+		t.Fatalf("calls=%q", c)
 	}
 }
 
@@ -196,5 +210,51 @@ func TestReviewActKeepStillWorksFromTheCommandLine(t *testing.T) {
 	}
 	if c := calls(t, log); len(c) != 1 || c[0] != "mcp proposals approve p_1" {
 		t.Fatalf("calls=%q", c)
+	}
+}
+
+func TestMoraBinFindsInstallPlaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install places and the executable bit are Unix; Windows home is USERPROFILE")
+	}
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("MORA_BIN", "")
+	script := filepath.Join(h, ".local/bin/mora")
+	put := func(p string, mode os.FileMode) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	userApp := filepath.Join(h, "Applications/Mora.app/Contents/MacOS/mora")
+	put(userApp, 0o644)
+	globalFound := ""
+	for _, p := range []string{"/opt/homebrew/bin/mora", "/usr/local/bin/mora", "/Applications/Mora.app/Contents/MacOS/mora"} {
+		if _, err := os.Stat(p); err == nil && globalFound == "" {
+			globalFound = p
+		}
+	}
+	// This host's own Homebrew or /Applications install outranks the test's user app.
+	if globalFound == "" {
+		if got := moraBin(); got != script {
+			t.Fatalf("non-executable app binary was chosen: %q", got)
+		}
+		if err := os.Chmod(userApp, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := moraBin(); got != userApp {
+			t.Fatalf("got %q, want the user Mora.app", got)
+		}
+	}
+	put(script, 0o755)
+	if got := moraBin(); got != script {
+		t.Fatalf("got %q, want the script install first", got)
+	}
+	t.Setenv("MORA_BIN", "/custom/mora")
+	if got := moraBin(); got != "/custom/mora" {
+		t.Fatalf("MORA_BIN ignored: %q", got)
 	}
 }
