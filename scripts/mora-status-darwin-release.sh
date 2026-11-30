@@ -16,6 +16,7 @@ set -euo pipefail
 ROOT="$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)"
 BUNDLE_ID="com.pyranthus.mora-status"
 COLLECTOR_ID="com.pyranthus.mora-status.tentacles"
+MORA_ID="com.pyranthus.mora-status.mora"
 
 # The legacy standalone updater (go-selfupdate) lowercases asset names and
 # picks one that ENDS WITH `<os><sep><arch><ext>`; the Mora.app updater wants
@@ -95,7 +96,7 @@ verify_signature() {
 
 verify_layout() {
 	local app="$1" key got exe
-	for exe in "Mora Status" mora-tentacles; do
+	for exe in "Mora Status" mora-tentacles mora; do
 		[[ -x "$app/Contents/MacOS/$exe" ]] || { echo "error: $app has no Contents/MacOS/$exe" >&2; return 1; }
 		[[ "$(lipo -archs "$app/Contents/MacOS/$exe" 2>/dev/null || true)" == "arm64" ]] || {
 			echo "error: Contents/MacOS/$exe is not arm64-only" >&2; return 1
@@ -112,6 +113,7 @@ verify_full() {
 	local app="$1"
 	verify_layout "$app"
 	verify_signature "$app/Contents/MacOS/mora-tentacles" "$COLLECTOR_ID"
+	verify_signature "$app/Contents/MacOS/mora" "$MORA_ID"
 	verify_signature "$app" "$BUNDLE_ID"
 	codesign --verify --deep --strict --verbose=2 "$app"
 }
@@ -132,13 +134,16 @@ gatekeeper() {
 # Build: the collector is pure Go (CGO_ENABLED=0), like the CLI.
 collector="$work_dir/mora-tentacles"
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$collector" ./cmd/mora-tentacles)
+mora="$work_dir/mora"
+(cd "$ROOT" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$mora" ./cmd/mora)
 app="$work_dir/Mora Status.app"
-APP_DIR="$app" MORA_STATUS_VERSION="$version" sh "$ROOT/apps/mora-menubar/build.sh" "$collector"
+APP_DIR="$app" MORA_STATUS_VERSION="$version" sh "$ROOT/apps/mora-menubar/build.sh" "$collector" "$mora"
 verify_layout "$app"
 
 # Sign inside-out: the nested collector first, then the whole bundle.
 sign() { codesign --force --sign "$APPLE_SIGNING_IDENTITY" --identifier "$1" --options runtime --timestamp "$2"; }
 sign "$COLLECTOR_ID" "$app/Contents/MacOS/mora-tentacles"
+sign "$MORA_ID" "$app/Contents/MacOS/mora"
 sign "$BUNDLE_ID" "$app"
 verify_full "$app"
 

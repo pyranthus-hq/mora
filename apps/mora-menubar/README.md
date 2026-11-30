@@ -1,34 +1,50 @@
 # Mora Status
 
-Standalone native macOS 13+ menu bar companion. It probes through the bundled
-`mora-tentacles` collector and displays connection reachability separately from
-each sync channel's reported state. It never changes sync state. The only
-changes it can make are the two review actions described below.
+Standalone native macOS 13+ menu-bar companion. It probes through the bundled
+`mora-tentacles` collector and reports connection, source, sync, and index
+health without changing any of them.
 
-The menu bar, panel, and app icon share a monochrome eye-and-tentacles mark.
-Its native 20×18pt menu image keeps a fixed footprint, including its attention dot.
-The 320pt panel opens with one compact row per device. Select a row to expand
-channel receipts and explanations; only one device expands at a time. A separate
-Sources row stays collapsed by default and expands to show enabled connectors,
-freshness, last recorded source sync, and health detail. Device rows keep their own
-aggregate; the overall status and menu icon also reflect source health and the local
-search index. A dirty index is labelled stale because its last committed snapshot may
-not include current source data. Details retains the collector status response.
+The menu-bar panel opens with compact device rows and expandable channel and
+source receipts. Its overall status and icon reflect source health and the
+local search index; a dirty index is labelled stale because its last committed
+snapshot may not include current source data. It starts a collector check
+immediately, refreshes every 60 seconds, and retains the last good result when
+a refresh fails.
+
+The Status entry always offers a separate read-only review window, even when
+the collector has not reported a pending count. That window uses the bundled `mora` binary
+over its private trusted desktop review transport.
+
+It renders the bounded canonical preview as plain text, including the canonical
+revision and display digest. The window distinguishes an empty queue, loading,
+unavailable binary, command failure, and incomplete preview. Index visibility
+is not part of this read-only receipt, so it does not claim that a note is
+already searchable.
+
+An ad-hoc build remains read-only: Go verifies the running immediate parent with
+the pinned Developer ID requirement and rejects unsigned or wrong-identity apps.
+In a future released, signed `com.pyranthus.mora-status` bundle, **Enable desktop
+approvals** creates a permanent Secure Enclave P-256 key protected with fresh
+user presence. Plain Keep applies the complete displayed revision without owner attribution or signing. **Keep as my own words** and Discard send the Go-issued opaque challenge to that key after the window has rendered the canonical preview. The Go core independently
+checks the resulting DER proof, expiry, replay ledger, and a fresh preview before
+using its existing mutation kernel. A redacted, truncated, escaped, or
+omitted-argument preview still omits Keep. No UI or fixture path invokes
+`review-act`, opens a listener, or accepts an imported signing key.
 
 ## Build
 
-From the repository root, build after the collector is available:
-
-Requires macOS Swift command-line tools and iconutil. The bundle icon is rendered from the same vector drawing as the menu mark.
+Requires macOS Swift command-line tools, `iconutil`, an executable collector,
+and an executable Mora binary. The build is local and unsigned; it does not
+install or launch the app.
 
 ```sh
-./apps/mora-menubar/build.sh ./path/to/mora-tentacles
+./apps/mora-menubar/build.sh ./path/to/mora-tentacles ./path/to/mora
 ```
 
-The result is `apps/mora-menubar/build/Mora Status.app`. You can also pass the
-collector path through `MORA_TENTACLES=/path/to/mora-tentacles`. The build is
-arm64 only, local, and unsigned; it does not install or launch the app. Set
-`MORA_STATUS_VERSION=X.Y.Z` to stamp the bundle version (default `0.0.0`).
+Or set `MORA_TENTACLES` and `MORA_BINARY`. The bundle is written to
+`apps/mora-menubar/build/Mora Status.app` by default and contains both binaries
+plus the clearly labelled synthetic preview fixture.
+Set `MORA_STATUS_VERSION=X.Y.Z` for the bundle version (default `0.0.0`).
 
 ## Install
 
@@ -40,7 +56,7 @@ brew install --cask pyranthus-hq/tap/mora-status
 
 The release lane is `scripts/mora-status-darwin-release.sh`, run by the
 `Mora Status release` workflow. It builds the collector and the app, signs the
-nested collector and then the bundle with Mora's Developer ID (team
+nested collector and Mora executable and then the bundle with Mora's Developer ID (team
 VS8M5VJBZ5, hardened runtime, secure timestamp), notarizes, staples, checks
 Gatekeeper on the final zip, and writes `checksums-status.txt` (cosign-signed in
 CI). A manual run gives a signed test zip as a workflow artifact; a
@@ -63,74 +79,33 @@ defaults write com.pyranthus.mora-status moraBin /path/to/mora   # sets MORA_BIN
 defaults write com.pyranthus.mora-status vault /path/to/vault    # sets MORA_VAULT
 ```
 
-## Run
+Open the bundle to run it as a menu-bar utility. The collector is stopped after
+30 seconds; the Details view retains its latest raw response or error.
 
-Open `apps/mora-menubar/build/Mora Status.app`. The app runs as a menu bar
-utility, starts a collector check immediately, and refreshes every 60 seconds.
-The collector is stopped after 30 seconds. Open details shows the latest raw
-collector response or error. A failed refresh keeps the last good result marked
-as previous data.
+## Preview and checks
 
-For a deterministic UI preview, run the app executable with `--preview`:
+`--preview` loads only that bundled fixture; it does not invoke Mora, the
+collector, or a vault.
 
 ```sh
 "apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --preview
+"apps/mora-menubar/build/Mora Status.app/Contents/MacOS/Mora Status" --review
 ```
 
-When Mora 0.16.0 or later reports agent notes waiting for the owner, the panel
-shows one row under the headline, such as "3 agent notes to review, 2 held".
-Click the row ("Click to review.") to open one window, "Agent notes to review".
-The count does not change the health state or the icon, and no row appears when
-the counts are zero or the doctor report is unavailable.
-
-The window enables Keep only when it showed the whole text that will be saved.
-A note whose text Mora hid as credential-like, was cut
-(over 20,000 characters, or a title over 200), or could not be read shows a
-warning and has no Keep button. The window locks Keep, Discard and Refresh while
-a fetch or an action runs, and drops a fetch that an action made stale. The
-collector does not know what the window showed; Mora still enforces its own
-authorization on each action.
-
-The window lists up to 50 notes with their text, shown as plain text (no
-markdown, no links opened). Each note has Keep and Discard. Discard asks once.
-After a successful action the note leaves the list and the panel count refreshes.
-A failed action shows a short error; refresh to check its outcome.
-The buttons run these four commands through the collector
-(`mora-tentacles review-act <keep|discard> <saved|held> <id>`), one per click,
-with the id as a single argument and no shell:
-
-| Button | Saved note | Held note |
-| --- | --- | --- |
-| Keep | `mora confirm <id>` | `mora mcp proposals approve <id>` |
-| Discard | `mora undo <id>` | `mora mcp proposals reject <id>` |
-
-With the current Mora CLI, Status 1.0 cannot provide the native owner verification
-required for `confirm` or proposal approval and rejection. `undo` also requires
-destructive-write authority. Consequently Keep and Discard may be refused; the
-buttons do not provide a way around those checks. Listing and reading notes, and
-status checks, remain available. A future qualified native desktop review client
-in PR 721 is intended to provide the owner-proof path. Generic terminal or agent
-calls do not provide that proof.
-
-The list comes from `mora review --list --json`, `mora read <id> --json` and
-`mora mcp proposals show <id>` (`mora-tentacles review-list`). Keep never marks a
-note as your own statement. The window never edits a note and runs no other command.
-
-When Mora reports `last_given` in its doctor report, the panel shows one row
-under the review row, such as "Last hand-over to an agent: 14:02, 3 notes",
-with the surface in plain words and a hint to run `mora given` in a terminal.
-The row is information only: it does not change the health state or the icon,
-and no row appears when `last_given` is absent or invalid.
-
-Preview mode uses clearly labelled fixture data and does not run the collector;
-its review window shows three fixture notes, and Keep and Discard only remove the card.
+The older Status 1.0 client uses `mora-tentacles review-act` and cannot provide
+native owner verification for confirm or proposal approval and rejection. Its
+Keep and Discard actions may be refused by current Mora authority checks; listing,
+reading, and status checks remain available. The native review window described
+above uses the trusted desktop transport and its enrolled owner-proof flow.
 
 ## Checks
 
 ```sh
+
 ./apps/mora-menubar/test.sh
 ```
 
-This exercises failed, stale, unknown, malformed, and independent connection
-states, source summaries, unknown source states, timestamps, and unavailable probes
-using the same Foundation parser as the app.
+The automated checks cover the status model, versioned queue/preview receipt
+decoders, and source-level Secure Enclave/protocol invariants. Actual installed
+app screenshots, production signing validation, and OS-owner gestures remain
+separate human acceptance work.
