@@ -118,8 +118,6 @@ internal static class Program
             var own = ReviewForm.DecisionRequest(channel, "mine", preview);
             Check("plain keep route has no proof action", (string)plain["op"] == "decision.keep" && !plain.ContainsKey("action") && (string)plain["canonical_revision"] == "r" && (string)plain["display_digest"] == "d");
             Check("explicit mine uses proof challenge", (string)own["op"] == "decision.begin" && (string)own["action"] == "mine");
-            using (var form = new ReviewForm(null)) Check("owner action is never default", form.AcceptButton == null);
-
         }
         ExpectInvalid("desktop frame error", delegate {
             using (var input = DesktopResponse("{\"schema\":\"mora.review.desktop\",\"schema_version\":1,\"error\":{\"code\":\"ERR_REVIEW_UNAVAILABLE\"}}"))
@@ -146,6 +144,9 @@ internal static class Program
         ExpectInvalid("bounded stdout", delegate { ReviewTransport.RunAsync(self, new[] { "--test-stub", "oversize" }, 2000, 1024, CancellationToken.None).GetAwaiter().GetResult(); });
         try { ReviewTransport.RunAsync(self, new[] { "--test-stub", "hang" }, 50, ReviewTransport.MaxBytes, CancellationToken.None).GetAwaiter().GetResult(); throw new InvalidOperationException("timeout accepted"); }
         catch (TimeoutException) { }
+        // Creating a form installs a WinForms synchronization context; do it after the synchronous async checks.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        using (var form = new ReviewForm(null)) Check("owner action is never default", form.AcceptButton == null);
         Console.WriteLine("PASS: review parser, selection input, quoting, CRLF rendering, bounded concurrent transport, and timeout.");
         return 0;
     }
