@@ -133,10 +133,10 @@ final class ReviewModel: ObservableObject {
         do {
             let client = NativeReviewClient(mora: mora)
             let outcome = try await Task.detached(priority: .userInitiated) { try client.decide(action, preview: preview, status: status) }.value
-            indexVisibilityResult = outcome.indexVisibility == "not_checked" ? "Whether this note appears in search has not been checked." : "Search visibility: \(outcome.indexVisibility.replacingOccurrences(of: "_", with: " "))."
+            indexVisibilityResult = ReviewPresentation.searchVisibility(outcome.indexVisibility)
             switch outcome.status {
             case "cancelled": decisionResult = "Cancelled. Note unchanged."
-            case "applied": decisionResult = action == "discard" ? "Discarded." : "Kept."; await load()
+            case "applied": decisionResult = ReviewPresentation.applied(action: action, kind: preview.kind); await load()
             case "stale": decisionResult = "Changed since shown. Not applied."
             default: decisionResult = "Outcome unknown. Refresh before retrying."
             }
@@ -231,7 +231,7 @@ struct ReviewView: View {
                 confirmationAction = nil; confirmationPreview = nil
             }
             Button("Cancel", role: .cancel) { confirmationAction = nil; confirmationPreview = nil }
-        } message: { Text(confirmationAction == "mine" ? "Keep this exact note as your own words? You will be asked to authenticate." : (confirmationAction == "discard" ? "Discard this note? You will be asked to authenticate." : "Keep this exact note without claiming it as your own words?")) }
+        } message: { Text(ReviewPresentation.confirmation(action: confirmationAction ?? "", kind: confirmationPreview?.kind ?? "")) }
     }
 
     @ViewBuilder private var previewArea: some View {
@@ -272,20 +272,19 @@ struct ReviewView: View {
                 ForEach(preview.details) { detail in
                     Text(verbatim: "\(detail.label): \(detail.value)").font(.system(size: 11)).textSelection(.enabled)
                 }
-                DisclosureGroup("Note details") {
-                    Text(verbatim: "Status: \(preview.state) · Scope: \(preview.scope) · Type: \(preview.type)").textSelection(.enabled)
-                    Text(verbatim: "Provenance: \(preview.provenance)").textSelection(.enabled)
-                    Text(verbatim: "Canonical revision: \(preview.canonicalRevision)").textSelection(.enabled)
-                    Text(verbatim: "Display digest: \(preview.displayDigest)").textSelection(.enabled)
-                }.font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(verbatim: "Status: \(preview.state) · Scope: \(preview.scope) · Type: \(preview.type)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(verbatim: "Canonical revision: \(preview.canonicalRevision)").font(.system(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(verbatim: "Display digest: \(preview.displayDigest)").font(.system(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
                 if !preview.isKeepEligible {
                     Text(verbatim: "Incomplete preview: \(preview.incompleteness.joined(separator: ", ")). Keep is unavailable.")
                         .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 Text("This preview does not show whether the note appears in search. Search may take time to update.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text("Keep does not claim you wrote the note. Keep as my own words attributes it to you and requires authentication.")
-                    .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                if preview.isKeepEligible {
+                    Text("Keep does not claim you wrote the note. Keep as my own words attributes it to you and requires authentication.")
+                        .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     if preview.isKeepEligible { Button("Keep") { confirmationAction = "keep"; confirmationPreview = preview }.disabled(!model.canDecide) }
                     if preview.isKeepEligible { Button("Keep as my own words") { confirmationAction = "mine"; confirmationPreview = preview }.disabled(!model.canDecide) }

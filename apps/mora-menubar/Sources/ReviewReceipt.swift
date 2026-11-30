@@ -98,16 +98,48 @@ struct ReviewPreview: Decodable, Identifiable {
     }
 
     var reviewExplanation: String {
-        kind == "saved" ? "This agent note is already saved as tentative. Keep confirms it; Discard removes it." : "This agent note is waiting for approval. Keep saves it; Discard rejects it."
+        kind == "saved" ? "This note is already saved as tentative. Keep removes that tentative label without claiming you wrote it; Discard removes the saved note." : "This note is waiting for approval. Keep saves it; Discard rejects the proposal."
     }
     var authorExplanation: String {
-        provenance == "authored" ? "Written by an agent. Source: \(source)." : "Source: \(source) · Provenance: \(provenance)"
+        provenance == "authored" ? "Written by an agent · Source: \(source) · Provenance: \(provenance)" : "Source: \(source) · Provenance: \(provenance)"
     }
     var isKeepEligible: Bool { complete && !redacted && !truncated && !escaped && !omittedArguments }
     var incompleteness: [String] {
         var result = [redacted ? "redacted values" : nil, truncated ? "cut text" : nil, escaped ? "escaped control characters" : nil, omittedArguments ? "omitted arguments" : nil].compactMap { $0 }
         if !complete && result.isEmpty { result.append("Mora marked this preview incomplete") }
         return result
+    }
+}
+
+enum ReviewPresentation {
+    static func applied(action: String, kind: String) -> String {
+        switch (action, kind) {
+        case ("keep", "saved"): return "Kept. The tentative label was removed."
+        case ("keep", "held"): return "Approved and saved."
+        case ("mine", "saved"): return "Kept as your own words. The tentative label was removed."
+        case ("mine", "held"): return "Approved and saved as your own words."
+        case ("discard", "saved"): return "The saved note was removed."
+        case ("discard", "held"): return "The proposal was rejected."
+        default: return "Decision applied."
+        }
+    }
+
+    static func confirmation(action: String, kind: String) -> String {
+        let effect: String
+        switch (action, kind) {
+        case ("keep", "saved"): effect = "Remove the tentative label and keep this note without claiming you wrote it?"
+        case ("keep", "held"): effect = "Approve and save this note without claiming you wrote it?"
+        case ("mine", "saved"): effect = "Keep this note as your own words and remove its tentative label?"
+        case ("mine", "held"): effect = "Approve and save this note as your own words?"
+        case ("discard", "saved"): effect = "Remove this saved note?"
+        case ("discard", "held"): effect = "Reject this proposal?"
+        default: return "Review this decision."
+        }
+        return action == "keep" ? effect : effect + " You will be asked to authenticate."
+    }
+
+    static func searchVisibility(_ value: String) -> String {
+        value == "not_checked" ? "Search status was not checked." : "Search status: \(value.replacingOccurrences(of: "_", with: " "))."
     }
 }
 
