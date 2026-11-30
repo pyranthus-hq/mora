@@ -15,6 +15,10 @@ grep -Fq '["review", "desktop", "--stdio"]' Sources/OwnerProof.swift
 grep -Fq 'touchIDAuthenticationAllowableReuseDuration = 0' Sources/OwnerProof.swift
 grep -Fq 'kSecAttrTokenIDSecureEnclave' Sources/OwnerProof.swift
 grep -Fq 'Button("Keep as my own words")' Sources/ReviewWindow.swift
+grep -Fq 'Status: \(preview.state) · Scope: \(preview.scope) · Type: \(preview.type)' Sources/ReviewWindow.swift
+grep -Fq 'Canonical revision: \(preview.canonicalRevision)' Sources/ReviewWindow.swift
+grep -Fq 'Display digest: \(preview.displayDigest)' Sources/ReviewWindow.swift
+grep -Fq 'preview.authorExplanation' Sources/ReviewWindow.swift
 ! grep -E 'keyboardShortcut|defaultAction' Sources/ReviewWindow.swift
 grep -Fq 'if action == "keep" {' Sources/OwnerProof.swift
 grep -Fq 'op: "decision.keep"' Sources/OwnerProof.swift
