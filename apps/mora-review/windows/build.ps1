@@ -10,12 +10,14 @@ try {
     $stdout = Join-Path $PSScriptRoot 'MoraReview-self-test.stdout.log'
     $stderr = Join-Path $PSScriptRoot 'MoraReview-self-test.stderr.log'
     $test = Start-Process -FilePath (Join-Path $PSScriptRoot 'MoraReview.exe') -ArgumentList '--self-test' -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $null = $test.Handle
     try {
         if (!$test.WaitForExit(60000)) {
             $test.Kill()
-            $test.WaitForExit()
+            if (!$test.WaitForExit(5000)) { throw 'Self-test did not exit within 5 seconds after termination.' }
             throw 'Self-test timed out after 60 seconds.'
         }
+        $test.WaitForExit()
         if ($test.ExitCode -ne 0) { throw "Self-test failed with exit code $($test.ExitCode)." }
         if (!(Select-String -LiteralPath $stdout -SimpleMatch 'PASS:' -Quiet)) { throw 'Self-test emitted no pass receipt.' }
     } catch {
