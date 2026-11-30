@@ -18,10 +18,13 @@ def guid(value):
         raise argparse.ArgumentTypeError('must be a GUID') from None
 
 
-def drive_id(value):
-    if not re.fullmatch(r'[A-Za-z0-9_!~-]{1,512}', value):
-        raise argparse.ArgumentTypeError('invalid Graph drive ID')
-    return value
+def site_id(value):
+    parts = value.split(',')
+    if len(parts) == 1:
+        return guid(value)
+    if len(parts) != 3 or not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?', parts[0]):
+        raise argparse.ArgumentTypeError('must be a Graph site ID')
+    return ','.join([parts[0], guid(parts[1]), guid(parts[2])])
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -29,27 +32,34 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch(token, drive, opener=None):
-    url = ('https://graph.microsoft.com/v1.0/drives/' + drive +
-           '/root/children?$select=id,name,file&$top=5')
+def fetch(token, site, library, opener=None):
+    url = ('https://graph.microsoft.com/v1.0/sites/' + site + '/lists/' + library +
+           '/items?$select=id&$expand=fields($select=FileLeafRef)&$top=5')
     request = Request(url, headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
     with (opener or build_opener(NoRedirect())).open(request, timeout=20) as response:
-        data = json.load(response)
+        raw = response.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError('Graph response exceeds limit')
+    data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get('value'), list):
         raise ValueError('unexpected Graph response')
     items = []
     for item in data['value'][:5]:
-        if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not item['id'] or not isinstance(item.get('name'), str) or not item['name']:
+        if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not item['id']:
             raise ValueError('malformed Graph entry')
-        items.append({'id': item['id'], 'name': item['name']})
-    return items, bool(data.get('@odata.nextLink'))
+        fields = item.get('fields')
+        if not isinstance(fields, dict) or not isinstance(fields.get('FileLeafRef'), str) or not fields['FileLeafRef']:
+            raise ValueError('malformed Graph entry')
+        items.append({'id': item['id'], 'name': fields['FileLeafRef']})
+    return items, bool(data.get('@odata.nextLink')) or len(data['value']) > 5
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tenant', required=True, type=guid, help='Entra tenant ID (GUID)')
     parser.add_argument('--client', required=True, type=guid, help='public app client ID (GUID)')
-    parser.add_argument('--drive', required=True, type=drive_id, help='chosen library Graph drive ID')
+    parser.add_argument('--site', required=True, type=site_id, help='chosen library Graph site ID')
+    parser.add_argument('--list', required=True, type=guid, help='chosen library list ID (GUID)')
     args = parser.parse_args(argv)
     try:
         import msal
@@ -64,7 +74,7 @@ def main(argv=None):
         if not token:
             print('Sign-in failed or expired. Check consent and tenant policy.', file=sys.stderr)
             return 1
-        items, more = fetch(token, args.drive)
+        items, more = fetch(token, args.site, args.list)
         print(json.dumps({'items': items, 'more_available': more}, ensure_ascii=True))
         return 0
     except (HTTPError, URLError, TimeoutError, OSError, ValueError):
