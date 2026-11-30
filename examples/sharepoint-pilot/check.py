@@ -39,8 +39,9 @@ def fetch(token, drive, opener=None):
         raise ValueError('unexpected Graph response')
     items = []
     for item in data['value'][:5]:
-        if isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('name'), str):
-            items.append({'id': item['id'], 'name': item['name']})
+        if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not item['id'] or not isinstance(item.get('name'), str) or not item['name']:
+            raise ValueError('malformed Graph entry')
+        items.append({'id': item['id'], 'name': item['name']})
     return items, bool(data.get('@odata.nextLink'))
 
 
@@ -52,7 +53,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         import msal
-        app = msal.PublicClientApplication(args.client, authority='https://login.microsoftonline.com/' + args.tenant)
+        app = msal.PublicClientApplication(args.client, authority='https://login.microsoftonline.com/' + args.tenant, exclude_scopes=['offline_access'])
         flow = app.initiate_device_flow(scopes=SCOPE)
         if 'user_code' not in flow:
             print('Could not start device sign-in. Check app registration and tenant policy.', file=sys.stderr)

@@ -1,6 +1,6 @@
 # SharePoint selected-library pilot
 
-A manual, opt-in access check for the **global Microsoft cloud**. It uses Microsoft Authentication Library (MSAL) device sign-in and requests one page of at most five root entries (names and IDs only). It does not index, download bodies, or change SharePoint. A selected `read` grant itself permits reading content; the check deliberately does not exercise that access. The grant applies to the app and the signed-in user must also have access. Graph can return folders as well as files. No local token cache is configured. Do not commit IDs or output from real tenants.
+A manual, opt-in access check for the **global Microsoft cloud**. It uses Microsoft Authentication Library (MSAL) device sign-in and requests one page of at most five root entries (names and IDs only). It does not index, download bodies, or change SharePoint. A selected `read` grant itself permits reading content; the check deliberately does not exercise that access. The grant applies to the app and the signed-in user must also have access. Graph can return folders as well as files. MSAL uses an in-memory token cache for this process; no persistent token cache is configured. The check explicitly excludes the `offline_access` scope. Do not commit IDs or output from real tenants.
 
 ## Setup by a tenant administrator
 

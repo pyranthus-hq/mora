@@ -43,6 +43,9 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(check.fetch('token', 'abc', Opener({'value': []})), ([], False))
         with self.assertRaises(ValueError):
             check.fetch('token', 'abc', Opener({}))
+        for entry in ({'id': '1'}, {'name': 'file'}, {'id': '', 'name': 'file'}, None):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                check.fetch('token', 'abc', Opener({'value': [entry]}))
 
     def test_validation(self):
         self.assertEqual(check.guid('48f1898f-77d9-4a1b-bddc-1f49bb6dc134'), '48f1898f-77d9-4a1b-bddc-1f49bb6dc134')
@@ -55,11 +58,16 @@ class PilotTests(unittest.TestCase):
 
     def test_no_response_or_token_in_error(self):
         import types
-        fake = types.SimpleNamespace(PublicClientApplication=lambda *a, **kw: types.SimpleNamespace(initiate_device_flow=lambda **kw: {'user_code': 'x', 'message': 'login'}, acquire_token_by_device_flow=lambda flow: {'access_token': 'SECRET'}))
+        constructor_args = {}
+        def client(*args, **kwargs):
+            constructor_args.update(kwargs)
+            return types.SimpleNamespace(initiate_device_flow=lambda **kw: {'user_code': 'x', 'message': 'login'}, acquire_token_by_device_flow=lambda flow: {'access_token': 'SECRET'})
+        fake = types.SimpleNamespace(PublicClientApplication=client)
         err = io.StringIO()
         with patch.dict('sys.modules', {'msal': fake}), patch.object(check, 'fetch', side_effect=HTTPError('https://secret', 403, 'SECRET', {}, None)), contextlib.redirect_stderr(err):
             rc = check.main(['--tenant', '48f1898f-77d9-4a1b-bddc-1f49bb6dc134', '--client', '48f1898f-77d9-4a1b-bddc-1f49bb6dc134', '--drive', 'b!abc'])
         self.assertEqual(rc, 1)
+        self.assertEqual(constructor_args['exclude_scopes'], ['offline_access'])
         self.assertNotIn('SECRET', err.getvalue())
 
 
