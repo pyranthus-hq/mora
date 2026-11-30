@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+from pathlib import Path
 import types
 import unittest
 from unittest.mock import patch
@@ -31,6 +32,18 @@ def entry(i):
     return {'id': str(i), 'fields': {'FileLeafRef': 'file', 'secret': 'ignored'}}
 
 class PilotTests(unittest.TestCase):
+    def test_offline_registration_request(self):
+        body = json.loads((Path(__file__).parent / 'application.json').read_text())
+        self.assertEqual(body, {
+            'displayName': 'Mora SharePoint pilot',
+            'signInAudience': 'AzureADMyOrg',
+            'isFallbackPublicClient': True,
+            'requiredResourceAccess': [{
+                'resourceAppId': '00000003-0000-0000-c000-000000000000',
+                'resourceAccess': [{'id': '033b51ee-d6fa-4add-b627-ee680c7212b5', 'type': 'Scope'}],
+            }],
+        })
+
     def test_bounded_request_and_output(self):
         opener = Opener({'value': [entry(i) for i in range(10)]})
         items, more = check.fetch('token', SITE, GUID, opener)
