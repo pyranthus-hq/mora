@@ -107,7 +107,8 @@ let reviewListJSON = #"{"schema":"mora.review","schema_version":1,"notes":[{"id"
 let reviewList = try JSONDecoder().decode(ReviewListReceipt.self, from: Data(reviewListJSON.utf8))
 let validatedRows = try reviewList.validated()
 check(validatedRows.count == 2, "canonical review queue decoded")
-check(reviewList.notes[0].summary == "Saved · global · insight", "queue fields remain plain text")
+check(reviewList.notes[1].summary.contains("Waiting for approval"), "held note remains distinguishable")
+check(reviewList.notes[0].summary == "Saved, awaiting review · global · insight", "queue fields remain plain text")
 let unsupportedList = try JSONDecoder().decode(ReviewListReceipt.self, from: Data(#"{"schema":"mora.review","schema_version":2,"notes":[]}"#.utf8))
 do { _ = try unsupportedList.validated(); check(false, "unsupported queue version is rejected") } catch { }
 check((try? JSONDecoder().decode(ReviewListReceipt.self, from: Data(#"{"schema":"mora.review","schema_version":1,"notes":null}"#.utf8))) == nil, "null queue is malformed")
@@ -118,6 +119,11 @@ let previewJSON = #"{"schema":"mora.review.preview","schema_version":1,"preview"
 let preview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(previewJSON.utf8))
 let validatedPreview = try preview.validated(for: reviewList.notes[0])
 check(validatedPreview.id == "mem_1", "canonical full preview decoded")
+check(validatedPreview.reviewExplanation.contains("already saved as tentative"), "saved note state explained")
+check(validatedPreview.authorExplanation.contains("Written by an agent"), "authored provenance explained")
+let heldJSON = previewJSON.replacingOccurrences(of: "\"kind\":\"saved\"", with: "\"kind\":\"held\"")
+let heldPreview = try JSONDecoder().decode(ReviewPreviewReceipt.self, from: Data(heldJSON.utf8)).preview
+check(heldPreview.reviewExplanation.contains("waiting for approval") && heldPreview.reviewExplanation.contains("rejects it"), "held decision explained")
 check(validatedPreview.canonicalRevision == "revision" && validatedPreview.displayDigest == "digest", "displayed preview keeps the Go-bound revision and digest")
 check(preview.preview.details.isEmpty, "omitted details decode as an empty list")
 check(preview.preview.incompleteness == ["redacted values", "omitted arguments"], "incomplete preview remains ineligible for Keep")
