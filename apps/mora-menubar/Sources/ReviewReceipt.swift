@@ -33,7 +33,7 @@ struct ReviewRow: Decodable, Identifiable, Equatable {
     let scope: String
     let type: String
     let title: String
-    var summary: String { "\(kind.capitalized) · \(scope) · \(type)" }
+    var summary: String { "\(kind == "saved" ? "Saved, awaiting review" : "Waiting for approval") · \(scope) · \(type)" }
     var isSafe: Bool {
         (kind == "saved" || kind == "held") && !id.hasPrefix("-") &&
             !id.isEmpty && id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }
@@ -97,6 +97,12 @@ struct ReviewPreview: Decodable, Identifiable {
         canonicalRevision = try c.decode(String.self, forKey: .canonicalRevision); displayDigest = try c.decode(String.self, forKey: .displayDigest)
     }
 
+    var reviewExplanation: String {
+        kind == "saved" ? "This agent note is already saved as tentative. Keep confirms it; Discard removes it." : "This agent note is waiting for approval. Keep saves it; Discard rejects it."
+    }
+    var authorExplanation: String {
+        provenance == "authored" ? "Written by an agent. Source: \(source)." : "Source: \(source) · Provenance: \(provenance)"
+    }
     var isKeepEligible: Bool { complete && !redacted && !truncated && !escaped && !omittedArguments }
     var incompleteness: [String] {
         var result = [redacted ? "redacted values" : nil, truncated ? "cut text" : nil, escaped ? "escaped control characters" : nil, omittedArguments ? "omitted arguments" : nil].compactMap { $0 }
