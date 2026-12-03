@@ -83,6 +83,7 @@ func TestGmailThreadsOverlapBoundedAndKeepOrder(t *testing.T) {
 }
 
 func TestGmailThreadsSharedPacingAndRetryGate(t *testing.T) {
+	const quotaSafeInterval = 1500 * time.Millisecond
 	var calls atomic.Int32
 	f := concurrentGmailFetcher(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -96,8 +97,11 @@ func TestGmailThreadsSharedPacingAndRetryGate(t *testing.T) {
 	var pacingActive, paceCalls atomic.Int32
 	var concurrentPacing atomic.Bool
 	f.gmailWait = func(ctx context.Context, delay time.Duration) error {
-		if delay != 500*time.Millisecond {
+		if delay == time.Second {
 			return nil // retry backoff is independent of request admission
+		}
+		if delay != quotaSafeInterval {
+			t.Errorf("full thread pacing = %v, want %v", delay, quotaSafeInterval)
 		}
 		paceCalls.Add(1)
 		if pacingActive.Add(1) != 1 {
@@ -198,7 +202,7 @@ func TestGmailConcurrentPagePreserves404Semantics(t *testing.T) {
 }
 
 // BenchmarkGmailThreadLatency isolates HTTP wait overlap with a local server.
-// Production retains its shared 500ms pacing gate; this fixture removes pacing
+// Production retains its shared 1.5s pacing gate; this fixture removes pacing
 // so the benchmark measures network-wait serialization, not provider quotas.
 func BenchmarkGmailThreadLatency(b *testing.B) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
