@@ -206,7 +206,7 @@ func (f *LiveFetcher) fetchGmailHistoryPage(ctx context.Context, w FetchWindow, 
 }
 
 // gmailThreadConcurrency bounds outstanding reads, not request rate. The
-// per-fetcher pacing gate below separately preserves the two-reads/sec budget.
+// per-fetcher pacing gate below separately preserves the full-thread read budget.
 const gmailThreadConcurrency = 4
 
 // getGmailThreads overlaps independent network reads within a page. Slots retain
@@ -267,15 +267,15 @@ schedule:
 func (f *LiveFetcher) getGmailThread(ctx context.Context, id string) (*gmail.Thread, error) {
 	call := f.gmail.Users.Threads.Get("me", id).Format("full").Context(ctx)
 	return gmailRequest(ctx, f.gmailWait, func(opts ...googleapi.CallOption) (*gmail.Thread, error) {
-		// threads.get costs 40 units against a 6,000-unit/minute/user budget.
+		// A full threads.get costs 120 units against a 6,000-unit/minute/user budget.
 		// Serialize only pacing, not HTTP latency. Independent worker sleeps
 		// would multiply the rate by the worker count. Retries use this same
 		// gate after their existing bounded backoff.
-		// https://developers.google.com/workspace/gmail/api/reference/quota
+		// https://developers.google.com/workspace/gmail/api/guides/quotas
 		f.gmailThreadPace.Lock()
 		err := ctx.Err()
 		if err == nil && f.gmailWait != nil {
-			err = f.gmailWait(ctx, 500*time.Millisecond)
+			err = f.gmailWait(ctx, 1500*time.Millisecond)
 		}
 		f.gmailThreadPace.Unlock()
 		if err != nil {
