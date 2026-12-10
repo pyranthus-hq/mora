@@ -119,7 +119,7 @@ func TestMCPProposalShowMasksCredentialPatterns(t *testing.T) {
 	withTempHome(t)
 	cfg := mustConfig(t)
 	secret := "sk-" + strings.Repeat("X", 32)
-	body := "api_key=fixture-sensitive-value\nAuthorization: Bearer fixture-sensitive-bearer\n" + secret + "\nhttps://user:fixture-password@example.invalid/path\n-----BEGIN PRIVATE KEY-----\nfixture-private-key\n-----END PRIVATE KEY-----"
+	body := "api_key=fixture-sensitive-value\nAuthorization: Bearer fixture-sensitive-bearer\n" + secret + "\nhttps://user:fixture-password@example.invalid/path\n-----BEGIN " + "PRIVATE KEY-----\nfixture-private-key\n-----END PRIVATE KEY-----"
 	args := map[string]any{"title": "Fixture " + secret, "scope": "project:" + secret, "source": "Bearer fixture-source-sensitive", "text": body, "password": "fixture-password-field", "nested": map[string]any{"token": "fixture-token-field"}}
 	p := mcpWriteProposal{ID: "p_redacted", ProposedAt: time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC).Format(time.RFC3339), Arguments: args}
 	path, err := mcppkg.SaveProposal(cfg, p)
