@@ -48,11 +48,17 @@ Set `MORA_STATUS_VERSION=X.Y.Z` for the bundle version (default `0.0.0`).
 
 ## Install
 
-Signed releases are for Apple silicon Macs with macOS 13 or later:
+Signed releases are for Apple silicon Macs with macOS 13 or later. Download
+`mora-status_1.0.0_arm64.zip` from the
+[signed Mora Status 1.0.0 release](https://github.com/pyranthus-hq/mora/releases/tag/mora-status-v1.0.0).
+Open the ZIP, move `Mora Status.app` to Applications, and open it there. It
+appears in the menu bar. The public Homebrew tap does not include a Mora Status
+cask.
 
-```sh
-brew install --cask pyranthus-hq/tap/mora-status
-```
+Mora Status is a separate download from the
+[Mora command-line install](../../README.md#install). It needs a working `mora`
+command (see [Finding mora](#finding-mora)). Read
+[Preview and checks](#preview-and-checks) before you use it to review a note.
 
 The release lane is `scripts/mora-status-darwin-release.sh`, run by the
 `Mora Status release` workflow. It builds the collector and the app, signs the
