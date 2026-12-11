@@ -33,6 +33,7 @@ type honeManifest struct {
 	BaselineTree  string `json:"baseline_tree"`
 	CandidateTree string `json:"candidate_tree"`
 	Eval          string `json:"eval_sha"`
+	Exam          string `json:"exam_sha"`
 	EvalTree      string `json:"eval_tree"`
 	SuiteHash     string `json:"suite_hash"`
 	TaskID        string `json:"task_id"`
@@ -40,11 +41,13 @@ type honeManifest struct {
 	BinaryHash    string `json:"binary_sha256"`
 }
 type honeHarness struct {
-	Paired      int `json:"paired_tasks"`
-	Failures    int `json:"candidate_failures"`
-	Critical    int `json:"critical_failures"`
-	Regressions int `json:"regressions"`
-	Evidence    int `json:"evidence_errors"`
+	Verdict     string   `json:"verdict"`
+	CriticalIDs []string `json:"critical_failures"`
+	Paired      int      `json:"paired_tasks"`
+	Failures    int      `json:"candidate_failures"`
+	Critical    int      `json:"critical_failure_count"`
+	Regressions int      `json:"regressions"`
+	Evidence    int      `json:"evidence_errors"`
 }
 type honeTask struct {
 	ID         string   `json:"task_id"`
@@ -54,7 +57,8 @@ type honeTask struct {
 	Command    []string `json:"command"`
 	Assertions []struct {
 		Type  string `json:"type"`
-		Value string `json:"value"`
+		Value any    `json:"value"`
+		Path  string `json:"path"`
 	} `json:"assertions"`
 }
 type honeObservation struct {
@@ -65,10 +69,13 @@ type honeObservation struct {
 	Stdout  string   `json:"stdout"`
 	Stderr  string   `json:"stderr"`
 	Exit    int      `json:"exit_code"`
+	Error   string   `json:"error,omitempty"`
 }
 type honeRecord struct {
 	Complete     bool                   `json:"complete"`
 	RunID        string                 `json:"run_id"`
+	Skill        string                 `json:"skill_id"`
+	ExitCode     int                    `json:"exit_code"`
 	Overall      string                 `json:"overall"`
 	Adopted      bool                   `json:"adopted"`
 	Manifest     honeManifest           `json:"manifest"`
@@ -92,12 +99,12 @@ func honeError(w io.Writer, code int, kind string, err error) error {
 }
 func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "mora hone run demo --skills-repo DIR --evals-repo DIR --baseline COMMIT --candidate COMMIT --run-id ID --state-dir DIR --json\nmora hone show ID --state-dir DIR --json")
+		fmt.Fprintln(out, "mora hone run SKILL --skills-repo DIR --evals-repo DIR --baseline COMMIT --candidate COMMIT --run-id ID --state-dir DIR --json\nmora hone show ID --state-dir DIR --json\nExample: mora hone run demo (with explicit repositories and refs)")
 		return nil
 	}
 	invalid := func(err error) error { return honeError(out, 64, "INVALID_INPUT", err) }
 	if len(args) < 2 || (args[0] != "run" && args[0] != "show") {
-		return invalid(errors.New("expected hone run demo or hone show ID"))
+		return invalid(errors.New("expected hone run SKILL or hone show ID"))
 	}
 	fs := flag.NewFlagSet("hone", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -108,6 +115,8 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 	cand := fs.String("candidate", "", "immutable commit")
 	id := fs.String("run-id", "", "run identity")
 	fs.Bool("json", false, "JSON output")
+	timeout := fs.Int("timeout", 15, "seconds per task")
+	harnessFlag := fs.String("harnesses", "claude,codex", "harness labels")
 	if err := fs.Parse(args[2:]); err != nil {
 		return invalid(err)
 	}
@@ -128,22 +137,24 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
 	if args[0] == "show" {
-		if err = honeNoSymlinks(filepath.Join(stateAbs, "hone", *id, "record.json")); err != nil {
-			return invalid(err)
-		}
-		data, err := os.ReadFile(filepath.Join(stateAbs, "hone", *id, "record.json"))
-		if err != nil {
-			return honeError(out, 64, "UNKNOWN_RUN", err)
-		}
-		var r honeRecord
-		if err = json.Unmarshal(data, &r); err != nil || r.RunID != *id {
-			return honeError(out, 70, "INVALID_RECORD", errors.New("invalid or incomplete stored run"))
-		}
-		return honeReply(out, r, 0)
+		return honeShow(out, stateAbs, *id)
 	}
-	if args[1] != "demo" || *skills == "" || *evals == "" || !honeCommit.MatchString(*base) || !honeCommit.MatchString(*cand) {
-		return invalid(errors.New("demo requires explicit full immutable baseline and candidate commits and local repositories"))
+	if !honeID.MatchString(args[1]) || *skills == "" || *evals == "" || !honeCommit.MatchString(*base) || !honeCommit.MatchString(*cand) || *timeout < 1 || *timeout > 900 {
+		return invalid(errors.New("safe skill ID, full immutable commits, local repositories and timeout 1..900 required"))
 	}
+	harnesses := []string{}
+	if *harnessFlag == "" {
+		*harnessFlag = "claude,codex"
+	}
+	seenHarness := map[string]bool{}
+	for _, h := range strings.Split(*harnessFlag, ",") {
+		if !honeID.MatchString(h) || seenHarness[h] {
+			return invalid(errors.New("invalid or duplicate harness label"))
+		}
+		seenHarness[h] = true
+		harnesses = append(harnesses, h)
+	}
+	skillDir := "skills/active/" + args[1] + "/"
 	// Git receives only local read commands and a clean environment. Disable all
 	// transports, external diff, hooks, replacements and user/global configuration.
 	git := func(repo string, a ...string) (string, error) {
@@ -171,12 +182,13 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return invalid(errors.New("candidate is not a descendant of baseline"))
 	}
 	changed, err := git(*skills, "diff", "--no-ext-diff", "--name-only", *base, *cand)
-	if err != nil || changed != honeSkill {
-		return invalid(errors.New("candidate must change only the owned skill file"))
+	if err != nil {
+		return invalid(err)
 	}
+	// Task selection precedes scope checks so a missing skill gets its own cause.
 	dirty, err := git(*evals, "status", "--porcelain", "--untracked-files=all")
 	if err != nil || dirty != "" {
-		return invalid(errors.New("eval repository must be clean"))
+		return invalid(errors.New("eval repository is dirty or has untracked files"))
 	}
 	manifest.Eval, err = git(*evals, "rev-parse", "HEAD^{commit}")
 	if err != nil {
@@ -193,8 +205,9 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 	}
 	exam := map[string][]byte{}
 	totalExam := 0
-	var task honeTask
-	taskCount := 0
+	var tasks []honeTask
+	prompts := map[string]string{}
+	ids := map[string]bool{}
 	for _, line := range strings.Split(files, "\n") {
 		parts := strings.SplitN(line, "\t", 2)
 		if len(parts) != 2 {
@@ -222,25 +235,55 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 			return invalid(errors.New("exam exceeds bounded fixture limits"))
 		}
 		exam[name] = data
-		if strings.HasPrefix(name, "evals/suite/gate/") && strings.HasSuffix(name, ".json") {
-			taskCount++
-			if e = json.Unmarshal(data, &task); e != nil {
-				return invalid(e)
+		for _, partition := range []string{"development", "gate", "shadow"} {
+			if strings.HasPrefix(name, "evals/suite/"+partition+"/") && strings.HasSuffix(name, ".json") {
+				var task honeTask
+				if e := json.Unmarshal(data, &task); e != nil {
+					return invalid(e)
+				}
+				if previous, ok := prompts[task.Prompt]; ok && previous != partition {
+					return invalid(errors.New("contamination: identical prompt across partitions"))
+				}
+				prompts[task.Prompt] = partition
+				if task.Skill == args[1] && partition != "development" {
+					if !honeID.MatchString(task.ID) || ids[task.ID] || len(task.Command) == 0 {
+						return invalid(errors.New("invalid task identity or command"))
+					}
+					ids[task.ID] = true
+					for _, assertion := range task.Assertions {
+						if e := honeValidateAssertion(assertion.Type, assertion.Path, assertion.Value); e != nil {
+							return invalid(e)
+						}
+					}
+					tasks = append(tasks, task)
+				}
 			}
 		}
 	}
-	if taskCount != 1 || task.ID == "" || task.Skill != "demo" || len(task.Command) != 2 || task.Command[0] != "python3" || task.Command[1] != "{exam}/check.py" || len(exam["check.py"]) == 0 {
-		return invalid(errors.New("expected one demo gate task using python3 {exam}/check.py"))
+	if len(tasks) == 0 {
+		return invalid(fmt.Errorf("%s: no gate or shadow tasks", args[1]))
 	}
-	if len(task.Assertions) == 0 {
-		return invalid(errors.New("missing typed assertions"))
+	if changed == "" {
+		return invalid(errors.New("no committed changes in owned skill"))
 	}
-	for _, a := range task.Assertions {
-		if a.Type != "stdout_contains" || a.Value == "" {
-			return invalid(errors.New("unsupported assertion"))
+	for _, name := range strings.Split(changed, "\n") {
+		if !strings.HasPrefix(name, skillDir) {
+			return invalid(errors.New("candidate changes outside owned skill"))
 		}
 	}
-	manifest.TaskID = task.ID
+	for _, ref := range []string{*base, *cand} {
+		tree, e := git(*skills, "ls-tree", "-r", ref, "--", skillDir)
+		if e != nil || tree == "" {
+			return invalid(errors.New("missing skill tree"))
+		}
+		for _, line := range strings.Split(tree, "\n") {
+			if !strings.HasPrefix(line, "100644 ") && !strings.HasPrefix(line, "100755 ") {
+				return invalid(errors.New("skill symlink or submodule refused"))
+			}
+		}
+	}
+	manifest.TaskID = tasks[0].ID
+	manifest.Exam = manifest.Eval
 	names := make([]string, 0, len(exam))
 	for n := range exam {
 		names = append(names, n)
@@ -262,7 +305,7 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 	}
 	manifest.BinaryHash = honeHash(b)
 	// Mkdir is exclusive: replay cannot overwrite a prior evaluation.
-	parent := filepath.Join(stateAbs, "hone")
+	parent := filepath.Join(stateAbs, "hone-runs")
 	if err = honeNoSymlinks(parent); err != nil {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
@@ -270,7 +313,9 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
 	dir := filepath.Join(parent, *id)
-	if err = os.Mkdir(dir, 0700); err != nil {
+	if err = os.Mkdir(dir, 0700); os.IsExist(err) {
+		return invalid(errors.New("run ID already exists"))
+	} else if err != nil {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
 	dir, err = filepath.EvalSymlinks(dir)
@@ -290,14 +335,20 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		}
 	}
 	for _, arm := range []struct{ name, ref string }{{"baseline", *base}, {"candidate", *cand}} {
-		c := exec.CommandContext(ctx, "git", "-c", "protocol.allow=never", "-C", *skills, "show", arm.ref+":"+honeSkill)
-		c.Env = honeEnv(dir)
-		data, e := c.Output()
+		tree, e := git(*skills, "ls-tree", "-r", "--name-only", arm.ref, "--", skillDir)
 		if e != nil {
-			return invalid(e)
+			return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
 		}
-		if err = write(arm.name+"/SKILL.md", data); err != nil {
-			return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
+		for _, name := range strings.Split(tree, "\n") {
+			c := exec.CommandContext(ctx, "git", "-c", "protocol.allow=never", "-C", *skills, "show", arm.ref+":"+name)
+			c.Env = honeEnv(dir)
+			data, e := c.Output()
+			if e != nil {
+				return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
+			}
+			if e = write(filepath.Join(arm.name, strings.TrimPrefix(name, skillDir)), data); e != nil {
+				return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
+			}
 		}
 	}
 	if err = os.Mkdir(filepath.Join(dir, "scratch"), 0700); err != nil {
@@ -320,84 +371,132 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if data, e := boundary.CombinedOutput(); e != nil {
 		return honeError(out, 70, "ISOLATION_UNAVAILABLE", fmt.Errorf("process boundary probe: %w: %s", e, data))
 	}
-	record := honeRecord{Complete: true, RunID: *id, Overall: "READY_FOR_HUMAN_REVIEW", Manifest: manifest, Harnesses: map[string]honeHarness{}, Artifacts: map[string]string{}, Boundary: runtime.GOOS}
-	h := honeHarness{Paired: 1}
+	record := honeRecord{Complete: true, RunID: *id, Skill: args[1], Overall: "READY_FOR_HUMAN_REVIEW", Manifest: manifest, Harnesses: map[string]honeHarness{}, Artifacts: map[string]string{}, Boundary: runtime.GOOS}
+	var raw strings.Builder
 	code := 0
-	for _, arm := range []string{"baseline", "candidate"} {
-		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		c, e := honeBoundary(runCtx, dir, python, "-I", filepath.Join(dir, "exam/check.py"))
-		if e != nil {
-			cancel()
-			return honeError(out, 70, "ISOLATION_UNAVAILABLE", e)
-		}
-		c.Env = append(c.Env, "MORA_HONE_SKILL_PATH="+filepath.Join(dir, arm))
-		stdout, stderr := honeOutput{}, honeOutput{}
-		c.Stdout = &stdout
-		c.Stderr = &stderr
-		e = c.Run()
-		deadlineErr := runCtx.Err()
-		cancel()
-		if deadlineErr != nil {
-			return honeError(out, 70, "RUNTIME_ERROR", deadlineErr)
-		}
-		o := honeObservation{TaskID: task.ID, Arm: arm, Command: c.Args, Stdout: stdout.String(), Stderr: stderr.String(), Status: "incomplete"}
-		if e != nil {
-			var ee *exec.ExitError
-			if !errors.As(e, &ee) {
-				return honeError(out, 70, "RUNTIME_ERROR", e)
-			}
-			o.Exit = ee.ExitCode()
-		}
-		if stdout.overflow || stderr.overflow {
-			return honeError(out, 70, "RUNTIME_ERROR", errors.New("checker output exceeds 1 MiB"))
-		}
-		pass, fail := 0, 0
-		for _, line := range strings.Split(o.Stdout, "\n") {
-			if line == "status=pass" {
-				pass++
-			}
-			if line == "status=fail" {
-				fail++
-			}
-		}
-		if pass == 1 && fail == 0 && o.Exit == 0 {
-			o.Status = "pass"
-			for _, a := range task.Assertions {
-				if !strings.Contains(o.Stdout, a.Value) {
+	for _, harness := range harnesses {
+		h := honeHarness{CriticalIDs: []string{}}
+		for _, task := range tasks {
+			h.Paired++
+			pair := []honeObservation{}
+			for _, arm := range []string{"baseline", "candidate"} {
+				home := filepath.Join(dir, "scratch", harness, task.ID, arm)
+				if e := os.MkdirAll(home, 0700); e != nil {
+					return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
+				}
+				replace := strings.NewReplacer("{exam}", filepath.Join(dir, "exam"), "{fixture}", filepath.Join(dir, "exam"), "{skill}", filepath.Join(dir, arm), "{home}", home, "{arm}", arm, "{harness}", harness, "{prompt}", task.Prompt)
+				argv := make([]string, len(task.Command))
+				for i, a := range task.Command {
+					argv[i] = replace.Replace(a)
+				}
+				program, e := exec.LookPath(argv[0])
+				if e == nil {
+					program, e = filepath.EvalSymlinks(program)
+				}
+				if e != nil {
+					return honeError(out, 70, "PREREQUISITE_FAILED", e)
+				}
+				runCtx, cancel := context.WithTimeout(ctx, time.Duration(*timeout)*time.Second)
+				c, e := honeBoundary(runCtx, dir, program, argv[1:]...)
+				if e != nil {
+					cancel()
+					return honeError(out, 70, "ISOLATION_UNAVAILABLE", e)
+				}
+				c.Dir = home
+				// Bubblewrap sets its own working directory after exec.
+				if runtime.GOOS == "linux" {
+					for i := 0; i+1 < len(c.Args); i++ {
+						if c.Args[i] == "--chdir" {
+							c.Args[i+1] = home
+							break
+						}
+					}
+				}
+				c.Env = append(honeEnv(home), "MORA_HONE_SKILL_PATH="+filepath.Join(dir, arm))
+				stdout, stderr := honeOutput{}, honeOutput{}
+				c.Stdout = &stdout
+				c.Stderr = &stderr
+				e = c.Run()
+				deadline := runCtx.Err()
+				cancel()
+				o := honeObservation{TaskID: task.ID, Arm: arm, Command: argv, Stdout: stdout.String(), Stderr: stderr.String(), Status: "pass"}
+				if e != nil {
+					var ee *exec.ExitError
+					if errors.As(e, &ee) {
+						o.Exit = ee.ExitCode()
+					} else {
+						o.Status = "error"
+						o.Error = e.Error()
+					}
+				}
+				if deadline != nil || stdout.overflow || stderr.overflow {
+					o.Status = "error"
+					if deadline != nil {
+						o.Error = deadline.Error()
+					} else {
+						o.Error = "checker output exceeds 1 MiB"
+					}
+				}
+				if o.Status != "error" && !honeAssertions(task, o, home) {
 					o.Status = "fail"
 				}
+				pair = append(pair, o)
+				record.Observations = append(record.Observations, o)
+				for _, kind := range []string{"exposure", "eval"} {
+					row := map[string]any{"kind": kind, "harness": harness, "task_id": task.ID, "arm": arm, "critical": task.Critical, "outcome": o.Status, "exit_code": o.Exit, "stdout": o.Stdout, "stderr": o.Stderr, "command": argv, "error": o.Error}
+					if kind == "exposure" {
+						row["invoked"] = "unavailable"
+					}
+					data, _ := json.Marshal(row)
+					raw.Write(data)
+					raw.WriteByte('\n')
+				}
 			}
-		} else if fail == 1 && pass == 0 && o.Exit == 1 {
-			o.Status = "fail"
-		}
-		if o.Status == "incomplete" {
-			h.Evidence++
-		}
-		if arm == "candidate" && o.Status == "fail" {
-			h.Failures++
-			if task.Critical {
-				h.Critical++
+			if pair[0].Status == "error" || pair[1].Status == "error" {
+				h.Evidence++
 			}
-			if record.Observations[0].Status == "pass" {
-				h.Regressions++
+			if pair[1].Status == "fail" {
+				h.Failures++
+				if task.Critical {
+					h.Critical++
+					h.CriticalIDs = append(h.CriticalIDs, task.ID)
+				}
+				if pair[0].Status == "pass" {
+					h.Regressions++
+				}
 			}
 		}
-		record.Observations = append(record.Observations, o)
+		verdict, hcode := honeVerdict(h)
+		h.Verdict = verdict
+		record.Harnesses[harness] = h
+		if hcode == 2 || code != 2 && hcode == 3 {
+			code = hcode
+			record.Overall = h.Verdict
+		}
 	}
-	if h.Failures > 0 {
-		record.Overall = "REJECTED"
-		code = 2
+	for _, h := range record.Harnesses {
+		if h.Evidence > 0 {
+			code = 3
+			record.Overall = "NEEDS_HUMAN"
+		}
 	}
-	if h.Evidence > 0 {
-		record.Overall = "INCOMPLETE_EVIDENCE"
-		code = 3
-		record.Complete = false
+	record.ExitCode = code
+	for name, value := range map[string]any{"manifest.json": manifest, "cleanup.json": map[string]any{"adopted": false, "human_review_required": true}} {
+		data, e := json.MarshalIndent(value, "", "  ")
+		if e == nil {
+			e = write(name, data)
+		}
+		if e != nil {
+			return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
+		}
 	}
-	record.Harnesses["gate"] = h
-	for _, o := range record.Observations {
-		data, _ := json.MarshalIndent(o, "", "  ")
-		if err = write(o.Arm+".json", data); err != nil {
-			return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
+	diff, e := git(*skills, "diff", "--no-ext-diff", *base, *cand, "--", skillDir)
+	if e != nil {
+		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
+	}
+	for name, data := range map[string]string{"records.jsonl": raw.String(), "report.md": record.Overall + "\nHuman review required. No adoption performed.\n", "instruction.diff": diff} {
+		if e := write(name, []byte(data)); e != nil {
+			return honeError(out, 70, "ARTIFACT_WRITE_ERROR", e)
 		}
 	}
 	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, e error) error {
@@ -431,7 +530,7 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
 	data, _ := json.MarshalIndent(record, "", "  ")
-	if err = write("record.json", data); err != nil {
+	if err = write("result.json", data); err != nil {
 		return honeError(out, 70, "ARTIFACT_WRITE_ERROR", err)
 	}
 	return honeReply(out, record, code)
