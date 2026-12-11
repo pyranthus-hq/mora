@@ -225,7 +225,7 @@ These span subsystems. Each subsystem doc enforces its own. These are the rules 
 | [21 — Teach and human correction](./21-teach.md) | The local human-review plane: typed identity proposals, reversible commitment verdicts, authored-memory revision history, decision validity, consent-gated examples, and deterministic governance rebuilds. |
 | [22 — The Mora machine contract](./22-cli-contracts.md) | **The published contract for programs that call Mora**: the versioned JSON envelope and its one breaking shape change, the stdout/stderr split, the exit-code table, the error-code taxonomy, `--json` coverage and its declared exemptions, `mora capabilities` as the discovery entry point, and the backward-compatibility guarantee — each claim naming the test that enforces it. Consumer-facing; 08 holds the implementation. |
 | [23 — WhatsApp Connector](./23-connectors-whatsapp.md) | Read-only local `ChatStorage.sqlite` ingest with typed placeholders and a group-safe two-lane relevance gate: intelligence lane informs the brief, only owner-addressed obligations become tasks. |
-| [24 — Company memory connector](./24-connectors-eywa.md) | Pull governed company-memory facts through an agent MCP API into read-only cited records (change-feed cursor, replaced versions kept), and an opt-in, previewed push of authored memories as agent updates with lineage that the service may admit, review, or hold. |
+| [24 — Company memory connector](./24-connectors-company-memory.md) | Pull governed company-memory facts through an agent MCP API into read-only cited records (change-feed cursor, replaced versions kept), and an opt-in, previewed push of authored memories as agent updates with lineage that the service may admit, review, or hold. |
 
 ## Glossary
 
