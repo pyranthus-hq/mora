@@ -16,7 +16,7 @@ Mora keeps the notes your assistants should know in plain files on your own comp
 - **Date.** Each note records when it was saved. A decision can also carry a "review by" date. After that date, Mora marks the decision as needing review.
 - **Replace.** When your advice changes, you write the new version in your terminal. Mora links it to the old note. Searches and briefs then show only the new version. The old note stays in the history, and you can undo the change.
 
-The next assistant that uses Mora in the same project can get the current notes. It gets them in a short brief when a session starts, or when it searches Mora. The brief shows which notes you confirmed and which you did not. Notes from your other projects stay out unless you save them for every project. Mora logs which notes it gave to an assistant. It cannot prove that the assistant followed them.
+The next assistant that uses Mora in the same project can get the current notes. It gets them in a short brief when a session starts, or when it searches Mora. The brief shows which notes you confirmed and which you did not. The brief and automatic recall leave out notes from your other projects, but a search that the assistant runs can still find them. Mora logs which notes it gave to an assistant. It cannot prove that the assistant followed them.
 
 You decide when advice changes. Assistants that connect through Mora's tools cannot confirm, replace, or undo your notes. An assistant that can run any command on your computer can still run Mora's commands, so read the [honest limits](#agent-write-policy).
 
