@@ -62,7 +62,8 @@ func fixtureInstallAssertion(appdir, link string, ids, signatures map[string]str
 	}
 	resolved, err := filepath.EvalSymlinks(link)
 	expected := filepath.Join(appdir, "Mora.app", "Contents", "MacOS", "mora")
-	if err != nil || resolved != expected {
+	canonicalExpected, expectedErr := filepath.EvalSymlinks(expected)
+	if err != nil || expectedErr != nil || resolved != canonicalExpected {
 		return errors.New("wrong link")
 	}
 	return nil
