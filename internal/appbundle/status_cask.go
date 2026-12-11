@@ -72,7 +72,7 @@ func GenerateStatusCask(tag string, checksums io.Reader) ([]byte, error) {
 	fmt.Fprintln(&out, `  depends_on arch: :arm64`)
 	fmt.Fprintln(&out, `  depends_on macos: ">= :ventura"`)
 	fmt.Fprintln(&out)
-	fmt.Fprintln(&out, `  app "Mora Status.app"`)
+	renderInstallStanzas(&out, []string{"Mora Status.app"}, false)
 	fmt.Fprintln(&out)
 	fmt.Fprintln(&out, `  caveats <<~EOS`)
 	fmt.Fprintln(&out, `    Mora Status needs the mora command. It looks in ~/.local/bin, Homebrew, and Mora.app.`)

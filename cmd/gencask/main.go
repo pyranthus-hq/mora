@@ -22,26 +22,50 @@ func run(args []string, stdout, stderr io.Writer) int {
 	checksums := fs.String("checksums", "", "path to checksums-app.txt")
 	out := fs.String("out", "", "output Cask path, or - for stdout")
 	autoUpdates := fs.Bool("auto-updates", false, "declare auto_updates true (refused until #294 acceptance)")
+	fixture := fs.Bool("fixture", false, "synthetic packaging only")
+	fixtureURL := fs.String("fixture-url", "", "loopback archive URL")
+	fixtureSHA := fs.String("fixture-sha256", "", "archive SHA-256")
 	app := fs.String("app", "mora", "which Cask: mora (Mora.app) or status (Mora Status)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *tag == "" || *checksums == "" || *out == "" || (*app != "mora" && *app != "status") || (*app == "status" && *autoUpdates) {
-		fmt.Fprintln(stderr, "usage: gencask --tag vMAJOR.MINOR.PATCH --checksums checksums-app.txt --out Casks/mora.rb [--auto-updates]")
-		fmt.Fprintln(stderr, "       gencask --app status --tag mora-status-vMAJOR.MINOR.PATCH --checksums checksums-status.txt --out Casks/mora-status.rb")
+	var body []byte
+	var err error
+	fixtureFlags, publicFlags := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "fixture", "fixture-url", "fixture-sha256":
+			fixtureFlags = true
+		case "tag", "checksums", "app", "auto-updates":
+			publicFlags = true
+		}
+	})
+	if fs.NArg() != 0 || *out == "" {
+		fmt.Fprintln(stderr, "usage: gencask --tag TAG --checksums FILE --out PATH; or --fixture --fixture-url URL --fixture-sha256 SHA --out PATH")
 		return 2
 	}
-	manifest, err := os.Open(*checksums)
-	if err != nil {
-		fmt.Fprintf(stderr, "gencask: %v\n", err)
-		return 1
-	}
-	defer manifest.Close()
-	var body []byte
-	if *app == "status" {
-		body, err = appbundle.GenerateStatusCask(*tag, manifest)
+	if fixtureFlags {
+		if !*fixture || publicFlags {
+			fmt.Fprintln(stderr, "gencask: fixture flags cannot be mixed with public modes")
+			return 2
+		}
+		body, err = appbundle.GenerateFixtureCask(*fixtureURL, *fixtureSHA)
 	} else {
-		body, err = appbundle.GenerateCask(*tag, manifest, *autoUpdates)
+		if *tag == "" || *checksums == "" || (*app != "mora" && *app != "status") || (*app == "status" && *autoUpdates) {
+			fmt.Fprintln(stderr, "usage: gencask --tag TAG --checksums FILE --out PATH")
+			return 2
+		}
+		manifest, openErr := os.Open(*checksums)
+		if openErr != nil {
+			fmt.Fprintf(stderr, "gencask: %v\n", openErr)
+			return 1
+		}
+		defer manifest.Close()
+		if *app == "status" {
+			body, err = appbundle.GenerateStatusCask(*tag, manifest)
+		} else {
+			body, err = appbundle.GenerateCask(*tag, manifest, *autoUpdates)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gencask: %v\n", err)
