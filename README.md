@@ -13,10 +13,10 @@ AI assistants forget between sessions. A new session can repeat the mistake you 
 Mora keeps the notes your assistants should know in plain files on your own computer. You stay in charge of those notes:
 
 - **Check.** An assistant can save a note, but by default Mora marks it as unconfirmed until you review it in your own terminal. Notes that you write or confirm are marked as yours.
-- **Date.** Each note records when it was saved. A decision can also carry a "review by" date. After that date, Mora marks the decision as needing review.
+- **Date.** Each note records when it was saved. A decision can also carry a "review by" date. After that date, briefs and search results mark the decision as needing review.
 - **Replace.** When your advice changes, you write the new version in your terminal. Mora links it to the old note. Searches and briefs then show only the new version. The old note stays in the history, and you can undo the change.
 
-The next assistant that uses Mora in the same project can get the current notes. It gets them in a short brief when a session starts, or when it searches Mora. The brief shows which notes you confirmed and which you did not. The brief and automatic recall leave out notes from your other projects, but a search that the assistant runs can still find them. Mora logs which notes it gave to an assistant. It cannot prove that the assistant followed them.
+The next assistant that uses Mora in the same project can get the current notes. It gets them in a short brief (a summary of the current notes) when a session starts, or when it searches Mora. The brief shows which notes you confirmed and which you did not. The brief and automatic recall leave out notes from your other projects, but a search that the assistant runs can still find them. Mora logs which notes it gave to an assistant. It cannot prove that the assistant followed them.
 
 You decide when advice changes. Assistants that connect through Mora's tools cannot confirm, replace, or undo your notes. An assistant that can run any command on your computer can still run Mora's commands, so read the [honest limits](#agent-write-policy).
 
@@ -72,7 +72,7 @@ This installs the signed and notarized `Mora.app` in `~/Applications/Mora.app` a
 mora version
 ```
 
-The first line of `mora version` must say `mora 0.17.2`. If Mora is already installed, read the [migration steps](docs/homebrew.md#installation-and-updates) first.
+The first line of `mora version` must say `mora 0.17.2`. If your shell cannot find `mora`, the installer printed the folder where it linked the command, often `~/.local/bin`. Add that folder to your `PATH`. If Mora is already installed, read the [migration steps](docs/homebrew.md#installation-and-updates) first.
 
 **Homebrew.** You can also install with [Homebrew](https://brew.sh/). The Homebrew cask can install an older release than v0.17.2, so check `mora version` after you install:
 
