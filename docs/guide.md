@@ -26,10 +26,17 @@ read the [architecture documents](architecture/00-overview.md).
 Mora is beta software. Back up important data. Check cited source records
 before you act on an answer.
 
+For a first search with one made-up note, start with the
+[copy-and-paste prompt](../README.md#try-it-with-your-assistant).
+
+The commands below install the latest stable release, **v0.17.2**. Each one
+downloads the installer from the `v0.17.2` tag and selects that version. Do not
+use the installer scripts on the `main` branch for a stable install: their
+default version can differ from the latest stable release.
+
 ### macOS: signed Mora.app
 
-The public Homebrew Cask is the shortest install path. The direct installer
-below is for people who do not use Homebrew. It downloads the release,
+The direct installer is the recommended path. It downloads the release,
 checks its checksum, Apple signature, notarization ticket, app identity,
 architecture, and version. It installs `~/Applications/Mora.app` and links the
 `mora` command to the app's executable. It does not clear quarantine or sign
@@ -37,12 +44,13 @@ the app again.
 
 ```bash
 (
-  set -e
-  mora_installer="$(mktemp -t mora-install)"
+  set -eu
+  mora_installer="$(mktemp "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
   trap '/bin/rm -f "$mora_installer"' EXIT
-  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/main/install-app.sh
-  sh "$mora_installer"
+  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install-app.sh
+  VERSION=0.17.2 sh "$mora_installer"
 )
+mora version
 ```
 
 The app is the Full Disk Access target for iMessage, WhatsApp, and Apple
@@ -52,7 +60,9 @@ Calendar. Install it before you grant that permission.
 
 The public [Homebrew Cask](homebrew.md#installation-and-updates) installs the
 signed app in `/Applications/Mora.app`. Run `brew tap pyranthus-hq/tap` and
-`brew install --cask pyranthus-hq/tap/mora`. Do not use the old raw-binary Cask.
+`brew install --cask pyranthus-hq/tap/mora`. The cask installs the version in
+the [public cask file](https://github.com/pyranthus-hq/homebrew-tap/blob/main/Casks/mora.rb),
+which can be older than v0.17.2. Run `mora version` to check. Do not use the old raw-binary Cask.
 Installation does not configure connectors or an update schedule. `auto_updates`
 is omitted because it cannot enable scheduling.
 
@@ -73,7 +83,7 @@ reads still work. Run `mora doctor` and a protected sync after every update.
 ### Linux and standalone compatibility
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.sh | VERSION=0.17.2 sh
 ```
 
 The script checks the release SHA-256 checksum. On macOS, new installs should
@@ -84,7 +94,7 @@ use `Mora.app` instead. The standalone file remains for old installs and Linux.
 Run this in PowerShell:
 
 ```powershell
-iwr https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1
+iwr https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1 -Version 0.17.2
 ```
 
 The installer checks the release checksum, installs `mora.exe` under
@@ -1016,6 +1026,10 @@ hook, the recall hook and `mora brief --project` read bindings (see "Project
 brief" and "Which notes appear on their own" below); search and save do not.
 
 ### Project friction and recovery
+
+**Development builds only.** The `mora friction` commands were added after the
+v0.17.2 release. The v0.17.2 binary reports `unknown command "friction"`. Run
+`mora capabilities --json` to list the commands in your installed version.
 
 Run friction commands from a bound project. In an unbound folder, pass
 `--scope project:name` before the query or JSON input. A bound folder always

@@ -4,11 +4,104 @@
 
 # Mora
 
-**Your messages, meetings, and project knowledge. One memory for you and your AI agents.**
+**A shared notebook for you and your AI assistants. You decide what it says.**
 
-Mora brings iMessage, Gmail, calendars, files, and project decisions into a searchable local vault. Find the context you need, prepare for meetings, and carry what matters between agent sessions—all backed by plain Markdown you control.
+</div>
 
-Named after [Hermaeus Mora](https://www.elderscrollsonline.com/en-us/returning), the Daedric Prince of Knowledge in *The Elder Scrolls*. His tentacles inspire the idea: different agents and machines reaching into a shared source of knowledge you control.
+AI assistants forget between sessions. A new session can repeat the mistake you corrected yesterday. And the advice you gave last month can go out of date, so an assistant that remembers it may follow old advice.
+
+Mora keeps the notes your assistants should know in plain files on your own computer. You stay in charge of those notes:
+
+- **Check.** An assistant can save a note, but by default Mora marks it as unconfirmed until you review it in your own terminal. Notes that you write or confirm are marked as yours.
+- **Date.** Each note records when it was saved. A decision can also carry a "review by" date. After that date, Mora marks the decision as needing review.
+- **Replace.** When your advice changes, you write the new version in your terminal. Mora links it to the old note. Searches and briefs then show only the new version. The old note stays in the history, and you can undo the change.
+
+The next assistant that uses Mora in the same project can get the current notes. It gets them in a short brief when a session starts, or when it searches Mora. The brief shows which notes you confirmed and which you did not. Notes from your other projects stay out unless you save them for every project. Mora logs which notes it gave to an assistant. It cannot prove that the assistant followed them.
+
+You decide when advice changes. Assistants that connect through Mora's tools cannot confirm, replace, or undo your notes. An assistant that can run any command on your computer can still run Mora's commands, so read the [honest limits](#agent-write-policy).
+
+Mora can also search your mail, messages, calendars, and files. That is optional, and you choose each source.
+
+## Try it with your assistant
+
+Copy this prompt into Claude Code, Codex, or another assistant that can run commands on your Mac or Linux computer:
+
+```text
+Help me try Mora from the official GitHub repository pyranthus-hq/mora.
+1. Check my operating system and whether a `mora` command already exists.
+   If Mora is already installed, stop and ask me before you change anything.
+2. Install Mora v0.17.2 with the commands for my system in the "Install"
+   section of that repository's README. Then run `mora version`.
+3. Make a folder ~/mora-demo with one file, picnic.md, that contains:
+   The demo picnic is on Friday.
+4. Connect only that folder: mora connect filesystem ~/mora-demo
+5. Search it: mora search "demo picnic" --json
+6. Show me the file name and the text that the search found.
+Do not connect my mail, messages, calendars, or any other personal data.
+```
+
+To do the same yourself, install Mora (next section), then run this first search:
+
+```bash
+mkdir -p ~/mora-demo
+printf 'The demo picnic is on Friday.\n' > ~/mora-demo/picnic.md
+mora connect filesystem ~/mora-demo
+mora search "demo picnic" --json
+```
+
+The result has `"title": "picnic.md"` and `"text": "The demo picnic is on Friday."`. Then try the [project quickstart](#60-second-project-quickstart) to see notes, briefs, and replacement in one project.
+
+## Install
+
+These steps install the latest stable release, **v0.17.2**. Each command downloads the installer from the `v0.17.2` tag and selects that version. The installer checks the release checksum before it installs anything.
+
+Do not use the installer scripts on the `main` branch for a stable install. Their default version on `main` can differ from the latest stable release.
+
+### macOS
+
+This installs the signed and notarized `Mora.app` in `~/Applications/Mora.app` and links the `mora` command to it:
+
+```bash
+(
+  set -eu
+  mora_installer="$(mktemp "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
+  trap '/bin/rm -f "$mora_installer"' EXIT
+  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install-app.sh
+  VERSION=0.17.2 sh "$mora_installer"
+)
+mora version
+```
+
+The first line of `mora version` must say `mora 0.17.2`. If Mora is already installed, read the [migration steps](docs/homebrew.md#installation-and-updates) first.
+
+**Homebrew.** You can also install with [Homebrew](https://brew.sh/). The Homebrew cask can install an older release than v0.17.2, so check `mora version` after you install:
+
+```sh
+brew tap pyranthus-hq/tap
+brew install --cask pyranthus-hq/tap/mora
+mora version
+```
+
+**Mora Status (optional menu-bar app).** Mora Status is a separate download for Apple silicon Macs with macOS 13 or later. Download `mora-status_1.0.0_arm64.zip` from the [signed Mora Status 1.0.0 release](https://github.com/pyranthus-hq/mora/releases/tag/mora-status-v1.0.0), open it, and move `Mora Status.app` to Applications. See [Mora Status](apps/mora-menubar/README.md#install).
+
+### Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.sh | VERSION=0.17.2 sh
+mora version
+```
+
+### Windows and Go source
+
+Windows users can see the [Windows guide](docs/windows.md). To build from source with Go 1.25 or later:
+
+```bash
+go install github.com/pyranthus-hq/mora/cmd/mora@latest
+```
+
+Source builds report version `dev` and do not self-update. No install method sets up connectors, agent hooks, an agent write policy, or a daily update job on its own.
+
+## About this project
 
 [![Status](https://img.shields.io/badge/status-beta-2fbf9a)](https://github.com/pyranthus-hq/mora/issues)
 [![CI](https://github.com/pyranthus-hq/mora/actions/workflows/ci.yml/badge.svg)](https://github.com/pyranthus-hq/mora/actions/workflows/ci.yml)
@@ -17,9 +110,9 @@ Named after [Hermaeus Mora](https://www.elderscrollsonline.com/en-us/returning),
 [![Go](https://img.shields.io/badge/pure%20Go-no%20CGO-00ADD8)](go.mod)
 [![Corpus](https://img.shields.io/badge/corpus-local%20by%20default-0a3d33)](#privacy-boundary)
 
-</div>
-
 **Now in [beta](#search-and-proof).** We use Mora every day. Try it on your projects and [tell us what works and what needs work](https://github.com/pyranthus-hq/mora/issues).
+
+Mora is one command-line program. It stores memories as Markdown files in a local folder (the vault), indexes them in a local SQLite database, and serves them to AI agents through the Model Context Protocol (MCP), a standard way for agents to call tools. Named after [Hermaeus Mora](https://www.elderscrollsonline.com/en-us/returning), the Daedric Prince of Knowledge in *The Elder Scrolls*. His tentacles inspire the idea: different agents and machines reaching into a shared source of knowledge you control.
 
 **Jump to:** [What you can do](#what-you-can-do-with-mora) · [Install](#install) · [60-second quickstart](#60-second-project-quickstart) ·
 [The two-sided contract](#the-two-sided-contract) · [Agent write policy](#agent-write-policy) ·
@@ -37,64 +130,31 @@ Named after [Hermaeus Mora](https://www.elderscrollsonline.com/en-us/returning),
 
 Start with [personal sources](#personal-sources-and-cross-device-sync) to search your mail and messages, or the [project quickstart](#60-second-project-quickstart) to give a coding agent memory.
 
-## Install
-
-### macOS
-
-Install the signed and notarized `Mora.app` and `mora` CLI with [Homebrew](https://brew.sh/):
-
-```sh
-brew tap pyranthus-hq/tap
-brew install --cask pyranthus-hq/tap/mora
-mora version
-```
-
-If Mora is already installed, read the [migration steps](docs/homebrew.md#installation-and-updates) before using Brew.
-
-If you do not use Homebrew, install the same signed app directly in `~/Applications/Mora.app`:
-
-```bash
-(
-  set -e
-  mora_installer="$(mktemp -t mora-install)"
-  trap '/bin/rm -f "$mora_installer"' EXIT
-  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/main/install-app.sh
-  sh "$mora_installer"
-)
-```
-
-### Linux, Windows, and Go source
-
-Linux and standalone installs:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.sh | sh
-```
-
-Windows users can see the [Windows guide](docs/windows.md). To build from source with Go 1.25 or later:
-
-```bash
-go install github.com/pyranthus-hq/mora/cmd/mora@latest
-```
-
-Source builds report version `dev` and do not self-update. Neither install method sets up connectors, agent hooks, an agent write policy, or a daily update job on its own.
-
 ## 60-second project quickstart
 
 ### 1. Bind a repository and wire your agents
 
-From your project root:
+From your project root, run `mora init` once. Replace `my-app` with your project name. Then follow the block for your assistant.
+
+**Claude Code**
 
 ```bash
-mora init
 mora hook install --project --scope project:my-app
 claude mcp add mora -- mora mcp serve --project-dir "$PWD"
+```
+
+`mora hook install --project --scope project:my-app` binds the current folder to `project:my-app` and wires Claude Code lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `SessionEnd`) for this folder only. With these hooks, Claude Code gets the Project Brief when a session starts.
+
+**Codex**
+
+```bash
+mora project bind --scope project:my-app .
 codex mcp add mora -- mora mcp serve --project-dir "$PWD"
 ```
 
-- `mora hook install --project --scope project:my-app` binds the current folder to `project:my-app` and wires Claude Code lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `SessionEnd`) for this folder only.
+Codex has no Mora lifecycle hooks. It gets the Project Brief and searches when it calls Mora's MCP `brief` and `search_memory` tools. `codex mcp add` saves the server in your global Codex settings, so give each project's server its own name, such as `mora-my-app`.
+
 - The `--project-dir` in the MCP commands pins that server to one folder, so register it once per project.
-- To bind a folder without installing hooks, run `mora project bind --scope project:my-app .`.
 - Antigravity hooks are separate and **experimental**: `mora hook install --client antigravity` writes `SessionStart` and `PreInvocation` (no `Stop`) into `~/.gemini/config/hooks.json`. It has not been tested against a real Antigravity install. Under WSL it refuses unless you pass `--hooks-file /mnt/c/Users/<name>/.gemini/config/hooks.json`.
 
 ### 2. Record an owner rule and see what your agent gets
@@ -124,6 +184,18 @@ mora status --web                            # same, as a read-only page on 127.
 mora undo <memory-id>                        # remove an agent-written note from the vault
 mora teach memory retract --id <id> --yes    # hide an authored memory from retrieval while keeping history
 ```
+
+When your advice changes, replace the old note instead of adding a second one:
+
+```bash
+mora teach memory supersede --id <old-id> --title "Package manager" \
+  --text "Use pnpm in this repository. Use npm only for the legacy docs site." --yes
+mora confirm <new-id> --mine                 # in v0.17.2 the new version starts unconfirmed; this marks it as yours
+mora teach history --memory-id <old-id>      # the old note stays in the history
+mora teach undo <ledger-id>                  # go back to the old note
+```
+
+Search, read, and the Project Brief then show only the new version. A decision can also carry a review date: `mora write --type decision ... --as-of <time> --durability working --flip-conditions "..." --review-by <time>`. After that date, the brief marks it `(review date passed)`. See [Teach](docs/guide.md#teach).
 
 ### 4. Hand off work across sessions and machines
 
@@ -329,7 +401,7 @@ Mora's frozen evaluation corpora start from a written answer key, pin every byte
 ## More
 
 - [Guide](docs/guide.md): full CLI reference, project bindings, hooks, connectors, and upkeep.
-- [Agent skills](plugins/mora/README.md): portable Agent Plugins 1.0 package (`mora-recall`, `memory-capture`, `daily-brief-loop`).
+- [Agent skills](plugins/mora/README.md): portable Agent Plugins 1.0 package (`mora-recall`, `memory-capture`, `daily-brief-loop`, `dining-concierge`).
 - [Architecture](docs/architecture/00-overview.md): current design and code map.
 - [Contributing](CONTRIBUTING.md): build and review rules.
 - [Security](SECURITY.md): how to report a security issue. Never paste vault data or credentials into a public issue.
