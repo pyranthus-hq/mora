@@ -347,16 +347,27 @@ func cmdMCPProposals(ctx context.Context, args []string, stdout, stderr io.Write
 		if err := requireVerifiedOwnerAction(ownerAction{Kind: "proposal.reject", TargetID: args[1]}); err != nil {
 			return err
 		}
-		if _, err := decideMCPWriteProposal(ctx, cfg, args[1], "reject"); err != nil {
+		id := args[1]
+		decision, err := readMCPProposalDecision(cfg, id)
+		if err != nil {
+			return err
+		}
+		if decision != nil && decision.Status == "rejected" {
+			// The decision is already durable. A retry can finish removing
+			// a pending file left behind by failed or interrupted cleanup.
+			if _, _, err := recoverMCPWriteProposal(cfg, id, false, false, io.Discard); err != nil {
+				return err
+			}
+		} else if _, err := decideMCPWriteProposal(ctx, cfg, id, "reject"); err != nil {
 			return err
 		}
 
 		if jsonOut {
 			return emitReceipt(stdout, "mora.mcp.proposals", 1, mcpProposalsPayload{
-				Proposals: []mcpProposalRow{{ID: args[1]}}, Decision: "reject",
+				Proposals: []mcpProposalRow{{ID: id}}, Decision: "reject",
 			})
 		}
-		fmt.Fprintf(stdout, "Rejected %s.\n", args[1])
+		fmt.Fprintf(stdout, "Rejected %s.\n", id)
 		return nil
 	}
 	return errors.New("usage: mora mcp proposals <list|show ID|approve ID [ID...]|reject ID|recover ID [--retry|--close]>")
