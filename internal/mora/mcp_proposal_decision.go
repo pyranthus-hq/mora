@@ -332,6 +332,9 @@ func recoverMCPWriteProposal(cfg Config, id string, retry, closeIt bool, stdout 
 			return fmt.Errorf("nothing to recover: proposal %s has no decision record", id)
 		}
 		_, statErr := os.Lstat(path)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("cannot check pending proposal %s: %w", id, statErr)
+		}
 		hasFile := statErr == nil
 		finish := func(st string) error {
 			if hasFile {
