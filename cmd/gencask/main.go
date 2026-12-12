@@ -25,10 +25,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fixture := fs.Bool("fixture", false, "synthetic packaging only")
 	fixtureURL := fs.String("fixture-url", "", "loopback archive URL")
 	fixtureSHA := fs.String("fixture-sha256", "", "archive SHA-256")
+	archive := fs.String("archive", "", "validated production pair archive")
+	sourceManifest := fs.String("pair-manifest", "", "output pair manifest")
 	app := fs.String("app", "mora", "which Cask: mora (Mora.app) or status (Mora Status)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	var pair []byte
 	var body []byte
 	var err error
 	fixtureFlags, publicFlags := false, false
@@ -36,7 +39,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		switch f.Name {
 		case "fixture", "fixture-url", "fixture-sha256":
 			fixtureFlags = true
-		case "tag", "checksums", "app", "auto-updates":
+		case "tag", "checksums", "app", "auto-updates", "archive", "pair-manifest":
 			publicFlags = true
 		}
 	})
@@ -61,7 +64,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		defer manifest.Close()
-		if *app == "status" {
+		if *archive != "" || *sourceManifest != "" {
+			if *archive == "" || *sourceManifest == "" || *out == "-" || *sourceManifest == *out || *app != "mora" || *autoUpdates {
+				fmt.Fprintln(stderr, "gencask: pair requires archive, separate manifest and cask paths")
+				return 2
+			}
+			data, e := os.ReadFile(*archive)
+			if e != nil {
+				fmt.Fprintln(stderr, e)
+				return 1
+			}
+			body, pair, err = appbundle.GeneratePairCask(*tag, manifest, data, appbundle.CLILink)
+		} else if *app == "status" {
 			body, err = appbundle.GenerateStatusCask(*tag, manifest)
 		} else {
 			body, err = appbundle.GenerateCask(*tag, manifest, *autoUpdates)
@@ -77,6 +91,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	}
+	if pair != nil {
+		if err := atomicWrite(*sourceManifest, pair); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 	}
 	if err := atomicWrite(*out, body); err != nil {
 		fmt.Fprintf(stderr, "gencask: %v\n", err)
