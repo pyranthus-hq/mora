@@ -1,0 +1,32 @@
+{
+  "completed_at": "2026-12-11T17:07:15Z",
+  "global_reasons": [],
+  "harnesses": {
+    "claude": {
+      "candidate_failures": 0,
+      "critical_failures": [],
+      "evidence_errors": 0,
+      "missing_pairs": [],
+      "paired_tasks": 1,
+      "reasons": [],
+      "regressions": 0,
+      "verdict": "READY_FOR_HUMAN_REVIEW"
+    },
+    "codex": {
+      "candidate_failures": 0,
+      "critical_failures": [],
+      "evidence_errors": 0,
+      "missing_pairs": [],
+      "paired_tasks": 1,
+      "reasons": [],
+      "regressions": 0,
+      "verdict": "READY_FOR_HUMAN_REVIEW"
+    }
+  },
+  "overall": "READY_FOR_HUMAN_REVIEW",
+  "policy": "deterministic checks only; no LLM judges; harnesses never pooled",
+  "run_id": "fixture-run",
+  "suite_hash": "2e192ffe3c9f37170a6e19d9e145df0534a9922010734c90565a0c1e8d9e2914",
+  "v": 1,
+  "verdict_version": 1
+}

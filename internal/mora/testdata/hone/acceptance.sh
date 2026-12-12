@@ -29,7 +29,7 @@ mkdir -m 700 "$WORK/pass/out" "$WORK/pass/state"
 BASE=$(cat "$WORK/pass/baseline.sha") CAND=$(cat "$WORK/pass/candidate.sha")
 BEFORE=$(shasum -a 256 "$WORK/pass/skills/skills/active/demo/SKILL.md" | awk '{print $1}')
 set +e
-"$MORA" hone run demo --skills-repo "$WORK/pass/skills" --evals-repo "$WORK/pass/evals" --baseline "$BASE" --candidate "$CAND" --run-id pass-run --state-dir "$WORK/pass/state" --json > "$WORK/pass/run.stdout" 2> "$WORK/pass/run.stderr"
+"$MORA" hone run demo --harnesses codex --skills-repo "$WORK/pass/skills" --evals-repo "$WORK/pass/evals" --baseline "$BASE" --candidate "$CAND" --run-id pass-run --state-dir "$WORK/pass/state" --json > "$WORK/pass/run.stdout" 2> "$WORK/pass/run.stderr"
 rc=$?
 set -e
 python3 - "$WORK/pass/run.stdout" "$rc" <<'PY'
@@ -57,7 +57,7 @@ GIT_AUTHOR_DATE='2026-01-01T00:02:00Z' GIT_COMMITTER_DATE='2026-01-01T00:02:00Z'
 GIT_AUTHOR_DATE='2026-01-01T00:02:00Z' GIT_COMMITTER_DATE='2026-01-01T00:02:00Z' git -C "$BADROOT/skills" -c user.name='Hone Fixture' -c user.email=hone-fixture@example.invalid commit -q -m failing-candidate
 BAD=$(git -C "$BADROOT/skills" rev-parse HEAD)
 set +e
-"$MORA" hone run demo --skills-repo "$BADROOT/skills" --evals-repo "$BADROOT/evals" --baseline "$BASE" --candidate "$BAD" --run-id fail-run --state-dir "$BADROOT/state" --json > "$BADROOT/run.stdout" 2> "$BADROOT/run.stderr"
+"$MORA" hone run demo --harnesses codex --skills-repo "$BADROOT/skills" --evals-repo "$BADROOT/evals" --baseline "$BASE" --candidate "$BAD" --run-id fail-run --state-dir "$BADROOT/state" --json > "$BADROOT/run.stdout" 2> "$BADROOT/run.stderr"
 rc=$?
 set -e
 python3 - "$BADROOT/run.stdout" "$rc" <<'PY'

@@ -1,0 +1,16 @@
+{
+  "task_id": "critical-check",
+  "arm": "baseline",
+  "status": "pass",
+  "command": [
+    "/usr/bin/sandbox-exec",
+    "-p",
+    "(version 1)(deny default)(allow process*)(allow sysctl-read)(allow mach-lookup)(allow file-read*)(allow file-write* (subpath \"/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/scratch\"))(deny network*)",
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12",
+    "-I",
+    "/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/exam/check.py"
+  ],
+  "stdout": "status=pass\n",
+  "stderr": "",
+  "exit_code": 0
+}
