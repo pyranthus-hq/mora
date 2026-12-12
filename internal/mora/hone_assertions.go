@@ -218,7 +218,7 @@ func honeShow(out io.Writer, state, id string) error {
 	if e = json.Unmarshal(data, &r); e != nil {
 		return honeError(out, 70, "INVALID_RECORD", fmt.Errorf("malformed native record: %w", e))
 	}
-	if r.Artifacts == nil || len(r.Artifacts) == 0 || result["manifest"] == nil {
+	if len(r.Artifacts) == 0 || result["manifest"] == nil {
 		return honeError(out, 70, "INVALID_RECORD", errors.New("malformed native record: missing artifacts or embedded manifest"))
 	}
 	if r.Manifest.RunID != id {
