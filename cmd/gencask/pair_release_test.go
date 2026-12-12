@@ -195,7 +195,7 @@ func TestHistoricalExplicitGolden(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if !bytes.Equal(out.Bytes(), want) {
+			if !bytes.Equal(out.Bytes(), bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))) {
 				t.Fatal("golden drift")
 			}
 		})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -52,7 +53,7 @@ func fixtureInstallAssertion(appdir, link string, ids, signatures map[string]str
 			return errors.New("strict signature failure: " + app.name)
 		}
 		info, err := os.Stat(filepath.Join(appdir, app.name, "Contents", "MacOS", app.exe))
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0) {
 			return errors.New("missing executable: " + app.name)
 		}
 	}
