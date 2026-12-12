@@ -106,6 +106,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.
 	}
 	cmd := args[0]
 	switch cmd {
+	case "hone":
+		return cmdHone(ctx, args[1:], stdout, stderr)
 	case "init":
 		return cmdInit(ctx, args[1:], stdout, stderr, stdin)
 	case "setup":
@@ -358,6 +360,7 @@ AGENTS, HOOKS AND SERVERS:
   mora mcp serve-http              # profile-bound Streamable HTTP MCP on 127.0.0.1 (tunnel separately)
   mora remote expose               # print tunnel commands; executes none
   mora friction help               # record, recover, recall and review project friction
+  mora hone --help                 # evaluate immutable demo skills; run/show only, human review required
   mora mcp proposals list          # list writes staged by propose-mode MCP clients
   mora mcp proposals show <id>     # inspect full staged content before approving
   mora mcp proposals approve <id>...  # publish staged writes (one rebuild per call)

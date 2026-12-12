@@ -272,6 +272,10 @@
     "status": "static_only"
   },
   {
+    "path": "hone",
+    "status": "parses"
+  },
+  {
     "path": "hook",
     "status": "empty"
   },

@@ -29,6 +29,13 @@
   },
   "commands": [
     {
+      "path": "hone",
+      "kind": "verb",
+      "platform": "all",
+      "json_contract": "exempt",
+      "reason": "Native Hone run/show uses its own deterministic evaluation record and structured error protocol."
+    },
+    {
       "path": "init",
       "kind": "verb",
       "platform": "all",

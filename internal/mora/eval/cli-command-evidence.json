@@ -37,6 +37,17 @@
   },
   "groups": [
     {
+      "name": "native Hone evaluation",
+      "paths": ["hone"],
+      "evidence": {
+        "success": {"status": "test", "tests": ["TestHoneRunPassAndShowIdentity"]},
+        "json": {"status": "test", "tests": ["TestHoneRunPassAndShowIdentity"]},
+        "state": {"status": "test", "tests": ["TestHoneShowArtifactChecksumsStable"]},
+        "error": {"status": "test", "tests": ["TestHoneExitContract"]},
+        "refusal": {"status": "test", "tests": ["TestHoneNeverAdopts"]}
+      }
+    },
+    {
       "name": "help and version aliases",
       "paths": ["version", "--version", "-v", "help", "-h", "--help"],
       "evidence": {
