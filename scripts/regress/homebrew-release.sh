@@ -10,7 +10,7 @@ version=${tag#v}
 amd64="mora_${version}_darwin_amd64_app.zip"
 arm64="mora_${version}_darwin_arm64_app.zip"
 printf 'amd64-app-zip\n' > "$work/assets/$amd64"
-printf 'arm64-app-zip\n' > "$work/assets/$arm64"
+python3 "$root/scripts/regress/make-pair-fixture.py" --version "$version" --out "$work/assets/$arm64"
 (cd "$work/assets" && shasum -a 256 "$amd64" "$arm64") > "$work/assets/checksums-app.txt"
 printf 'fixture signature\n' > "$work/assets/checksums-app.txt.cosign.sig"
 printf 'fixture certificate\n' > "$work/assets/checksums-app.txt.cosign.pem"
@@ -104,3 +104,9 @@ fail_case mismatched-app-checksum
 metadata
 export MOCK_COSIGN_FAIL=1
 fail_case invalid-manifest-signature
+
+unset MOCK_COSIGN_FAIL
+printf 'not a zip archive\n' > "$work/assets/$arm64"
+(cd "$work/assets" && shasum -a 256 "$amd64" "$arm64") > "$work/assets/checksums-app.txt"
+metadata
+fail_case invalid-pair-archive

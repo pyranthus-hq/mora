@@ -163,11 +163,12 @@ func plistStrings(b []byte) (map[string]string, error) {
 		if !ok {
 			continue
 		}
-		if s.Name.Local == "key" {
+		switch s.Name.Local {
+		case "key":
 			if e = d.DecodeElement(&key, &s); e != nil {
 				return nil, e
 			}
-		} else if s.Name.Local == "string" {
+		case "string":
 			var v string
 			if e = d.DecodeElement(&v, &s); e != nil {
 				return nil, e

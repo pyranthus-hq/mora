@@ -149,6 +149,10 @@ func TestProductionPairChecksumRefusals(t *testing.T) {
 
 // AC-002.3 AC-002.4: distinct bundle failures and wrong CLI target.
 func TestProductionPairBundleRefusals(t *testing.T) {
+	nonzip := []byte("not a zip archive")
+	if code, _, err := pairRun(t, nonzip, pairChecksums(nonzip)); code == 0 || !strings.Contains(err, "damaged companion bundle") {
+		t.Fatalf("non-ZIP release accepted: %d %s", code, err)
+	}
 	for change, want := range map[string]string{"missing status": "missing companion bundle", "missing mora": "missing companion bundle", "damaged": "damaged companion bundle", "version": "incompatible companion bundle", "backend": "incompatible companion bundle", "unsafe": "unsafe archive member", "symlink": "unsafe archive member"} {
 		t.Run(change, func(t *testing.T) {
 			b := pairArchive(t, change)
