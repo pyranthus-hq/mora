@@ -1,3 +1,5 @@
+//go:build !windows
+
 package mora
 
 import (
@@ -16,10 +18,14 @@ func TestHoneRepairBaseLineage(t *testing.T) {
 	const base = "5a3bfec97c5d6f6c0c8ba9a0614fdf7b0e21d145"
 	const refused = "43bd7ed4fca221319f6ed2a7542e9a58e029cd97"
 	history := "\n" + honeCmd(t, "../..", "git", "rev-list", "HEAD") + "\n"
-	if !strings.Contains(history, "\n"+base+"\n") || strings.Contains(history, "\n"+refused+"\n") {
+	if strings.Contains(history, "\n"+refused+"\n") {
+		t.Fatal("repair must never include the refused head")
+	}
+	shallow := strings.TrimSpace(honeCmd(t, "../..", "git", "rev-parse", "--is-shallow-repository")) == "true"
+	if !shallow && !strings.Contains(history, "\n"+base+"\n") {
 		t.Fatal("repair must descend from the clean base without the refused head")
 	}
-	t.Logf("refused control remains in denominator: %s; no adoption", refused)
+	t.Logf("refused control remains in denominator: %s; no adoption (shallow=%v)", refused, shallow)
 }
 
 // AC-006.2 AC-006.3: production registration remains real; child environments

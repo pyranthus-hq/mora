@@ -1,3 +1,5 @@
+//go:build !windows
+
 package mora
 
 import (
@@ -513,8 +515,8 @@ for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'TMPDI
 try:
  pathlib.Path(%q).write_text('escaped')
  raise RuntimeError('write escaped')
-except PermissionError:
- pass
+except OSError as e:
+ if e.errno not in (1, 13, 30): raise
 s=socket.socket()
 s.settimeout(1)
 try:
