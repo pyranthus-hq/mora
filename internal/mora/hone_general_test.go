@@ -378,7 +378,7 @@ func TestGeneralHoneArtifactsAndReadback(t *testing.T) {
 	}
 	honeMustWrite(t, filepath.Join(dir, "result.json"), string(data))
 	snapshot = honeSnapshot(t, dir)
-	out := generalCall(t, 2, "show", "artifacts", "--state-dir", filepath.Join(f.root, "state"), "--json")
+	out := generalCall(t, 0, "show", "artifacts", "--state-dir", filepath.Join(f.root, "state"), "--json")
 	if !bytes.Contains(out, []byte("REJECTED")) || !reflect.DeepEqual(snapshot, honeSnapshot(t, dir)) {
 		t.Fatal("show failed current disk")
 	}

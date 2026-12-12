@@ -439,6 +439,9 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 				}
 				if o.Status != "error" && !honeAssertions(task, o, home) {
 					o.Status = "fail"
+					if honeMissingObservation(task, o, home) {
+						o.Status = "indeterminate"
+					}
 				}
 				pair = append(pair, o)
 				record.Observations = append(record.Observations, o)
@@ -450,6 +453,11 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 					data, _ := json.Marshal(row)
 					raw.Write(data)
 					raw.WriteByte('\n')
+				}
+			}
+			for _, o := range pair {
+				if o.Status == "indeterminate" {
+					h.Evidence++
 				}
 			}
 			if pair[0].Status == "error" || pair[1].Status == "error" {
@@ -478,6 +486,13 @@ func cmdHone(ctx context.Context, args []string, out, stderr io.Writer) error {
 		if h.Evidence > 0 {
 			code = 3
 			record.Overall = "NEEDS_HUMAN"
+			for _, o := range record.Observations {
+				if o.Status == "indeterminate" {
+					record.Overall = "INCOMPLETE_EVIDENCE"
+					break
+				}
+			}
+			record.Complete = false
 		}
 	}
 	record.ExitCode = code

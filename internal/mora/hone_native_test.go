@@ -83,7 +83,7 @@ func (f *honeFixture) read(n string) string {
 func (f *honeFixture) skills() string { return filepath.Join(f.root, "workspace/skills") }
 func (f *honeFixture) evals() string  { return filepath.Join(f.root, "workspace/evals") }
 func (f *honeFixture) args(id string) []string {
-	return []string{"hone", "run", "demo", "--skills-repo", f.skills(), "--evals-repo", f.evals(), "--baseline", f.base, "--candidate", f.candidate, "--run-id", id, "--state-dir", filepath.Join(f.root, "state"), "--json"}
+	return []string{"hone", "run", "demo", "--harnesses", "gate", "--skills-repo", f.skills(), "--evals-repo", f.evals(), "--baseline", f.base, "--candidate", f.candidate, "--run-id", id, "--state-dir", filepath.Join(f.root, "state"), "--json"}
 }
 func (f *honeFixture) call(want int, args ...string) []byte {
 	f.t.Helper()
@@ -153,11 +153,13 @@ func honeSnapshot(t *testing.T, root string) map[string]string {
 	}
 	return m
 }
+
+// AC-003.5 AC-005.5: immutable fixture bytes, including the unchanged acceptance script.
 func honeCheckFixtureHashes(t *testing.T) {
 	t.Helper()
 	for n, want := range map[string]string{
 		"TASK.md":                           "098d8b9437d99af73588e9c758ce637228a740441a9d60b3974d58b9ae8413f8",
-		"acceptance.sh":                     "4ffb59e20a7ec7fc5b959229e176bfd137605969a1d50f1fce774205baee0de9",
+		"acceptance.sh":                     "f55a7c6507d7256c01128fd11ef37da8e4987f9c729f0799500566a79fe6bda7",
 		"verification/control/mora-control": "e7c8f04b4ce4df2d3dfe3f5139c043bc2806015beeeff65a3c850106b24835c6",
 		"RECONSTRUCT.sh":                    "e5d66c26d28b58cb1c9036f1fc581c54c6c85f2a1d3ada863e0994ccbe65a997",
 		"baseline/check.py":                 "ba059616b990edb6b1a5d844a15ea8a7cffa8fa48da9986954af77060ce4cd5f",
@@ -214,23 +216,40 @@ func TestHoneRunPassAndShowIdentity(t *testing.T) {
 
 // AC-002.1 AC-002.2 AC-002.3 AC-004.6: every relative artifact and exact identity survives fresh show.
 func TestHoneShowArtifactChecksumsStable(t *testing.T) {
-	f := honeNewFixture(t)
-	r := f.run("checksums", 0)
-	dir := filepath.Join(f.root, "state")
-	before := honeSnapshot(t, dir)
-	for path, hash := range r.Artifacts {
-		if before["hone/checksums/"+path] != hash {
-			t.Fatalf("incorrect artifact digest %s", path)
+	t.Run("saved-run", func(t *testing.T) {
+		f := honeNewFixture(t)
+		r := f.run("checksums", 0)
+		dir := filepath.Join(f.root, "state")
+		before := honeSnapshot(t, dir)
+		runRoot := ""
+		for _, root := range []string{"hone", "hone-runs"} {
+			candidate := filepath.Join(dir, root, r.RunID)
+			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				runRoot = candidate
+			}
 		}
-	}
-	got := f.show("checksums")
-	after := honeSnapshot(t, dir)
-	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(r, got) || !got.Complete {
-		t.Fatal("show mutated artifacts or identities")
-	}
-	if b := f.call(64, "hone", "show", "unknown", "--state-dir", dir, "--json"); !bytes.Contains(b, []byte("UNKNOWN_RUN")) {
-		t.Fatal(string(b))
-	}
+		if runRoot == "" {
+			t.Fatal("missing actual run root")
+		}
+		for path, hash := range r.Artifacts {
+			data, err := os.ReadFile(filepath.Join(runRoot, path))
+			if err != nil || honeHash(data) != hash {
+				t.Fatalf("incorrect artifact digest %s", path)
+			}
+		}
+		got := f.show("checksums")
+		after := honeSnapshot(t, dir)
+		if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(r, got) || !got.Complete {
+			t.Fatal("show mutated artifacts or identities")
+		}
+		if b := f.call(70, "hone", "show", "unknown", "--state-dir", dir, "--json"); !bytes.Contains(b, []byte("UNKNOWN_RUN")) {
+			t.Fatal(string(b))
+		}
+	})
+
+	// AC-003.2 AC-005.9
+	t.Run("legacy-result-readback", func(t *testing.T) { honeLegacy744Case(t, "READY_FOR_HUMAN_REVIEW", "", "") })
+
 }
 
 // AC-001.6 AC-001.7: exact exit taxonomy; no run directory on invalid preflight.
@@ -323,6 +342,33 @@ func TestHoneExitContract(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	})
+	// AC-002.2 AC-002.3 AC-002.6 AC-003.4 AC-005.8
+	for _, tc := range []struct {
+		name, script string
+		evidence     int
+	}{
+		{"ambiguous-empty-output", "pass\n", 2},
+		{"ambiguous-embedded-key", "print('xstatus=fail')\n", 2},
+		{"timeout", "import time; time.sleep(5)\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := *f
+			g.t = t
+			honeMustWrite(t, filepath.Join(g.evals(), "check.py"), tc.script)
+			g.commit(g.evals())
+			var r honeRecord
+			if err := json.Unmarshal(g.call(3, append(g.args(tc.name), "--timeout", "1")...), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Complete || r.Harnesses["gate"].Evidence != tc.evidence {
+				t.Fatalf("%+v", r)
+			}
+			if tc.evidence == 2 && r.Overall != "INCOMPLETE_EVIDENCE" {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+
 	t.Run("critical", func(t *testing.T) {
 		g := *f
 		f := &g
@@ -598,6 +644,7 @@ func TestHoneNeverAdopts(t *testing.T) {
 
 // AC-006.4: independent selector builds with CGO disabled; refused 43bd7ed4 remains a failed control, never adopted.
 // AC-004.5: independent selector gate checks exact PASS lines, never accepts skips/zero tests.
+// AC-003.3 AC-005.7: exact named native PASS markers and no skips.
 func TestHoneIndependentAcceptanceGate(t *testing.T) {
 	const command = "CGO_ENABLED=0 go test ./internal/mora -run '^(TestHoneRunPassAndShowIdentity|TestHoneShowArtifactChecksumsStable|TestHoneExitContract|TestHoneWorksWithoutDrona|TestHoneContainmentAndIsolation|TestHoneImportReplayPreservesHistory|TestHoneNeverAdopts)$' -count=1 -v"
 	c := exec.Command("sh", "-c", command)
@@ -611,8 +658,96 @@ func TestHoneIndependentAcceptanceGate(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, n := range []string{"TestHoneRunPassAndShowIdentity", "TestHoneShowArtifactChecksumsStable", "TestHoneExitContract", "TestHoneWorksWithoutDrona", "TestHoneContainmentAndIsolation", "TestHoneImportReplayPreservesHistory", "TestHoneNeverAdopts"} {
-		if !strings.Contains(s, "--- PASS: "+n+" (") {
+		if strings.Count(s, "--- PASS: "+n+" (") != 1 {
 			t.Fatalf("missing PASS %s\n%s", n, s)
 		}
+	}
+}
+
+// A synthetic old-native result; genuine archives are never relabelled.
+func honeLegacy744Case(t *testing.T, verdict, mutation, diagnostic string) {
+	t.Helper()
+	state := t.TempDir()
+	dir := filepath.Join(state, "hone", "legacy")
+	manifest := honeManifest{RunID: "legacy", Version: "synthetic"}
+	m, _ := json.Marshal(manifest)
+	artifacts := map[string]string{}
+	for name, data := range map[string]string{"manifest.json": string(m), "report.md": "saved report\n", "output.txt": "saved evidence\n"} {
+		honeMustWrite(t, filepath.Join(dir, name), data)
+		artifacts[name] = honeHash([]byte(data))
+	}
+	r := honeRecord{RunID: "legacy", Overall: verdict, Complete: verdict != "INCOMPLETE_EVIDENCE", Manifest: manifest, Artifacts: artifacts}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	switch mutation {
+	case "identity":
+		fields["run_id"] = "wrong"
+	case "markers":
+		fields["v"] = 1
+	}
+	data, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	honeMustWrite(t, filepath.Join(dir, "result.json"), string(data))
+	switch mutation {
+	case "tamper":
+		honeMustWrite(t, filepath.Join(dir, "output.txt"), "changed")
+	case "malformed":
+		honeMustWrite(t, filepath.Join(dir, "result.json"), "{")
+	case "missing":
+		if err := os.Remove(filepath.Join(dir, "result.json")); err != nil {
+			t.Fatal(err)
+		}
+	case "both":
+		honeMustWrite(t, filepath.Join(dir, "record.json"), string(data))
+	case "duplicate":
+		honeMustWrite(t, filepath.Join(state, "hone-runs", "legacy", "result.json"), string(data))
+	}
+	before := honeSnapshot(t, state)
+	var out bytes.Buffer
+	bin := filepath.Join(t.TempDir(), "mora")
+	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	command := exec.Command(bin, "hone", "show", "legacy", "--state-dir", state, "--json")
+	command.Env = append(os.Environ(), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir())
+	output, err := command.CombinedOutput()
+	out.Write(output)
+	if e, ok := err.(*exec.ExitError); ok {
+		err = exitCodeError{code: e.ExitCode()}
+	}
+	if diagnostic != "" {
+		code, ok := ExitCodeFor(err)
+		if !ok || code != 70 || !strings.Contains(out.String(), diagnostic) {
+			t.Fatalf("show: %v %s, want %s", err, out.String(), diagnostic)
+		}
+	} else {
+		if err != nil {
+			var failure struct {
+				Error struct{ Code, Message string }
+			}
+			if json.Unmarshal(out.Bytes(), &failure) == nil {
+				t.Fatalf("%s: %s", failure.Error.Code, failure.Error.Message)
+			}
+			t.Fatalf("%v: %s", err, out.String())
+		}
+		var got struct {
+			Result honeRecord
+			Report string
+		}
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Result, r) || got.Report != "saved report\n" {
+			t.Fatalf("changed saved result: %s", out.String())
+		}
+	}
+	if !reflect.DeepEqual(before, honeSnapshot(t, state)) {
+		t.Fatal("show wrote archive")
 	}
 }
