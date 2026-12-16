@@ -26,8 +26,9 @@ read the [architecture documents](architecture/00-overview.md).
 Mora is beta software. Back up important data. Check cited source records
 before you act on an answer.
 
-For a first search with one made-up note, start with the
-[copy-and-paste prompt](../README.md#try-it-with-your-assistant).
+To have Claude Code, Codex, or Cursor install and configure Mora interactively, start with the
+[copy setup prompt](../README.md#copy-setup-prompt) (which follows the
+[agent setup runbook](agent-setup.md)).
 
 The commands below install the latest stable release, **v0.17.2**. Each one
 downloads the installer from the `v0.17.2` tag and selects that version. Do not
