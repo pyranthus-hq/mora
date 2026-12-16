@@ -20,6 +20,7 @@ type LiveFetcher struct {
 	cal                 *calendar.Service
 	gmailWait           func(context.Context, time.Duration) error
 	gmailThreadPace     sync.Mutex
+	gmailCooldown       gmailCooldown
 	gmailStatsMu        sync.Mutex
 	gmailStats          GmailRunStats
 	gmailHistoryChanges bool
