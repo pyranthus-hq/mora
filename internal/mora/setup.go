@@ -411,8 +411,6 @@ func runSetupMenu(ctx context.Context, cfg Config, stdin io.Reader, stdout, stde
 		return nil
 	}
 
-	imessageSelected := containsType(selected, "imessage")
-
 	// Update policy is explicit consent for the product's GitHub-release egress.
 	// App installs default to verified automatic apply; released CLI installs
 	// default to notification; source builds resolve to off.
@@ -440,11 +438,44 @@ func runSetupMenu(ctx context.Context, cfg Config, stdin io.Reader, stdout, stde
 	if err := writeConfig(cfg); err != nil {
 		return err
 	}
+	return finishSetup(cfg, policy, stdout, stderr, func() error {
+		return setUpSelectedConnectors(ctx, cfg, selected, stdin, stdout, stderr)
+	})
+}
+
+// finishSetup runs the connector half of setup, then installs the update-daily
+// job for an active policy. The order matters: the job can replace Mora.app and
+// its index schema, so it must not be loaded while setup still writes the index.
+// A job loaded by an earlier install is therefore suspended first: its plist is
+// replaced and the loaded copy is booted out before any connector runs. If that
+// fails, the old job may still be running, so setup stops there: no connector
+// runs, and no later install can hide the failure. A job that is not loaded, or
+// a machine with no GUI session, is not a failure.
+//
+// After a successful suspend, the job is installed on every exit from connectors (success, Google skipped,
+// error, or cancel) because the policy that calls for it is already saved. An
+// install failure is a warning, never a setup failure: a machine that cannot load
+// the job (launchctl over SSH, for example) keeps its connectors.
+func finishSetup(cfg Config, policy updatePolicy, stdout, stderr io.Writer, connectors func() error) error {
 	if policy != updatePolicyOff {
-		if err := installSchedule(stdout, cfg, "update-daily"); err != nil {
-			return fmt.Errorf("install update-daily schedule: %w", err)
+		if err := suspendSchedule(cfg, "update-daily"); err != nil {
+			return fmt.Errorf("setup stopped before it enabled any connector, because it could not suspend the update-daily job: %w\nYour update policy is saved. Fix the cause, then run `mora connectors setup` again", err)
 		}
 	}
+	err := connectors()
+	if policy != updatePolicyOff {
+		if schedErr := installSchedule(stdout, cfg, "update-daily"); schedErr != nil {
+			fmt.Fprintf(stderr, "warning: could not install the update-daily schedule, so Mora will not check for updates on its own: %v\n", schedErr)
+			fmt.Fprintln(stderr, "Your update policy is saved. Retry later with `mora schedule install update-daily`.")
+		}
+	}
+	return err
+}
+
+// setUpSelectedConnectors is the part of the interactive menu after the update
+// policy: readiness checks, deny-list, backfill consent, enable, and backfill.
+func setUpSelectedConnectors(ctx context.Context, cfg Config, selected []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	imessageSelected := containsType(selected, "imessage")
 
 	// Canonical guided order (UI-SPEC §B): multi-select → (if iMessage) readiness →
 	// Google detect-and-skip → deny-list → backfill confirm → enable → backfill.
