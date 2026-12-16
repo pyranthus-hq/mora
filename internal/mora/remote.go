@@ -32,6 +32,9 @@ const (
 	// port silently replaces that mapping and opens it to the internet.
 	defaultFunnelPort = 8443
 
+	// funnelCollisionWarning travels with port 443 in both renderings.
+	funnelCollisionWarning = "`mora companion expose` also uses port 443 by default; this Funnel replaces any mapping already on that port, and the off command does not restore it"
+
 	quickTunnelSuffix = ".trycloudflare.com"
 	// quickTunnelPlaceholder stands in until cloudflared prints the name it was
 	// assigned. Like hostnamePlaceholder it is not a valid hostname, so a command
@@ -114,6 +117,12 @@ func buildRemoteExposeCommands(port, funnelPort int, hostname string) remoteExpo
 			"--allow-host", allowHost,
 		}
 	}
+	note := "prints user-controlled tunnel commands only; Mora never starts a tunnel. " +
+		"cloudflare_command starts a new quick tunnel, which gets a new hostname; " +
+		"do not run it when the tunnel named in cloudflare_listen_command is already running"
+	if funnelPort == defaultTailnetHTTPSPort {
+		note += ". Warning: " + funnelCollisionWarning
+	}
 	return remoteExposePayload{
 		ListenerPort:  port,
 		Backend:       backend + "/mcp",
@@ -137,7 +146,7 @@ func buildRemoteExposeCommands(port, funnelPort int, hostname string) remoteExpo
 			"tailscale", "funnel", funnelFlag, "off",
 		},
 		ExecutesNothing: true,
-		Note:            "prints user-controlled tunnel commands only; Mora never starts a tunnel",
+		Note:            note,
 	}
 }
 
@@ -220,19 +229,27 @@ func cmdRemoteExpose(ctx context.Context, args []string, stdout io.Writer) error
 		fmt.Fprintln(stdout, "or re-run with --hostname NAME and copy the lines verbatim.")
 	}
 	if out.FunnelPort == defaultTailnetHTTPSPort {
-		fmt.Fprintln(stdout, "Warning: `mora companion expose` also uses port 443 by default. This Funnel replaces")
-		fmt.Fprintln(stdout, "any mapping already on that port, and the off command below does not restore it.")
+		fmt.Fprintf(stdout, "Warning: %s.\n", funnelCollisionWarning)
 	}
 	fmt.Fprintln(stdout, "Stop this Funnel:")
 	fmt.Fprintf(stdout, "  %s\n", shellLine(out.FunnelOffCommand))
 	fmt.Fprintln(stdout)
 
-	fmt.Fprintln(stdout, "Cloudflare quick tunnel: start the tunnel first. It prints the")
-	fmt.Fprintln(stdout, "https://NAME.trycloudflare.com address it was assigned:")
-	fmt.Fprintf(stdout, "  %s\n", shellLine(out.CloudflareCommand))
-	fmt.Fprintln(stdout, "Then start the MCP server with that name in --allow-host:")
-	fmt.Fprintf(stdout, "  %s\n", shellLine(out.CloudflareListenCommand))
-	if !out.CloudflareHostnameKnown {
+	if out.CloudflareHostnameKnown {
+		// The name belongs to a tunnel that is already running. Printing the
+		// cloudflared command here would replace it with one this server refuses.
+		fmt.Fprintf(stdout, "Cloudflare quick tunnel: you already have %s.\n", *hostname)
+		fmt.Fprintf(stdout, "Keep the quick tunnel running. It must forward to http://127.0.0.1:%d. Start the MCP server:\n", out.ListenerPort)
+		fmt.Fprintf(stdout, "  %s\n", shellLine(out.CloudflareListenCommand))
+		fmt.Fprintf(stdout, "Agents connect to https://%s/mcp\n", *hostname)
+		fmt.Fprintln(stdout, "A new quick tunnel gets a new name. If you start one, restart the MCP server")
+		fmt.Fprintln(stdout, "with the new name in --allow-host.")
+	} else {
+		fmt.Fprintln(stdout, "Cloudflare quick tunnel: start the tunnel first. It prints the")
+		fmt.Fprintln(stdout, "https://NAME.trycloudflare.com address it was assigned:")
+		fmt.Fprintf(stdout, "  %s\n", shellLine(out.CloudflareCommand))
+		fmt.Fprintln(stdout, "Then start the MCP server with that name in --allow-host:")
+		fmt.Fprintf(stdout, "  %s\n", shellLine(out.CloudflareListenCommand))
 		fmt.Fprintf(stdout, "Replace %s with the assigned name. It changes each\n", quickTunnelPlaceholder)
 		fmt.Fprintln(stdout, "time you start a quick tunnel.")
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -255,6 +256,10 @@ func load(ctx context.Context) (Config, error) {
 	return resolve(ctx, cfg, injected)
 }
 
+// tableHeader matches a complete TOML table header. Mora defines no tables, so
+// one is ignored like an unknown key, not refused.
+var tableHeader = regexp.MustCompile(`^(\[[^\[\]]+\]|\[\[[^\[\]]+\]\])\s*(#.*)?$`)
+
 // resolve layers config.toml and — only when NOT context-injected — the process
 // environment over the base config. The env skip mirrors what hermetic tests
 // used to guarantee by blanking MORA_VAULT: an injected root must never be
@@ -271,16 +276,22 @@ func resolve(ctx context.Context, cfg Config, injected bool) (Config, error) {
 		}
 		return cfg, err
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	// Windows editors may begin the file with a byte order mark.
+	for i, line := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		if tableHeader.MatchString(line) {
 			continue
 		}
+		parts := strings.SplitN(line, "=", 2)
 		key := strings.TrimSpace(parts[0])
+		if len(parts) != 2 || key == "" {
+			// Skipping the line would run on defaults the owner did not choose.
+			// The text stays out of the message, because it may hold a secret.
+			return cfg, fmt.Errorf("%s:%d: malformed line: want `key = value`, a comment, or a blank line", path, i+1)
+		}
 		val := genericutil.ExpandHome(ParseValue(parts[1]))
 		switch key {
 		case "vault_dir":

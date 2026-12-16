@@ -101,8 +101,20 @@ func TestRemoteExposeReportsUnreadableConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A directory in the file's place is unreadable on every platform.
 	path := filepath.Join(cfg.ConfigDir, "config.toml")
+	if err := os.WriteFile(path, []byte("# note\n[broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"--json"}} {
+		out, err := remoteExposeRun(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "config.toml:2:") {
+			t.Errorf("malformed config.toml, args %v: err = %v, want the file and line", args, err)
+		}
+		if out != "" {
+			t.Errorf("malformed config.toml, args %v: printed output beside the error:\n%s", args, out)
+		}
+	}
+	// A directory in the file's place is unreadable on every platform.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +143,7 @@ func TestRemoteExposeRefusesBadHostname(t *testing.T) {
 		"node.example.ts.net:8443",
 		"node.example.ts.net:443",
 		"[2001:db8::1]",
+		".",
 		hostnamePlaceholder,
 	} {
 		out, err := remoteExposeRun(t, "--hostname", host)
@@ -158,6 +171,11 @@ func TestMCPServeHTTPRefusesBadAllowHost(t *testing.T) {
 		"node.example.ts.net,https://other.example",
 		"127.0.0.1:nope",
 		"*.trycloudflare.com",
+		".",
+		"..",
+		":443",
+		"node.example.ts.net,.",
+		"node.example.ts.net:8443:443",
 		hostnamePlaceholder,
 	} {
 		if err := serve(allow); err == nil || !strings.Contains(err.Error(), "invalid --allow-host") {
@@ -221,6 +239,13 @@ func TestRemoteExposeFunnelAvoidsCompanionPort(t *testing.T) {
 		t.Errorf("--funnel-port 443 does not name the companion collision: err = %v\n%s", err, human)
 	}
 
+	for port, want := range map[string]bool{"443": true, "8443": false} {
+		note, _ := remoteExposeJSON(t, "--funnel-port", port)["note"].(string)
+		if strings.Contains(note, "mora companion expose") != want {
+			t.Errorf("--funnel-port %s: companion warning in note = %v, want %v: %q", port, !want, want, note)
+		}
+	}
+
 	human, err := remoteExposeRun(t, "--hostname", host)
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +303,31 @@ func TestRemoteExposeCloudflareHasItsOwnListenCommand(t *testing.T) {
 		t.Errorf("Funnel listen command carries a Cloudflare host: %s", funnel)
 	}
 
-	human, err := remoteExposeRun(t, "--hostname", funnelHost)
+	if note, _ := got["note"].(string); !strings.Contains(note, "cloudflare_command starts a new quick tunnel") {
+		t.Errorf("receipt does not say cloudflare_command is for a new tunnel: %q", note)
+	}
+
+	// That name belongs to a running tunnel. Starting another one would assign a
+	// different name, and the server command beside it would answer 403.
+	human, err := remoteExposeRun(t, "--hostname", quickHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(human, "'cloudflared'") {
+		t.Errorf("known quick tunnel: output tells the operator to start another one:\n%s", human)
+	}
+	for _, want := range []string{
+		"Keep the quick tunnel",
+		"'--allow-host' '" + quickHost + "'",
+		"https://" + quickHost + "/mcp",
+		"A new quick tunnel gets a new name",
+	} {
+		if !strings.Contains(human, want) {
+			t.Errorf("known quick tunnel: output missing %q:\n%s", want, human)
+		}
+	}
+
+	human, err = remoteExposeRun(t, "--hostname", funnelHost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +351,15 @@ func TestMCPHTTPAllowHostPorts(t *testing.T) {
 		{"node.example.ts.net", "node.example.ts.net:443", http.StatusOK},
 		{"node.example.ts.net", "node.example.ts.net:8443", http.StatusForbidden},
 		{"127.0.0.1:9999", "127.0.0.1:9999", http.StatusOK},
+		{"[2001:db8::1]:443", "[2001:db8::1]", http.StatusOK},
+		{"[2001:db8::1]", "[2001:db8::1]:443", http.StatusOK},
+		// Two ports are not an authority, whichever side sends them.
+		{"node.example.ts.net:8443", "node.example.ts.net:8443:443", http.StatusForbidden},
+		{"node.example.ts.net:8443:443", "node.example.ts.net:8443", http.StatusForbidden},
+		// An empty name is never an allowed host.
+		{".", "", http.StatusForbidden},
+		{".", ":443", http.StatusForbidden},
+		{":443", "", http.StatusForbidden},
 	} {
 		if code := hostStatus(t, []string{"--allow-host", tc.allow}, tc.host); code != tc.want {
 			t.Errorf("--allow-host %s, Host %s: got %d, want %d", tc.allow, tc.host, code, tc.want)

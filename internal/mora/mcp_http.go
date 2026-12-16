@@ -130,11 +130,25 @@ func cmdMCPServeHTTP(ctx context.Context, args []string, stdout, stderr io.Write
 // server compares ports and a local forward arrives on a different one.
 func checkMCPAllowHost(host string) error {
 	host = strings.TrimSuffix(host, ".")
+	if host == "" {
+		// CheckAllowHost reads "" as "no extra host"; here it is a named one.
+		return fmt.Errorf("%w (the host is empty)", companion.ErrBadAllowHost)
+	}
 	if rest, ok := strings.CutPrefix(host, companion.LoopbackHost); ok && (rest == "" || rest[0] == ':') {
 		host = "localhost" + rest
 	}
 	_, err := companion.CheckAllowHost(host)
 	return err
+}
+
+// trimHTTPSPort removes an explicit :443, which clients omit, so both spellings
+// compare equal. The authority is parsed, not just cut at the suffix, so that
+// name:8443:443 never becomes name:8443.
+func trimHTTPSPort(host string) string {
+	if _, port, err := net.SplitHostPort(host); err == nil && port == "443" {
+		return strings.TrimSuffix(host, ":443")
+	}
+	return host
 }
 
 func newMCPHTTPServer(port int, extraHosts []string, loadStore func() (agentsStore, error)) *mcpHTTPServer {
@@ -143,24 +157,18 @@ func newMCPHTTPServer(port int, extraHosts []string, loadStore func() (agentsSto
 		allowed[h+":"+strconv.Itoa(port)] = true
 	}
 	for _, h := range extraHosts {
-		h = strings.ToLower(strings.TrimSuffix(h, "."))
-		// Clients omit the default HTTPS port, so name:443 means the bare name.
-		allowed[strings.TrimSuffix(h, ":443")] = true
+		if h = trimHTTPSPort(strings.ToLower(strings.TrimSuffix(h, "."))); h != "" {
+			allowed[h] = true
+		}
 	}
 	return &mcpHTTPServer{port: port, allowedHosts: allowed, loadStore: loadStore}
 }
 
 func (s *mcpHTTPServer) hostAllowed(host string) bool {
 	host = strings.ToLower(host)
-	if s.allowedHosts[host] {
-		return true
-	}
 	// A tunnel may forward the public name with an explicit :443.
 	// Any other port has to be named in --allow-host.
-	if h, ok := strings.CutSuffix(host, ":443"); ok {
-		return s.allowedHosts[h]
-	}
-	return false
+	return s.allowedHosts[host] || s.allowedHosts[trimHTTPSPort(host)]
 }
 
 func (s *mcpHTTPServer) handler(base context.Context) http.Handler {

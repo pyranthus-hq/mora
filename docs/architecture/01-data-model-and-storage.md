@@ -300,7 +300,7 @@ Identity safety is preserved end-to-end. `indexUpsert` applies the **same** vaul
 
 ## Config & paths
 
-`defaultConfig` (`config.go`) seeds XDG-style defaults under `$HOME`; `loadConfig` (`config.go`) overlays a tiny hand-parsed `config.toml` (only `vault_dir`, `data_dir`, `state_dir` keys; `~` expanded via `genericutil.ExpandHome`). `ConfigDir` is **not** overridable — it's always where `config.toml` lives.
+`defaultConfig` (`config.go`) seeds XDG-style defaults under `$HOME`; `loadConfig` (`config.go`) overlays a tiny hand-parsed `config.toml` (only `vault_dir`, `data_dir`, `state_dir` keys; `~` expanded via `genericutil.ExpandHome`). Each setting is one `key = value` line. Blank lines, `#` comments, unknown keys and table headers are ignored; any other line is an error that names the file and line. `ConfigDir` is **not** overridable — it's always where `config.toml` lives.
 
 | Var / path | Default | Purpose |
 |---|---|---|
