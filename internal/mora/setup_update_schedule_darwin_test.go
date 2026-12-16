@@ -44,6 +44,9 @@ func openTestPTY(t *testing.T) (keyboard, terminal *os.File) {
 // launchctl is always the caller's stub.
 func driveSetupMenu(t *testing.T, cfg Config, connector string, stdout, stderr *lockedBuffer) error {
 	t.Helper()
+	// huh switches to numbered accessible prompts when TERM is "dumb", and those
+	// ignore the arrow keys sent below, so do not inherit the parent shell's TERM.
+	t.Setenv("TERM", "xterm-256color")
 	keyboard, terminal := openTestPTY(t)
 	done := make(chan error, 1)
 	go func() { done <- runSetupMenu(testCtx(t), cfg, terminal, stdout, stderr) }()
