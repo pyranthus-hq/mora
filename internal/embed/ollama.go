@@ -54,23 +54,34 @@ func (e OllamaEmbedder) ModelID() string {
 // digestForModel extracts the content digest of `model` from an Ollama /api/tags
 // response body. Ollama resolves a bare name (e.g. "nomic-embed-text") to its
 // ":latest" tag, so a bare name matches both an exact entry and the ":latest"-tagged
-// one. Returns "" if the reply decodes but lists no digest for the model; the caller then
-// uses the bare model id. A body that does not decode, such as one whose digest is a
-// number, is an error, never "no digest".
+// one. Returns "" if the reply lists models but no digest for this one; the caller then
+// uses the bare model id. A reply with no models list, or whose entry for this model does
+// not decode, is an error, never "no digest". Each entry decodes on its own, so a broken
+// entry for another model does not matter.
 func digestForModel(tagsBody []byte, model string) (string, error) {
 	var out struct {
-		Models []struct {
-			Name   string `json:"name"`
-			Model  string `json:"model"`
-			Digest string `json:"digest"`
-		} `json:"models"`
+		Models []json.RawMessage `json:"models"`
 	}
 	if err := json.Unmarshal(tagsBody, &out); err != nil {
 		return "", err
 	}
-	for _, m := range out.Models {
+	if out.Models == nil { // absent or null; an empty list is non-nil
+		return "", errors.New("the reply has no models list")
+	}
+	for _, raw := range out.Models {
+		var m struct {
+			Name   string `json:"name"`
+			Model  string `json:"model"`
+			Digest string `json:"digest"`
+		}
+		// On a wrong-typed field Unmarshal still fills the others, so the names tell
+		// whether the broken entry is the configured model's.
+		err := json.Unmarshal(raw, &m)
 		for _, name := range []string{m.Name, m.Model} {
 			if name == model || name == model+":latest" {
+				if err != nil {
+					return "", err
+				}
 				return m.Digest, nil
 			}
 		}
@@ -170,16 +181,18 @@ func isLoopbackURL(raw string) bool {
 }
 
 // maxTagsBytes caps how much of a /api/tags reply is read. A longer reply is refused,
-// not clipped: the model's digest could sit past the cap.
-const maxTagsBytes = 1 << 20
+// not clipped: the model's digest could sit past the cap. The cap only bounds memory, so it
+// sits far above any real model list.
+const maxTagsBytes = 32 << 20
 
 // resolveDigest does one GET /api/tags: it checks that the daemon answers quickly and
 // returns the digest of e.model ("" if a complete reply doesn't list one).
 // Reachability and digest resolution share the single request — no extra round-trip.
 //
-// A reply that did not arrive whole, or does not decode, is an ERROR, never "no digest". Falling back to the
-// bare model id there let a rebuild stamp every vector with an id that later searches,
-// seeing the full reply, never match: zero vector hits and no warning.
+// A reply that did not arrive whole, or that digestForModel refuses, is an ERROR, never
+// "no digest". Falling back to the bare model id there let a rebuild stamp every vector
+// with an id that later searches, seeing the full reply, never match: zero vector hits
+// and no warning.
 func (e OllamaEmbedder) resolveDigest() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
