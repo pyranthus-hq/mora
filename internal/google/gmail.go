@@ -266,7 +266,19 @@ schedule:
 
 func (f *LiveFetcher) getGmailThread(ctx context.Context, id string) (*gmail.Thread, error) {
 	call := f.gmail.Users.Threads.Get("me", id).Format("full").Context(ctx)
-	return gmailRequest(ctx, f.gmailWait, func(opts ...googleapi.CallOption) (*gmail.Thread, error) {
+	// Retries are sequential, so limited always describes the latest attempt.
+	limited := false
+	backoff := f.gmailWait
+	if backoff != nil {
+		backoff = func(ctx context.Context, delay time.Duration) error {
+			if limited {
+				f.gmailCooldown.begin()
+				defer f.gmailCooldown.end()
+			}
+			return f.gmailWait(ctx, delay)
+		}
+	}
+	return gmailRequest(ctx, backoff, func(opts ...googleapi.CallOption) (*gmail.Thread, error) {
 		// threads.get costs 40 units against a 6,000-unit/minute/user budget.
 		// Serialize only pacing, not HTTP latency. Independent worker sleeps
 		// would multiply the rate by the worker count. Retries use this same
@@ -277,6 +289,11 @@ func (f *LiveFetcher) getGmailThread(ctx context.Context, id string) (*gmail.Thr
 		if err == nil && f.gmailWait != nil {
 			err = f.gmailWait(ctx, 500*time.Millisecond)
 		}
+		if err == nil {
+			// Checked after pacing, so a rate limit that arrives meanwhile counts.
+			// Holding the gate keeps reads paced when the cooldown ends.
+			err = f.gmailCooldown.wait(ctx)
+		}
 		f.gmailThreadPace.Unlock()
 		if err != nil {
 			return nil, err
@@ -284,7 +301,9 @@ func (f *LiveFetcher) getGmailThread(ctx context.Context, id string) (*gmail.Thr
 		f.gmailStatsMu.Lock()
 		f.gmailStats.ThreadGetCalls++
 		f.gmailStatsMu.Unlock()
-		return call.Do(opts...)
+		thread, err := call.Do(opts...)
+		limited = gmailRateLimited(err)
+		return thread, err
 	})
 }
 
