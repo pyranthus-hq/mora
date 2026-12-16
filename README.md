@@ -22,25 +22,17 @@ You decide when advice changes. Assistants that connect through Mora's tools can
 
 Mora can also search your mail, messages, calendars, and files. That is optional, and you choose each source.
 
-## Try it with your assistant
+## Copy setup prompt
 
-Copy this prompt into Claude Code, Codex, or another assistant that can run commands on your Mac or Linux computer:
+Paste this prompt into Claude Code, Codex, Cursor, or another coding agent that can run local commands:
 
 ```text
-Help me try Mora from the official GitHub repository pyranthus-hq/mora.
-1. Check my operating system and whether a `mora` command already exists.
-   If Mora is already installed, stop and ask me before you change anything.
-2. Install Mora v0.17.2 with the commands for my system in the "Install"
-   section of that repository's README. Then run `mora version`.
-3. Make a folder ~/mora-demo with one file, picnic.md, that contains:
-   The demo picnic is on Friday.
-4. Connect only that folder: mora connect filesystem ~/mora-demo
-5. Search it: mora search "demo picnic" --json
-6. Show me the file name and the text that the search found.
-Do not connect my mail, messages, calendars, or any other personal data.
+Set up Mora local memory for my coding agents. Read https://raw.githubusercontent.com/pyranthus-hq/mora/main/docs/agent-setup.md and ask before making changes.
 ```
 
-To do the same yourself, install Mora (next section), then run this first search:
+Your agent reads the [agent setup runbook](docs/agent-setup.md), detects which coding agents you have installed, asks which agents, vault access, hooks, and optional sources you want before changing anything, configures Mora, and verifies it with a live `mora doctor` / `mora brief` check (plus an isolated or approved-source search check).
+
+To try a manual first search yourself, install Mora (next section), then run:
 
 ```bash
 mkdir -p ~/mora-demo
@@ -64,10 +56,10 @@ This installs the signed and notarized `Mora.app` in `~/Applications/Mora.app` a
 ```bash
 (
   set -eu
-  mora_installer="$(mktemp "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
-  trap '/bin/rm -f "$mora_installer"' EXIT
-  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install-app.sh
-  VERSION=0.17.2 sh "$mora_installer"
+  mora_tmp="$(mktemp -d "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
+  trap '/bin/rm -rf "$mora_tmp"' EXIT
+  curl -fsSLo "$mora_tmp/install-app.sh" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install-app.sh
+  (cd "$mora_tmp" && REPO=pyranthus-hq/mora VERSION=0.17.2 sh "$mora_tmp/install-app.sh")
 )
 mora version
 ```
@@ -87,7 +79,13 @@ mora version
 ### Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.sh | VERSION=0.17.2 sh
+(
+  set -eu
+  mora_tmp="$(mktemp -d "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
+  trap '/bin/rm -rf "$mora_tmp"' EXIT
+  curl -fsSLo "$mora_tmp/install.sh" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.sh
+  (cd "$mora_tmp" && REPO=pyranthus-hq/mora VERSION=0.17.2 sh "$mora_tmp/install.sh")
+)
 mora version
 ```
 
@@ -114,7 +112,7 @@ Source builds report version `dev` and do not self-update. No install method set
 
 Mora is one command-line program. It stores memories as Markdown files in a local folder (the vault), indexes them in a local SQLite database, and serves them to AI agents through the Model Context Protocol (MCP), a standard way for agents to call tools. Named after [Hermaeus Mora](https://www.elderscrollsonline.com/en-us/returning), the Daedric Prince of Knowledge in *The Elder Scrolls*. His tentacles inspire the idea: different agents and machines reaching into a shared source of knowledge you control.
 
-**Jump to:** [What you can do](#what-you-can-do-with-mora) · [Install](#install) · [60-second quickstart](#60-second-project-quickstart) ·
+**Jump to:** [Copy setup prompt](#copy-setup-prompt) · [What you can do](#what-you-can-do-with-mora) · [Install](#install) · [60-second quickstart](#60-second-project-quickstart) ·
 [The two-sided contract](#the-two-sided-contract) · [Agent write policy](#agent-write-policy) ·
 [Personal sources](#personal-sources-and-cross-device-sync) · [Update](#keep-mora-up-to-date) ·
 [Privacy](#privacy-boundary)
@@ -400,6 +398,7 @@ Mora's frozen evaluation corpora start from a written answer key, pin every byte
 
 ## More
 
+- [Agent setup runbook](docs/agent-setup.md): canonical instructions executed by the copy setup prompt (install, MCP/hooks, hallucination firewall, live verification).
 - [Guide](docs/guide.md): full CLI reference, project bindings, hooks, connectors, and upkeep.
 - [Agent skills](plugins/mora/README.md): portable Agent Plugins 1.0 package (`mora-recall`, `memory-capture`, `daily-brief-loop`, `dining-concierge`).
 - [Architecture](docs/architecture/00-overview.md): current design and code map.
