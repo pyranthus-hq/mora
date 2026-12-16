@@ -1,6 +1,7 @@
 package corrections
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"math"
@@ -172,10 +173,35 @@ func (c *Corpus) link(a, b int32) {
 	c.parent[c.find(a)] = c.find(b)
 }
 
-// lower reports whether the first copy wins over the second, by the lowest
-// (FileFirst, TS, SessionID). Equal records keep the one already held.
-func lower(aFirst, aTS int64, aSession string, bFirst, bTS int64, bSession string) bool {
-	return cmp.Or(cmp.Compare(aFirst, bFirst), cmp.Compare(aTS, bTS), cmp.Compare(aSession, bSession)) < 0
+// compareCopies is below zero when the first copy wins over the second, by the
+// lowest (FileFirst, TS, SessionID). On zero the caller compares what else the
+// Report reads, so the copy that arrives first never wins for that reason.
+func compareCopies(aFirst, aTS int64, aSession string, bFirst, bTS int64, bSession string) int {
+	return cmp.Or(cmp.Compare(aFirst, bFirst), cmp.Compare(aTS, bTS), cmp.Compare(aSession, bSession))
+}
+
+// compareCalls orders two copies of a call that compareCopies finds equal. It
+// compares Shape text, because a shape number depends on arrival order.
+func (c *Corpus) compareCalls(p Parsed, old bool, held row) int {
+	if old != held.old {
+		if old {
+			return -1 // its time is earlier, by less than a millisecond
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(p.Primary, int(held.primary)),
+		slices.CompareFunc(p.Segments, c.segs[held.list:held.list+int32(held.count)], func(a Segment, b segment) int {
+			return cmp.Or(bytes.Compare(a.Key[:], b.key[:]), cmp.Compare(a.Shape, c.shapes[b.shape]))
+		}))
+}
+
+// compareDenials orders two copies of a denial that compareCopies finds equal.
+// A copy cut short has no NextOrigin, so the copy that has one wins.
+func compareDenials(a, b sessions.Denial) int {
+	aKind, aReason := Classify(a)
+	bKind, bReason := Classify(b)
+	return cmp.Or(a.TS.Compare(b.TS), cmp.Compare(b.NextOrigin, a.NextOrigin), cmp.Compare(aKind, bKind),
+		cmp.Compare(aReason, bReason), cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.MessageID, b.MessageID))
 }
 
 // Call stores one compact row per (harness, tool_use_id). The raw Command is
@@ -191,7 +217,11 @@ func (c *Corpus) Call(call sessions.Call) {
 	if held, seen := c.calls[id]; seen {
 		c.link(held.session, s)
 		held.copies++
-		if !lower(first, ts, call.SessionID, held.first, held.ts, c.refs[held.session].id) {
+		order := compareCopies(first, ts, call.SessionID, held.first, held.ts, c.refs[held.session].id)
+		if order == 0 {
+			order = c.compareCalls(p, r.old, held)
+		}
+		if order >= 0 {
 			c.calls[id] = held
 			return
 		}
@@ -236,7 +266,11 @@ func (c *Corpus) Denial(d sessions.Denial) {
 	s := c.session(sessions.HarnessClaude, d.SessionID)
 	if held, seen := c.denials[d.ToolUseID]; seen {
 		c.link(c.session(sessions.HarnessClaude, held.SessionID), s)
-		if !lower(d.FileFirst.UnixMilli(), d.TS.UnixMilli(), d.SessionID, held.FileFirst.UnixMilli(), held.TS.UnixMilli(), held.SessionID) {
+		order := compareCopies(d.FileFirst.UnixMilli(), d.TS.UnixMilli(), d.SessionID, held.FileFirst.UnixMilli(), held.TS.UnixMilli(), held.SessionID)
+		if order == 0 {
+			order = compareDenials(d, held)
+		}
+		if order >= 0 {
 			return
 		}
 	}
@@ -343,6 +377,15 @@ type scoredRef struct {
 type scoredRow struct {
 	at    int64
 	shape int32
+}
+
+// keepFirst keeps the earliest row for ref. Rows at one time keep the lowest
+// Shape text, with no Shape lowest of all. Maps feed this, so it must not
+// depend on order, and a shape number does.
+func (c *Corpus) keepFirst(rows map[scoredRef]scoredRow, ref scoredRef, row scoredRow) {
+	if held, ok := rows[ref]; !ok || row.at < held.at || (row.at == held.at && c.shapes[row.shape] < c.shapes[held.shape]) {
+		rows[ref] = row
+	}
 }
 
 // span tracks the first and last timestamp seen.
@@ -456,10 +499,7 @@ func (c *Corpus) tally(when *span) (Counts, map[string]int, map[scoredRef]scored
 			continue
 		}
 		ref := scoredRef{c.session(sessions.HarnessClaude, d.SessionID), seg.key}
-		at := d.TS.UnixMilli()
-		if held, ok := scored[ref]; !ok || at < held.at || (at == held.at && c.shapes[seg.shape] < c.shapes[held.shape]) {
-			scored[ref] = scoredRow{at, seg.shape}
-		}
+		c.keepFirst(scored, ref, scoredRow{d.TS.UnixMilli(), seg.shape})
 	}
 	counts.UserActions = len(actions)
 	return counts, notCounted, scored, corrected
@@ -509,10 +549,7 @@ func (c *Corpus) baseline(t *timeline, corrected map[Key]bool, rep *Repeat) {
 		if r.old || !named || corrected[seg.key] {
 			continue
 		}
-		ref := scoredRef{r.session, seg.key}
-		if held, ok := pairs[ref]; !ok || r.ts < held.at {
-			pairs[ref] = scoredRow{r.ts, seg.shape}
-		}
+		c.keepFirst(pairs, scoredRef{r.session, seg.key}, scoredRow{r.ts, seg.shape})
 	}
 	for ref, row := range pairs {
 		if !t.hasLater(ref.session, row.at) {
