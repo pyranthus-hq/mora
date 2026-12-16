@@ -239,13 +239,18 @@ func openIndexRO(ctx context.Context, cfg Config) (*sql.DB, error) {
 // once is why the read-only guarantee is three lines rather than a survey of
 // every read path — and why a repair path added later is covered by default
 // instead of by remembering.
-func rebuildIndex(ctx context.Context, cfg Config) (int, error) {
+//
+// used is an optional trailing out-parameter that receives the embedder the
+// rebuild indexed with. A caller that queries the fresh vectors next needs it: an
+// embedder resolved before the rebuild can carry an older model digest that
+// matches no row. It is meaningful only when the returned error is nil.
+func rebuildIndex(ctx context.Context, cfg Config, used ...*Embedder) (int, error) {
 	if readOnlyCall(ctx) {
 		return 0, ErrReadOnlyRepairNeeded
 	}
-	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce)
+	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce, used...)
 }
-func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy) (count int, err error) {
+func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy, used ...*Embedder) (count int, err error) {
 	activity, err := beginOperation(cfg, operationKindIndexRebuild, "preparing", cfg.OperationClock())
 	if err != nil {
 		return 0, fmt.Errorf("starting index rebuild activity: %w", err)
@@ -303,6 +308,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	emb, err := chooseEmbedderFor(cfg)
 	if err != nil {
 		return 0, err
+	}
+	for _, u := range used {
+		*u = emb
 	}
 	// _txlock=immediate acquires the write lock at BeginTx instead of lazily
 	// upgrading a deferred read lock mid-transaction — two concurrent rebuilds
