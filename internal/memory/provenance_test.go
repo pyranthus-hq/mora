@@ -230,14 +230,38 @@ func TestVaultRootIsRecognisedThroughASymlink(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("symlinks are not available: %v", err)
 	}
+	// Links inside the vault: a note that links to a connector file, the
+	// reverse, and a folder that leads back to the vault.
+	mail := filepath.Join(real, "sources", "gmail")
+	if err := os.MkdirAll(mail, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mail, "thread.md"), []byte("mail"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for target, at := range map[string]string{
+		filepath.Join(mail, "thread.md"):           filepath.Join(real, "memories", "linked.md"),
+		filepath.Join(real, folder, "old-note.md"): filepath.Join(mail, "linked.md"),
+		mail: filepath.Join(real, "memories", "mail"),
+		real: filepath.Join(real, "memories", "loop"),
+	} {
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, dirs := range []struct{ name, vault, path string }{
 		{"vault by symlink, path resolved", link, real},
 		{"vault resolved, path by symlink", real, link},
+		{"same name", link, link},
 	} {
 		for _, file := range []struct{ name, rel, want string }{
 			{"note", filepath.Join(folder, "old-note.md"), ProvenanceAuthored},
 			{"deleted note", filepath.Join(folder, "gone.md"), ProvenanceAuthored},
 			{"note in a deleted folder", filepath.Join("memories", "work", "sources", "gmail", "gone.md"), ProvenanceAuthored},
+			{"note that links into sources", filepath.Join("memories", "linked.md"), ProvenanceAuthored},
+			{"note in a folder that links into sources", filepath.Join("memories", "mail", "thread.md"), ProvenanceAuthored},
+			{"note below a link back to the vault", filepath.Join("memories", "loop", "sources", "gmail", "thread.md"), ProvenanceAuthored},
+			{"connector file that links into memories", filepath.Join("sources", "gmail", "linked.md"), ProvenanceEvidence},
 			{"connector file", filepath.Join("sources", "gmail", "att_1.md"), ProvenanceEvidence},
 		} {
 			t.Run(dirs.name+"/"+file.name, func(t *testing.T) {

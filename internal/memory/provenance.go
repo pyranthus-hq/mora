@@ -183,7 +183,11 @@ func vaultRelativeDirs(m Memory) ([]string, bool) {
 		// An index row keeps the path the vault was opened by when it was built.
 		// Opened later through a symlink, or without one, the same vault has
 		// another name. Only this rare case touches the disk.
-		rel, err = filepath.Rel(resolveExisting(m.VaultDir), resolveExisting(m.Path))
+		root, ok := vaultAlias(m.VaultDir, m.Path)
+		if !ok {
+			return nil, false
+		}
+		rel, err = filepath.Rel(root, filepath.Clean(m.Path))
 	}
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, false
@@ -192,9 +196,27 @@ func vaultRelativeDirs(m Memory) ([]string, bool) {
 	return dirs[:len(dirs)-1], true
 }
 
-// resolveExisting resolves the symlinks in path. The file, or folders above it,
-// may be gone since the row was indexed, so it resolves the part that exists
-// and keeps the rest as written.
+// vaultAlias returns the folder above path that is the vault under another
+// name. Only whole folders are compared, so a symlink inside the vault is never
+// followed: a note in the memories tree stays there even when it links to a file
+// elsewhere. The folder nearest the filesystem root wins, because a link inside
+// the vault may lead back to the vault.
+func vaultAlias(vaultDir, path string) (string, bool) {
+	vault := resolveExisting(vaultDir)
+	alias, found := "", false
+	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
+		if resolveExisting(dir) == vault {
+			alias, found = dir, true
+		}
+		if dir == filepath.Dir(dir) {
+			return alias, found
+		}
+	}
+}
+
+// resolveExisting resolves the symlinks in path. Folders in it may be gone since
+// the row was indexed, so it resolves the part that exists and keeps the rest as
+// written.
 func resolveExisting(path string) string {
 	rest := ""
 	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {

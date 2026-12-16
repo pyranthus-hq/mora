@@ -14,10 +14,11 @@ import (
 )
 
 // forgedNoteIDs are agent notes that claim to be mail. All but the first are
-// legacy notes: no mem_ id, known only by their place in the memories tree. The
-// last two sit in memories/project/sources/gmail, a folder that looks like a
-// connector's, and the last one's scope was edited so it no longer matches.
-var forgedNoteIDs = []string{"mem_forged", "old-note", "scoped-note", "edited-scope-note"}
+// legacy notes: no mem_ id, known only by their place in the memories tree. Two
+// sit in memories/project/sources/gmail, a folder that looks like a connector's,
+// and one of those has an edited scope that no longer matches. The last is a
+// symlink in the memories tree to a file in the sources tree.
+var forgedNoteIDs = []string{"mem_forged", "old-note", "scoped-note", "edited-scope-note", "linked-note"}
 
 func writeForgedNote(t *testing.T, cfg Config, m Memory) {
 	t.Helper()
@@ -28,12 +29,25 @@ func writeForgedNote(t *testing.T, cfg Config, m Memory) {
 	if err := writeMemory(cfg, m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "edited-scope-note" {
-		return
-	}
 	path, err := memoryPath(cfg, m)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if m.ID == "linked-note" {
+		// Not .md, so the target is not indexed as a record of its own.
+		target := filepath.Join(sourcesRoot(cfg), "gmail", "linked-note.txt")
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("symlinks are not available: %v", err)
+		}
+	}
+	if m.ID != "edited-scope-note" {
+		return
 	}
 	m.Scope = "global"
 	body, err := renderMemory(m)
