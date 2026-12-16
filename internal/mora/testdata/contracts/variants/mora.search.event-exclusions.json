@@ -10,15 +10,15 @@
       "automated": null,
       "created_at": "2026-08-01T00:00:00Z",
       "event_at": "2026-09-10T10:00:00Z",
-      "id": "kept",
+      "id": "calendar_event/kept",
       "meta": {
         "occurred_at": "2026-09-10T10:00:00Z"
       },
       "path": "\u003cpath\u003e",
+      "provenance": "evidence",
       "provider": "calendar",
-      "provenance": "authored",
       "scope": "global",
-      "score": -8.89279437609842e-7,
+      "score": -8.8e-7,
       "source": "calendar",
       "tags": null,
       "text": "a passing windowprobe with unrelated words",

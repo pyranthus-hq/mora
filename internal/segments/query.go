@@ -30,7 +30,7 @@ func WinnerQuery(ctx context.Context, db *sql.DB, query, scope string, pool int,
 	if match == "" {
 		return nil, nil, nil
 	}
-	q := `WITH ranked_segments AS (SELECT gs.evidence_ref, gs.memory_id, gs.sender, gs.at, gs.block_refs, gs.text, gmail_segments_fts.rank AS segment_score FROM gmail_segments_fts JOIN gmail_segments gs ON gs.evidence_ref = gmail_segments_fts.evidence_ref JOIN memories m ON m.id = gs.memory_id WHERE gmail_segments_fts MATCH ?`
+	q := `WITH ranked_segments AS (SELECT gs.evidence_ref, gs.memory_id, gs.sender, gs.at, gs.block_refs, gs.text, gmail_segments_fts.rank AS segment_score FROM gmail_segments_fts JOIN gmail_segments gs ON gs.evidence_ref = gmail_segments_fts.evidence_ref JOIN memories m ON m.id = gs.memory_id WHERE gmail_segments_fts MATCH ? AND ` + searchpkg.ProvenanceSQL + ` = '` + memory.ProvenanceEvidence + `'`
 	args := []any{match}
 	if scope != "" {
 		q += ` AND m.scope = ?`
@@ -221,7 +221,7 @@ func AttachEvidence(rows []memory.Memory, evidence map[string]memory.GmailSegmen
 		return
 	}
 	for i := range rows {
-		if ev, ok := evidence[rows[i].ID]; ok {
+		if ev, ok := evidence[rows[i].ID]; ok && memory.DeriveProvenance(rows[i]) == memory.ProvenanceEvidence {
 			copy := ev
 			rows[i].Evidence = &copy
 		}

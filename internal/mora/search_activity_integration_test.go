@@ -105,14 +105,14 @@ func TestActivitySearchEventWindowAcrossRankingArms(t *testing.T) {
 			}
 			for i := 0; i < 61; i++ {
 				at := now.Add(-48 * time.Hour)
-				id := fmt.Sprintf("aaa-decoy-%02d", i)
+				id := fmt.Sprintf("gmail_thread/aaa-decoy-%02d", i)
 				body := "unrelated arm filler"
 				created := now
 				if arm == "fts" {
 					body = "throlbex throlbex throlbex strong"
 				}
 				if i == 60 {
-					id = "zzz-target"
+					id = "gmail_thread/zzz-target"
 					at = now.Add(-time.Hour)
 					created = now.Add(-72 * time.Hour)
 					body = "weak throlbex mention and unrelated words"
@@ -139,7 +139,7 @@ func TestActivitySearchEventWindowAcrossRankingArms(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !reflect.DeepEqual(ids, []string{"zzz-target"}) {
+				if !reflect.DeepEqual(ids, []string{"gmail_thread/zzz-target"}) {
 					t.Fatalf("graph prepool failed: %v", ids)
 				}
 				ids, err = graphExpandIDs(context.Background(), db, query, "", 1, searchFilters{Now: now, EventSinceHours: 24, SinceHours: 24})
@@ -155,7 +155,7 @@ func TestActivitySearchEventWindowAcrossRankingArms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(result.Results) != 1 || result.Results[0].ID != "zzz-target" {
+			if len(result.Results) != 1 || result.Results[0].ID != "gmail_thread/zzz-target" {
 				t.Fatalf("%s event prepool filter failed: %+v", arm, result.Results)
 			}
 			if result.Results[0].EventAt != now.Add(-time.Hour).Format(time.RFC3339Nano) {
@@ -182,7 +182,7 @@ func TestActivitySearchEventWindowUnknownFutureAndNanosecondBounds(t *testing.T)
 	briefClock = func() time.Time { return now }
 	t.Cleanup(func() { briefClock = old })
 	for id, at := range map[string]string{"lower": cutoff.Format(time.RFC3339Nano), "upper": now.Format(time.RFC3339Nano), "before": cutoff.Add(-time.Nanosecond).Format(time.RFC3339Nano), "future": now.Add(time.Nanosecond).Format(time.RFC3339Nano), "unknown": "", "malformed": "not-a-date"} {
-		m := Memory{ID: id, Scope: "global", Type: "event", Provider: "calendar", Title: id, Text: "boundaryprobe", CreatedAt: now.Format(time.RFC3339Nano), Meta: map[string]any{"occurred_at": at}}
+		m := Memory{ID: "calendar_event/" + id, Scope: "global", Type: "event", Provider: "calendar", Title: id, Text: "boundaryprobe", CreatedAt: now.Format(time.RFC3339Nano), Meta: map[string]any{"occurred_at": at}}
 		if err := writeMemory(cfg, m); err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +191,7 @@ func TestActivitySearchEventWindowUnknownFutureAndNanosecondBounds(t *testing.T)
 	result := filtersStructured(t, "search_memory", `{"query":"boundaryprobe","event_since_hours":24,"limit":20}`)
 	ids := filterResultIDs(t, result["results"].([]any))
 	sort.Strings(ids)
-	if !reflect.DeepEqual(ids, []string{"lower", "upper"}) {
+	if !reflect.DeepEqual(ids, []string{"calendar_event/lower", "calendar_event/upper"}) {
 		t.Fatalf("wrong exact inclusive window: %v", ids)
 	}
 	if result["filters"].(map[string]any)["event_since_hours"] != float64(24) {
@@ -206,7 +206,7 @@ func TestActivitySearchEventWindowUnknownFutureAndNanosecondBounds(t *testing.T)
 	}
 	found := false
 	for _, m := range out.Results {
-		if m.ID == "future" {
+		if m.ID == "calendar_event/future" {
 			found = true
 		}
 	}

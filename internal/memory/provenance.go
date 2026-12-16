@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -107,33 +108,83 @@ func hasConnectorID(m Memory) bool {
 // claims, because the memory file format writes tags unescaped and a tag can
 // smuggle a provider line into the file.
 //
-// "memories" is also an ordinary folder name: a filesystem source, or a folder
-// above the vault, may use it. So a file in the vault's sources tree is not
-// matched by its path. A tag alone does not exempt a file, because an agent's
-// note may be tagged "filesystem".
+// The path counts only when the file sits in the memories tree itself; see
+// treeOf. A tag alone does not exempt a file from that, because an agent's note
+// may be tagged "filesystem".
 func isAgentMemory(m Memory) bool {
 	if strings.HasPrefix(m.ID, "mem_") {
 		return true
 	}
-	if m.Provider == "filesystem" || inSourcesLayout(m.Path) {
-		return false
-	}
-	return strings.Contains(leadingSlash(m.Path), "/memories/")
+	return m.Provider != "filesystem" && treeOf(m) == treeMemories
 }
 
-// inSourcesLayout reports whether the path has the exact shape ingest writes:
-// sources/filesystem/<source>/<file>, or sources/<provider>/<file> for every
-// other connector. Unlike underVaultSources it is not fooled by a folder named
-// "sources" above the vault. A "memories" folder directly under "sources" is
-// the memories tree of a vault that is itself named "sources".
-func inSourcesLayout(path string) bool {
-	slashed := leadingSlash(path)
-	if strings.Contains(slashed, "/sources/filesystem/") {
-		return true
+// vaultTree names the part of the vault a record's file sits in.
+type vaultTree int
+
+const (
+	treeUnknown vaultTree = iota
+	treeMemories
+	treeFilesystem
+	treeConnector
+)
+
+// treeOf reads the vault tree off the end of the record's path, because the
+// derivation runs where the vault root is not in hand and any folder above the
+// vault may be called "sources", "filesystem" or "memories". The shapes ingest
+// and write produce are:
+//
+//	sources/filesystem/<source>/<file>
+//	sources/<provider>/<file>
+//	memories/<scope...>/<file>
+//
+// The two fixed shapes are matched first, so a source named "memories" stays in
+// the filesystem tree. Otherwise the tree name nearest the file decides. A
+// "memories" folder directly under "sources" is the memories tree of a vault
+// that is itself named "sources": no provider has that name.
+func treeOf(m Memory) vaultTree {
+	dirs := strings.Split(leadingSlash(m.Path), "/")
+	dirs = dirs[:len(dirs)-1]
+	n := len(dirs)
+	if n >= 3 && dirs[n-3] == "sources" && dirs[n-2] == "filesystem" {
+		return treeFilesystem
 	}
-	parts := strings.Split(slashed, "/")
-	n := len(parts)
-	return n >= 4 && parts[n-3] == "sources" && parts[n-2] != "memories"
+	if strings.HasPrefix(m.ID, "src_") && filesystemSource(dirs) != "" {
+		// Ingest stamps src_ on filesystem files only. A source name may hold
+		// a slash, which makes the path deeper than the shape above.
+		return treeFilesystem
+	}
+	if n >= 2 && dirs[n-2] == "sources" && dirs[n-1] != "memories" {
+		return sourcesTree(dirs, n-2)
+	}
+	for i := n - 1; i >= 0; i-- {
+		switch dirs[i] {
+		case "memories":
+			return treeMemories
+		case "sources":
+			return sourcesTree(dirs, i)
+		}
+	}
+	return treeUnknown
+}
+
+// sourcesTree tells the two kinds of sources folder apart by the folder after
+// dirs[i], which is "sources".
+func sourcesTree(dirs []string, i int) vaultTree {
+	if i+1 < len(dirs) && dirs[i+1] == "filesystem" {
+		return treeFilesystem
+	}
+	return treeConnector
+}
+
+// filesystemSource returns the folder after the last sources/filesystem pair,
+// or "" when there is none.
+func filesystemSource(dirs []string) string {
+	for i := len(dirs) - 3; i >= 0; i-- {
+		if dirs[i] == "sources" && dirs[i+1] == "filesystem" {
+			return dirs[i+2]
+		}
+	}
+	return ""
 }
 
 // leadingSlash normalises a path for tree matching so a relative path and an
@@ -146,11 +197,7 @@ func leadingSlash(path string) string {
 // record from disk. Those records carry no provider once hydrated from the
 // index, so the path and the "filesystem" tag are the signals.
 func isFilesystemDocument(m Memory) bool {
-	if m.Provider == "filesystem" {
-		return true
-	}
-	slashed := filepath.ToSlash(m.Path)
-	if strings.Contains(slashed, "/sources/filesystem/") || strings.HasPrefix(slashed, "sources/filesystem/") {
+	if m.Provider == "filesystem" || treeOf(m) == treeFilesystem {
 		return true
 	}
 	for _, tag := range m.Tags {
@@ -313,23 +360,12 @@ func isConnectorRecord(m Memory) bool {
 	// under memories. Filesystem records were already taken by
 	// isFilesystemDocument, so whatever is left in the tree came from a
 	// connector with an outside sender.
-	if underVaultSources(m.Path) {
+	if treeOf(m) == treeConnector {
 		return true
 	}
 	// A provider name means a connector produced the row even when the record
 	// was hydrated from the index rather than read off disk.
 	return m.Provider != "" && m.Provider != "filesystem"
-}
-
-// underVaultSources reports whether the path sits in the vault's sources tree.
-// It matches the directory name rather than the vault root, because the
-// derivation runs where the config is not in hand.
-func underVaultSources(path string) bool {
-	if path == "" {
-		return false
-	}
-	slashed := filepath.ToSlash(path)
-	return strings.Contains(slashed, "/sources/") || strings.HasPrefix(slashed, "sources/")
 }
 
 // IsAgentNoteMirror reports whether a filesystem record mirrors an agent's
@@ -344,11 +380,9 @@ func IsAgentNoteMirror(m Memory) bool {
 			}
 		}
 	}
-	slashed := leadingSlash(m.Path)
-	for _, name := range agentNoteSources {
-		if strings.Contains(slashed, "/sources/filesystem/"+name+"/") {
-			return true
-		}
+	if treeOf(m) != treeFilesystem {
+		return false
 	}
-	return false
+	dirs := strings.Split(leadingSlash(m.Path), "/")
+	return slices.Contains(agentNoteSources, filesystemSource(dirs[:len(dirs)-1]))
 }

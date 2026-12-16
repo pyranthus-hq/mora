@@ -177,6 +177,11 @@ func TestAFolderNamedMemoriesDoesNotMakeASourceFileAuthored(t *testing.T) {
 		{"filesystem provider", Memory{ID: "src_6", Provider: "filesystem", Path: "/tmp/memories/src_6.md"}, ProvenanceDocument},
 		{"connector file under a memories folder", Memory{ID: "att_1", Path: "/tmp/memories/vault/sources/imessage/att_1.md"}, ProvenanceEvidence},
 
+		{"slash in a source name", Memory{ID: "src_8", Path: "/home/a/vault/sources/filesystem/team/memories/src_8.md"}, ProvenanceDocument},
+		{"legacy note in a vault under sources/filesystem", Memory{ID: "old", Path: "/tmp/sources/filesystem/vault/memories/global/old.md"}, ProvenanceAuthored},
+		{"legacy unscoped note in a vault under sources/filesystem", Memory{ID: "old", Path: "/tmp/sources/filesystem/vault/memories/old.md"}, ProvenanceAuthored},
+		{"document in a vault under a mirror-named source folder", Memory{ID: "src_9", Path: "/tmp/sources/filesystem/codex-memory/vault/sources/filesystem/docs/src_9.md"}, ProvenanceDocument},
+
 		{"mirror under a memories folder", Memory{ID: "src_7", Path: "/tmp/memories/vault/sources/filesystem/claude-memory/src_7.md", Tags: []string{"filesystem", "claude-memory"}}, ProvenanceAuthored},
 		{"mem_ id in the sources tree", Memory{ID: "mem_1", Provider: "filesystem", Path: "/home/a/vault/sources/filesystem/memories/mem_1.md"}, ProvenanceAuthored},
 		{"legacy note", Memory{ID: "old-note", Path: "/home/a/vault/memories/global/old-note.md"}, ProvenanceAuthored},
