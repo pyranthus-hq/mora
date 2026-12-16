@@ -1,6 +1,10 @@
 package memory
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestDeriveProvenanceCallsConnectorRecordsEvidence(t *testing.T) {
 	cases := []struct {
@@ -207,5 +211,41 @@ func TestAFolderNamedMemoriesDoesNotMakeASourceFileAuthored(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// One vault can be opened by two names when a symlink points at it, and an
+// index row keeps the name it was built with. The record's scope was edited, so
+// only the vault root can tell that this file is in the memories tree.
+func TestVaultRootIsRecognisedThroughASymlink(t *testing.T) {
+	base := t.TempDir()
+	real, link := filepath.Join(base, "real"), filepath.Join(base, "link")
+	folder := filepath.Join("memories", "project", "sources", "gmail")
+	if err := os.MkdirAll(filepath.Join(real, folder), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, folder, "old-note.md"), []byte("note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	for _, dirs := range []struct{ name, vault, path string }{
+		{"vault by symlink, path resolved", link, real},
+		{"vault resolved, path by symlink", real, link},
+	} {
+		for _, file := range []struct{ name, rel, want string }{
+			{"note", filepath.Join(folder, "old-note.md"), ProvenanceAuthored},
+			{"deleted note", filepath.Join(folder, "gone.md"), ProvenanceAuthored},
+			{"note in a deleted folder", filepath.Join("memories", "work", "sources", "gmail", "gone.md"), ProvenanceAuthored},
+			{"connector file", filepath.Join("sources", "gmail", "att_1.md"), ProvenanceEvidence},
+		} {
+			t.Run(dirs.name+"/"+file.name, func(t *testing.T) {
+				m := Memory{ID: "old-note", Scope: "global", Provider: "gmail", VaultDir: dirs.vault, Path: filepath.Join(dirs.path, file.rel)}
+				if got := DeriveProvenance(m); got != file.want {
+					t.Fatalf("got %q, want %q", got, file.want)
+				}
+			})
+		}
 	}
 }

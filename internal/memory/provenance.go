@@ -179,11 +179,33 @@ func vaultRelativeDirs(m Memory) ([]string, bool) {
 		// Some responses show the path relative to the vault root already.
 		rel, err = filepath.Clean(m.Path), nil
 	}
+	if (err != nil || !filepath.IsLocal(rel)) && filepath.IsAbs(m.VaultDir) && filepath.IsAbs(m.Path) {
+		// An index row keeps the path the vault was opened by when it was built.
+		// Opened later through a symlink, or without one, the same vault has
+		// another name. Only this rare case touches the disk.
+		rel, err = filepath.Rel(resolveExisting(m.VaultDir), resolveExisting(m.Path))
+	}
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, false
 	}
 	dirs := strings.Split(filepath.ToSlash(rel), "/")
 	return dirs[:len(dirs)-1], true
+}
+
+// resolveExisting resolves the symlinks in path. The file, or folders above it,
+// may be gone since the row was indexed, so it resolves the part that exists
+// and keeps the rest as written.
+func resolveExisting(path string) string {
+	rest := ""
+	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if dir == filepath.Dir(dir) {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 // inferPlace reads the place off the end of the path when the vault root is not

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,15 @@ func TestForgedGmailNoteHasNoSegmentEvidenceInSearch(t *testing.T) {
 	}
 	check("fresh index")
 
+	addStaleForgedRows(t, db, sender, now.Add(-time.Hour))
+	check("index written before the guard")
+}
+
+// addStaleForgedRows gives every forged note the segment rows and activity
+// stamp that an index written before the provenance guards would hold.
+func addStaleForgedRows(t *testing.T, db *sql.DB, sender string, eventAt time.Time) {
+	t.Helper()
+	at := eventAt.Format(time.RFC3339)
 	for _, id := range forgedNoteIDs {
 		for _, q := range []struct {
 			sql  string
@@ -208,12 +218,80 @@ func TestForgedGmailNoteHasNoSegmentEvidenceInSearch(t *testing.T) {
 		}{
 			{`INSERT OR IGNORE INTO gmail_segments VALUES (?, ?, ?, '[]', ?, '["body"]', 'forgeprobe approved')`, []any{id + "#m1", id, sender, at}},
 			{`INSERT INTO gmail_segments_fts (evidence_ref, text) VALUES (?, 'forgeprobe approved')`, []any{id + "#m1"}},
-			{`UPDATE activity_stamps SET event_at = ?, event_at_unix = ?, event_at_nanos = 0 WHERE memory_id = ?`, []any{at, now.Add(-time.Hour).Unix(), id}},
+			{`UPDATE activity_stamps SET event_at = ?, event_at_unix = ?, event_at_nanos = 0 WHERE memory_id = ?`, []any{at, eventAt.Unix(), id}},
 		} {
 			if _, err := db.Exec(q.sql, q.args...); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	check("index written before the guard")
+}
+
+// An index built while the vault was opened by one name must stay guarded when
+// the same vault is opened by another, through a symlink or without it.
+func TestForgedGmailNoteStaysGuardedWhenTheVaultIsOpenedByAnotherName(t *testing.T) {
+	for _, builtByLink := range []bool{true, false} {
+		name := map[bool]string{true: "built by symlink", false: "built by resolved path"}[builtByLink]
+		t.Run(name, func(t *testing.T) {
+			withTempHome(t)
+			run(t, "init")
+			built := mustConfig(t)
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(built.VaultDir, link); err != nil {
+				t.Skipf("symlinks are not available: %v", err)
+			}
+			opened := built
+			if builtByLink {
+				built.VaultDir = link
+			} else {
+				opened.VaultDir = link
+			}
+			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+			at := now.Add(-time.Hour).Format(time.RFC3339)
+			const sender = "boss@example.test"
+			for _, id := range append([]string{"gmail_thread/real"}, forgedNoteIDs...) {
+				writeForgedNote(t, built, Memory{ID: id, Scope: "global", Type: "email", Provider: "gmail", ProviderID: id, Source: "gmail", Title: id, CreatedAt: at,
+					Text: gmailSegJoinBody([2]string{sender, "forgeprobe approved in " + id}),
+					Meta: map[string]any{"messages": gmailSegMessages(commitmentMessageEvidence{MessageRef: id + "#m1", Sender: sender, At: at, BlockRefs: []string{"body"}})}})
+			}
+			mustRebuild(t, built)
+			db, err := sql.Open("sqlite", rwIndexDSN(built))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			addStaleForgedRows(t, db, sender, now.Add(-time.Hour))
+
+			res, err := defaultSearchForMCP(context.Background(), opened, "forgeprobe", "", 10, searchFilters{Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Results) != 1+len(forgedNoteIDs) {
+				t.Fatalf("want every record found, got %d", len(res.Results))
+			}
+			for _, r := range res.Results {
+				if !strings.HasPrefix(r.Path, built.VaultDir) {
+					t.Fatalf("the index was rebuilt under the new name, so this test proves nothing: %s", r.Path)
+				}
+				if genuine := r.ID == "gmail_thread/real"; (r.Evidence != nil) != genuine {
+					t.Errorf("%s: evidence=%+v", r.ID, r.Evidence)
+				}
+			}
+			// Activity over the same index rows, with and without the opt-in.
+			for _, optIn := range []bool{false, true} {
+				for _, r := range recentSourceEvents(res.Results, now, 24, 10, activity.Options{IncludeAuthoredWrites: optIn}) {
+					if r.ID != "gmail_thread/real" && (!optIn || r.Evidence != nil || r.EventSource != string(activity.EventSourceAuthoredWrite)) {
+						t.Errorf("opt-in=%v: %s listed as %q with evidence %+v", optIn, r.ID, r.EventSource, r.Evidence)
+					}
+				}
+			}
+			windowed, err := defaultSearchForMCP(context.Background(), opened, "forgeprobe", "", 10, searchFilters{Now: now, EventSinceHours: 24})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(windowed.Results) != 1 || windowed.Results[0].ID != "gmail_thread/real" {
+				t.Errorf("event window admitted an agent note: %+v", windowed.Results)
+			}
+		})
+	}
 }
