@@ -303,6 +303,12 @@ include `event_source`: `authored_write` for authored `created_at` placement,
 zero, and future authored times are excluded. Selection and ordering happen
 before the limit; ordinary filesystem documents are excluded.
 
+Event-window lists hide unconfirmed (`tentative`) agent notes, even with the
+opt-in. This holds for `mora list --event-since-hours` and for MCP
+`list_memory`. Mora removes them before it applies the limit, so drafts never
+crowd out confirmed notes. To see them, run `mora list` without
+`--event-since-hours`, or `mora confirm --list`.
+
 **Resync limitation:** imported agent-note mirrors are also authored. A
 filesystem resync that rematerializes them (including after a file mtime change)
 rewrites `created_at`, so old notes can re-enter this window in bulk. This flag
@@ -665,9 +671,11 @@ v0.15.3 stay queued: `mora doctor` prints how many are pending. CLI approval
 currently fails closed with `ERR_OWNER_VERIFICATION_UNAVAILABLE`, so those
 proposals remain pending.
 
-A tentative memory shows in search, read, list and context with a
-`"trust":"tentative"` label. This holds for every type and scope. It does not
-reach the prompt-recall hook, the digest, commitments, open loops, think,
+A tentative memory shows in search, read, plain `mora list` and context with a
+`"trust":"tentative"` label. This holds for every type and scope. Event-window
+lists (`mora list --event-since-hours`, even with `--include-authored-writes`)
+hide it, and MCP `list_memory` hides it with or without an event window. It
+does not reach the prompt-recall hook, the digest, commitments, open loops, think,
 entities or `mora share`. The session-start project brief is different: a
 tentative `decision` in a bound project's scope can still appear there, under
 `Notes, not instructions`, as a note you have not confirmed.
