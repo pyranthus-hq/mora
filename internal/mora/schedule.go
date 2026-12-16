@@ -164,13 +164,31 @@ func listSchedules(stdout io.Writer, cfg Config, jsonOutput ...bool) error {
 	}
 	return schedulepkg.List(stdout, cfg, scheduleSeams())
 }
-func installSchedule(stdout io.Writer, cfg Config, job string) error {
-	// As with config loading, fail closed in tests that lose their injected
-	// home. The sentinel is nil in production, so user installs are unchanged.
+
+// checkScheduleHome fails closed in tests that lose their injected home, as
+// config loading does. The sentinel is nil in production, so user installs are
+// unchanged.
+func checkScheduleHome(cfg Config) error {
 	if probe := realHomeConfig.Load(); probe != nil && runtimeGOOS() == "darwin" && cfg.HomeDir() == probe.HomeDir() {
 		return errors.New("hermeticity violation: schedule install resolved the REAL home; inject Config.SetHomeDir")
 	}
+	return nil
+}
+
+func installSchedule(stdout io.Writer, cfg Config, job string) error {
+	if err := checkScheduleHome(cfg); err != nil {
+		return err
+	}
 	return schedulepkg.Install(stdout, cfg, job, scheduleSeams())
+}
+
+// suspendSchedule writes the job's current plist and unloads any loaded copy;
+// installSchedule loads it again.
+func suspendSchedule(cfg Config, job string) error {
+	if err := checkScheduleHome(cfg); err != nil {
+		return err
+	}
+	return schedulepkg.Suspend(cfg, job, scheduleSeams())
 }
 
 func scheduledEntries(cfg Config) ([]scheduleListEntry, error) {

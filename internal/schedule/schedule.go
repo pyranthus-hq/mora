@@ -131,6 +131,38 @@ func PlistFor(cfg config.Config, job string) (string, bool) {
 `, label, PlistEscape(program), programArgs, runAtLoad, envBlock, LaunchdSchedule(job), PlistEscape(filepath.Join(cfg.StateDir, job+".out.log")), PlistEscape(filepath.Join(cfg.StateDir, job+".err.log")))
 	return plist, true
 }
+
+// writePlist writes the job's launchd plist and returns its label and path.
+func writePlist(cfg config.Config, job string) (label, path string, err error) {
+	home := cfg.HomeDir()
+	if home == "" {
+		return "", "", errors.New("cannot resolve a home directory for LaunchAgents")
+	}
+	label = "com.mora." + job
+	path = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	plist, _ := PlistFor(cfg, job)
+	return label, path, atomicio.Write(path, []byte(plist), 0o644)
+}
+
+// Suspend replaces the job's launchd plist with the current one and boots out
+// any loaded copy, without loading the new one: Install does that later. The
+// plist goes first, so a caller killed in between leaves the corrected file for
+// the next login. The loaded copy is booted out even if the write fails. Only
+// launchd keeps a stale loaded definition, so other platforms have nothing to do.
+func Suspend(cfg config.Config, job string, seams Seams) error {
+	Configure(seams)
+	if _, ok := commands[job]; !ok {
+		return fmt.Errorf("unknown job %q", job)
+	}
+	if runtimeGOOS() != "darwin" {
+		return nil
+	}
+	_, _, err := writePlist(cfg, job)
+	// "Not loaded" is benign, as in Install.
+	_, _ = commandRunner("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/com.mora."+job)
+	return err
+}
+
 func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error {
 	Configure(seams)
 	cmdArgs, ok := commands[job]
@@ -147,15 +179,8 @@ func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error
 		return nil
 	}
 	if runtimeGOOS() == "darwin" {
-		home := cfg.HomeDir()
-		if home == "" {
-			return errors.New("cannot resolve a home directory for LaunchAgents")
-		}
-		dir := filepath.Join(home, "Library", "LaunchAgents")
-		label := "com.mora." + job
-		plist, _ := PlistFor(cfg, job)
-		plistPath := filepath.Join(dir, label+".plist")
-		if err := atomicio.Write(plistPath, []byte(plist), 0o644); err != nil {
+		label, plistPath, err := writePlist(cfg, job)
+		if err != nil {
 			return err
 		}
 		// Writing the plist does NOT load it: without an explicit bootstrap the

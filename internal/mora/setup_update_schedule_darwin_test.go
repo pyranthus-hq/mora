@@ -113,13 +113,13 @@ func setupMenuConfig(t *testing.T) Config {
 }
 
 // The scheduled update check can replace Mora.app and its index schema, so setup
-// must not register it until connectors are enabled and the backfill is done.
+// must not load it until connectors are enabled and the backfill is done.
 func TestSetupMenuInstallsUpdateDailyAfterBackfill(t *testing.T) {
 	cfg := setupMenuConfig(t)
 	var stdout, stderr lockedBuffer
 	var early []string
 	calls := withScheduleRunner(t, func(_ string, args ...string) ([]byte, error) {
-		if !githubEnabled(cfg) || !strings.Contains(stdout.String(), "backfilled ") {
+		if args[0] == "bootstrap" && (!githubEnabled(cfg) || !strings.Contains(stdout.String(), "backfilled ")) {
 			early = append(early, strings.Join(args, " "))
 		}
 		return nil, nil
@@ -127,11 +127,11 @@ func TestSetupMenuInstallsUpdateDailyAfterBackfill(t *testing.T) {
 	if err := driveSetupMenu(t, cfg, "github", &stdout, &stderr); err != nil {
 		t.Fatalf("setup: %v\n%s", err, stdout.String())
 	}
-	if len(*calls) != 2 {
-		t.Fatalf("launchctl calls = %#v, want bootout then bootstrap", *calls)
+	if got := launchctlVerbs(*calls); got != "bootout,bootout,bootstrap" {
+		t.Fatalf("launchctl calls = %s, want a bootout before connectors, then bootout and bootstrap", got)
 	}
 	if len(early) != 0 {
-		t.Fatalf("update-daily was installed before connectors and backfill finished: %v", early)
+		t.Fatalf("update-daily was loaded before connectors and backfill finished: %v", early)
 	}
 }
 
@@ -175,7 +175,7 @@ func TestSetupMenuInstallsUpdateDailyWhenOnlyGoogleWasSkipped(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Skipping Google for now") {
 		t.Fatalf("Google was not skipped; output:\n%s", stdout.String())
 	}
-	if len(*calls) != 2 {
-		t.Fatalf("launchctl calls = %#v, want bootout then bootstrap", *calls)
+	if got := launchctlVerbs(*calls); got != "bootout,bootout,bootstrap" {
+		t.Fatalf("launchctl calls = %s, want a bootout before connectors, then bootout and bootstrap", got)
 	}
 }

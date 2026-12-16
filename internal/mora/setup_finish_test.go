@@ -3,6 +3,8 @@ package mora
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,5 +50,73 @@ func TestFinishSetupSchedulesUpdatesLastAndNeverAborts(t *testing.T) {
 				t.Errorf("stderr warning present = %v, want %v:\n%s", warned, tc.sched != nil, stderr.String())
 			}
 		})
+	}
+}
+
+func launchctlVerbs(calls []scheduleCall) string {
+	verbs := make([]string, 0, len(calls))
+	for _, c := range calls {
+		verbs = append(verbs, c.args[0])
+	}
+	return strings.Join(verbs, ",")
+}
+
+// An update-daily loaded from an older plist (with RunAtLoad) must be gone, and
+// the corrected plist on disk, before the first connector runs: a setup killed
+// there must not leave the old job behind.
+func TestFinishSetupSuspendsLoadedUpdateDailyBeforeConnectors(t *testing.T) {
+	withTempHome(t)
+	withRuntimeGOOS(t, "darwin")
+	cfg := mustConfig(t)
+	plistPath := filepath.Join(cfg.HomeDir(), "Library", "LaunchAgents", "com.mora.update-daily.plist")
+	if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plistPath, []byte("<key>RunAtLoad</key><true/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := true
+	calls := withScheduleRunner(t, func(_ string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "bootout":
+			if !strings.HasSuffix(args[1], "/com.mora.update-daily") {
+				t.Errorf("bootout target = %s", args[1])
+			}
+			if !loaded {
+				return nil, errors.New("exit status 3") // launchctl's "not loaded"
+			}
+			loaded = false
+		case "bootstrap":
+			loaded = true
+		}
+		return nil, nil
+	})
+	ran := false
+	var stdout, stderr bytes.Buffer
+	err := finishSetup(cfg, updatePolicyAuto, &stdout, &stderr, func() error {
+		ran = true
+		if loaded {
+			t.Error("the old update-daily is still loaded while connectors run")
+		}
+		if got := launchctlVerbs(*calls); got != "bootout" {
+			t.Errorf("launchctl calls before connectors = %q, want only bootout", got)
+		}
+		plist, err := os.ReadFile(plistPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(plist), "RunAtLoad") || !strings.Contains(string(plist), "<string>com.mora.update-daily</string>") {
+			t.Errorf("plist before connectors is not the corrected one:\n%s", plist)
+		}
+		return nil
+	})
+	if err != nil || !ran {
+		t.Fatalf("finishSetup: ran=%v err=%v", ran, err)
+	}
+	if !loaded {
+		t.Error("update-daily was not loaded again after connectors")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("unexpected warning: %s", stderr.String())
 	}
 }
