@@ -20,6 +20,7 @@ import (
 
 var executable = os.Executable
 var runtimeGOOS = func() string { return "" }
+var isWSL = google.IsWSL
 var commandRunner = func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).CombinedOutput() }
 
 var commands = map[string]string{
@@ -55,7 +56,10 @@ func Configure(seams Seams) {
 var appRoot func(string) (string, bool)
 var success func(io.Writer, string, ...any)
 
-func RunAtLoad(job string) bool { return job != "pulse-daily" }
+// RunAtLoad reports whether launchd should also start the job when it is loaded
+// (at install and at login). Only idempotent refresh jobs qualify: pulse-daily
+// commits the daily watermark, and update-daily can replace Mora.app.
+func RunAtLoad(job string) bool { return job != "pulse-daily" && job != "update-daily" }
 
 // schedulePlistFor renders a job's launchd plist deterministically (no disk I/O)
 // so installSchedule and the tests share one builder. The bool is false for an
@@ -176,11 +180,12 @@ func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error
 	if cfgDir := os.Getenv("MORA_CONFIG_DIR"); cfgDir != "" {
 		cronEnv = "MORA_CONFIG_DIR=" + cfgDir + " "
 	}
-	if google.IsWSL() {
-		fmt.Fprintf(stdout, "WSL detected: no launchd. Add to crontab or run manually:\n  */60 * * * * %s%s %s\nOr just run `mora sync google` when you want fresh data.\n", cronEnv, exe, cmdArgs)
-		return nil
+	platform, alternative := "Linux: launchd unavailable.", "Or use a systemd user timer. "
+	if isWSL() {
+		platform, alternative = "WSL detected: no launchd.", ""
 	}
-	fmt.Fprintf(stdout, "Linux: launchd unavailable. cron line:\n  */60 * * * * %s%s %s\nOr a systemd user timer. Or run `mora sync google` manually.\n", cronEnv, exe, cmdArgs)
+	fmt.Fprintf(stdout, "%s Add this line to your crontab:\n  %s %s%s %s\n%sTo run it once by hand: `mora %s`\n",
+		platform, CronSchedule(job), cronEnv, exe, cmdArgs, alternative, cmdArgs)
 	return nil
 }
 func List(stdout io.Writer, cfg config.Config, seams Seams) error {
@@ -323,6 +328,29 @@ func PlistArgValues(args ...string) string {
 	return b.String()
 }
 func PlistEscape(value string) string { return html.EscapeString(value) }
+
+// CronSchedule is the crontab form of the cadence that LaunchdSchedule and
+// WindowsScheduleCadenceArgs render for the same job. Keep the three in step.
+func CronSchedule(job string) string {
+	switch job {
+	case "index-hourly", "ingest-hourly":
+		return "0 * * * *"
+	case "pulse-daily":
+		return "0 8 * * *"
+	case "doctor-pulse":
+		return "0 9 * * *"
+	case "backup-daily":
+		return "0 2 * * *"
+	case "git-daily":
+		return "0 3 * * *"
+	case "update-daily":
+		return "0 4 * * *"
+	case "lint-weekly":
+		return "0 9 * * 0"
+	default:
+		return "0 * * * *"
+	}
+}
 func LaunchdSchedule(job string) string {
 	switch job {
 	case "index-hourly", "ingest-hourly":

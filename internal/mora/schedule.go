@@ -126,6 +126,11 @@ func runScheduledPulseDaily(ctx context.Context, cfg Config, stdout, stderr io.W
 // before the user reads it. The durable daily-brief gate now rejects duplicate
 // same-period fires too; dropping RunAtLoad remains defense in depth and avoids
 // needless scheduler work.
+// It is also FALSE for update-daily: under the auto policy that job replaces
+// Mora.app and can rebuild the index with a newer schema. Starting it at install
+// or login races whatever is running then, including the interactive setup that
+// installed it; an old process that finishes afterwards writes the index back in
+// the old schema, which the new binary refuses to search. It waits for 04:00.
 // Periodic refresh jobs (index/ingest/backup/lint) are idempotent re-runs, so
 // they keep RunAtLoad to catch up after a login.
 

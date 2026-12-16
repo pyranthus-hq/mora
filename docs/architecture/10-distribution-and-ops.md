@@ -112,7 +112,7 @@ binary whose resolved path matches `Mora.app/Contents/MacOS/mora` resolves to
 `off`. The typed reason is `mora_app_path`: path shape is not signature
 verification, and this stage makes no such identity claim. In this stage,
 `notify` remains check-and-notify only. `auto` enters the verified whole-app
-apply path described below. Interactive connector setup records the user-selected policy and installs `update-daily` for active policies; on macOS it follows the existing LaunchServices-aware Mora.app scheduling route.
+apply path described below. Interactive connector setup records the user-selected policy, enables and backfills connectors, and only then installs `update-daily` for active policies (the job can replace the app, so it must not overlap setup). A failed install is a stderr warning with the retry command, not a setup failure. The job has no `RunAtLoad`: it first runs at the next 04:00, never at install or login; on macOS it follows the existing LaunchServices-aware Mora.app scheduling route.
 
 `mora upgrade --check` and the internal `--scheduled-check` seam list GitHub
 releases and select only public, non-draft, non-prerelease stable semver tags.
