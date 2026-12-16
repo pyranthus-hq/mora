@@ -115,3 +115,37 @@ func TestSearchCutOffTagsReplyDegradesToKeyword(t *testing.T) {
 		t.Fatalf("mora config must disclose the unusable daemon:\n%s", out)
 	}
 }
+
+// TestRebuildRefusesUndecodableTagsReply: a whole, valid JSON reply whose digest has the
+// wrong type must stop the rebuild too. It used to count as "no digest listed", so the
+// rebuild replaced the previous vectors with ones stamped with the bare model id.
+func TestRebuildRefusesUndecodableTagsReply(t *testing.T) {
+	t.Setenv("MORA_EMBEDDER", "")
+	withTempHome(t)
+	run(t, "init")
+	cfg := mustConfig(t)
+	run(t, "write", "--scope", "global", "--title", "Harbor", "--text", "the ferry leaves at noon")
+	run(t, "index", "rebuild")
+	before := embVectors(t, cfg)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`))
+	})
+	mux.HandleFunc("/api/embeddings", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float64{0.6, 0.8}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("MORA_EMBEDDER", "ollama")
+	t.Setenv("MORA_OLLAMA_URL", srv.URL)
+	t.Setenv("MORA_OLLAMA_MODEL", "nomic-embed-text")
+
+	out, err := runErr(t, "index", "rebuild")
+	if !errors.Is(err, errEmbedderUnavailable) || !strings.Contains(err.Error(), "/api/tags") {
+		t.Fatalf("rebuild error = %v, want errEmbedderUnavailable naming /api/tags; output:\n%s", err, out)
+	}
+	if !embVectorsEqual(before, embVectors(t, cfg)) {
+		t.Fatal("a refused rebuild must leave the previous vectors untouched")
+	}
+}

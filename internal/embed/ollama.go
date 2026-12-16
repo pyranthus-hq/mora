@@ -54,9 +54,10 @@ func (e OllamaEmbedder) ModelID() string {
 // digestForModel extracts the content digest of `model` from an Ollama /api/tags
 // response body. Ollama resolves a bare name (e.g. "nomic-embed-text") to its
 // ":latest" tag, so a bare name matches both an exact entry and the ":latest"-tagged
-// one. Returns "" if the model is absent or the body is unparseable. The caller falls
-// back to the bare model id, so it must reject a broken body first (see resolveDigest).
-func digestForModel(tagsBody []byte, model string) string {
+// one. Returns "" if the reply decodes but lists no digest for the model; the caller then
+// uses the bare model id. A body that does not decode, such as one whose digest is a
+// number, is an error, never "no digest".
+func digestForModel(tagsBody []byte, model string) (string, error) {
 	var out struct {
 		Models []struct {
 			Name   string `json:"name"`
@@ -65,16 +66,16 @@ func digestForModel(tagsBody []byte, model string) string {
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(tagsBody, &out); err != nil {
-		return ""
+		return "", err
 	}
 	for _, m := range out.Models {
 		for _, name := range []string{m.Name, m.Model} {
 			if name == model || name == model+":latest" {
-				return m.Digest
+				return m.Digest, nil
 			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // Digest returns the resolved Ollama model digest ("" when the daemon didn't list
@@ -176,7 +177,7 @@ const maxTagsBytes = 1 << 20
 // returns the digest of e.model ("" if a complete reply doesn't list one).
 // Reachability and digest resolution share the single request — no extra round-trip.
 //
-// A reply that did not arrive whole is an ERROR, never "no digest". Falling back to the
+// A reply that did not arrive whole, or does not decode, is an ERROR, never "no digest". Falling back to the
 // bare model id there let a rebuild stamp every vector with an id that later searches,
 // seeing the full reply, never match: zero vector hits and no warning.
 func (e OllamaEmbedder) resolveDigest() (string, error) {
@@ -204,7 +205,11 @@ func (e OllamaEmbedder) resolveDigest() (string, error) {
 	if !json.Valid(body) {
 		return "", fmt.Errorf("the /api/tags reply from %s is not complete JSON", e.baseURL)
 	}
-	return digestForModel(body, e.model), nil
+	digest, err := digestForModel(body, e.model)
+	if err != nil {
+		return "", fmt.Errorf("decoding the /api/tags reply from %s: %v", e.baseURL, err)
+	}
+	return digest, nil
 }
 
 // probe is resolveDigest for callers that only need to know whether it worked.

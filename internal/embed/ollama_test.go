@@ -132,7 +132,7 @@ func TestChooseEmbedderRefusesNonLoopback(t *testing.T) {
 
 // TestDigestForModel locks the pure /api/tags → digest parser: it resolves a bare
 // model name to its (":latest"-tagged) digest, matches an explicit tag exactly, and
-// returns "" (caller falls back to the bare model id) for an absent model or garbage.
+// returns "" (caller falls back to the bare model id) for an absent model. Garbage is an error.
 func TestDigestForModel(t *testing.T) {
 	body := []byte(`{"models":[
 		{"name":"nomic-embed-text:latest","model":"nomic-embed-text:latest","digest":"sha256:0a109f"},
@@ -148,15 +148,15 @@ func TestDigestForModel(t *testing.T) {
 		{"missing-model", ""},                        // absent
 	}
 	for _, c := range cases {
-		if got := digestForModel(body, c.model); got != c.want {
-			t.Errorf("digestForModel(%q) = %q, want %q", c.model, got, c.want)
+		if got, err := digestForModel(body, c.model); err != nil || got != c.want {
+			t.Errorf("digestForModel(%q) = %q, %v, want %q", c.model, got, err, c.want)
 		}
 	}
-	if got := digestForModel([]byte("not json"), "nomic-embed-text"); got != "" {
-		t.Errorf("garbage body should yield \"\", got %q", got)
+	if got, err := digestForModel([]byte("not json"), "nomic-embed-text"); err == nil || got != "" {
+		t.Errorf("garbage body should yield an error, got %q, %v", got, err)
 	}
-	if got := digestForModel([]byte(`{"models":[]}`), "nomic-embed-text"); got != "" {
-		t.Errorf("empty models should yield \"\", got %q", got)
+	if got, err := digestForModel([]byte(`{"models":[]}`), "nomic-embed-text"); err != nil || got != "" {
+		t.Errorf("empty models should yield \"\", got %q, %v", got, err)
 	}
 }
 
@@ -221,6 +221,7 @@ func TestProbeFailsClosedOnBrokenTagsReply(t *testing.T) {
 		{"clean EOF mid-JSON", "", full[:20]},
 		{"not JSON", "", "not json"},
 		{"empty body", "", ""},
+		{"digest of the wrong JSON type", "", `{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`},
 		{"valid JSON over the read cap", "", oversized},
 		{"valid JSON prefix at the read cap", "", paddedPastCap},
 	}
