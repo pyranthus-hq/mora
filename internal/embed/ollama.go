@@ -207,7 +207,7 @@ func (e OllamaEmbedder) resolveDigest() (string, error) {
 	}
 	digest, err := digestForModel(body, e.model)
 	if err != nil {
-		return "", fmt.Errorf("decoding the /api/tags reply from %s: %v", e.baseURL, err)
+		return "", fmt.Errorf("decoding the /api/tags reply from %s: %w", e.baseURL, err)
 	}
 	return digest, nil
 }

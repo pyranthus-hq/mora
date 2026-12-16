@@ -235,6 +235,21 @@ func TestProbeFailsClosedOnBrokenTagsReply(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("wrong digest type keeps the JSON type error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`))
+		}))
+		defer srv.Close()
+		digest, err := NewOllamaEmbedder(srv.URL, "nomic-embed-text", "", 768, srv.Client()).resolveDigest()
+		var typeErr *json.UnmarshalTypeError
+		if digest != "" || !errors.As(err, &typeErr) {
+			t.Fatalf("resolveDigest() = %q, %v; want a wrapped *json.UnmarshalTypeError", digest, err)
+		}
+		if typeErr.Value != "number" || !strings.HasSuffix(typeErr.Field, "digest") {
+			t.Errorf("type error = %+v, want a number in the digest field", typeErr)
+		}
+	})
 }
 
 // TestProbeAcceptsWholeTagsReplyWithoutDigest is the control: a complete reply that
