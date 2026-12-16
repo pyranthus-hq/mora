@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pyranthus-hq/mora/internal/companion"
 	mcppkg "github.com/pyranthus-hq/mora/internal/mcp"
 )
 
@@ -54,12 +55,18 @@ func cmdMCPServeHTTP(ctx context.Context, args []string, stdout, stderr io.Write
 	fs := flag.NewFlagSet("mcp serve-http", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	port := fs.Int("port", mcpHTTPDefaultPort, "loopback port to listen on")
-	allowHost := fs.String("allow-host", "", "comma-separated public hostnames the tunnel forwards (e.g. host.tailnet.ts.net)")
+	allowHost := fs.String("allow-host", "", "comma-separated public hostnames the tunnel forwards (e.g. host.tailnet.ts.net:8443)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return errors.New("usage: mora mcp serve-http [--port 7780] [--allow-host host.example.ts.net]")
+		return errors.New("usage: mora mcp serve-http [--port 7780] [--allow-host host.example.ts.net[:port]]")
 	}
 	if *port <= 0 || *port > 65535 {
 		return fmt.Errorf("invalid --port %d", *port)
+	}
+	hosts := splitList(*allowHost)
+	for _, h := range hosts {
+		if err := checkMCPAllowHost(h); err != nil {
+			return newCodedError(errCodeUsageUnknownValue, err, "invalid --allow-host %q: %v", h, err)
+		}
 	}
 	cfg, err := loadConfigFor(ctx)
 	if err != nil {
@@ -72,7 +79,7 @@ func cmdMCPServeHTTP(ctx context.Context, args []string, stdout, stderr io.Write
 	if store.activeCount() == 0 {
 		return errors.New("no active agent profiles: create one with `mora agents add <name> --read-scopes <scope>` before serving MCP over HTTP")
 	}
-	srv := newMCPHTTPServer(*port, splitList(*allowHost), func() (agentsStore, error) {
+	srv := newMCPHTTPServer(*port, hosts, func() (agentsStore, error) {
 		c, err := loadConfigFor(ctx)
 		if err != nil {
 			return agentsStore{}, err
@@ -94,11 +101,11 @@ func cmdMCPServeHTTP(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	fmt.Fprintf(stdout, "mora MCP (streamable HTTP) on http://127.0.0.1:%d/mcp for %d agent profile(s)\n", *port, store.activeCount())
 	if len(srv.allowedHosts) > 0 {
-		hosts := make([]string, 0, len(srv.allowedHosts))
+		accepted := make([]string, 0, len(srv.allowedHosts))
 		for h := range srv.allowedHosts {
-			hosts = append(hosts, h)
+			accepted = append(accepted, h)
 		}
-		fmt.Fprintf(stdout, "accepting forwarded Host: %s\n", strings.Join(hosts, ", "))
+		fmt.Fprintf(stdout, "accepting forwarded Host: %s\n", strings.Join(accepted, ", "))
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.Serve(ln) }()
@@ -116,6 +123,20 @@ func cmdMCPServeHTTP(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 }
 
+// checkMCPAllowHost refuses a value that could never match a Host header, such
+// as a URL, at startup instead of as a 403 on every request. It is the
+// companion listener's grammar with two allowances: newMCPHTTPServer trims one
+// trailing dot, and 127.0.0.1 may be named with another port, because this
+// server compares ports and a local forward arrives on a different one.
+func checkMCPAllowHost(host string) error {
+	host = strings.TrimSuffix(host, ".")
+	if rest, ok := strings.CutPrefix(host, companion.LoopbackHost); ok && (rest == "" || rest[0] == ':') {
+		host = "localhost" + rest
+	}
+	_, err := companion.CheckAllowHost(host)
+	return err
+}
+
 func newMCPHTTPServer(port int, extraHosts []string, loadStore func() (agentsStore, error)) *mcpHTTPServer {
 	allowed := map[string]bool{}
 	for _, h := range []string{"127.0.0.1", "localhost", "[::1]"} {
@@ -123,7 +144,8 @@ func newMCPHTTPServer(port int, extraHosts []string, loadStore func() (agentsSto
 	}
 	for _, h := range extraHosts {
 		h = strings.ToLower(strings.TrimSuffix(h, "."))
-		allowed[h] = true
+		// Clients omit the default HTTPS port, so name:443 means the bare name.
+		allowed[strings.TrimSuffix(h, ":443")] = true
 	}
 	return &mcpHTTPServer{port: port, allowedHosts: allowed, loadStore: loadStore}
 }
@@ -134,7 +156,8 @@ func (s *mcpHTTPServer) hostAllowed(host string) bool {
 		return true
 	}
 	// A tunnel may forward the public name with an explicit :443.
-	if h, p, err := net.SplitHostPort(host); err == nil && p == "443" {
+	// Any other port has to be named in --allow-host.
+	if h, ok := strings.CutSuffix(host, ":443"); ok {
 		return s.allowedHosts[h]
 	}
 	return false
