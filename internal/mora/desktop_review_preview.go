@@ -159,7 +159,7 @@ func loadDesktopSavedReviewNote(cfg Config, id string) (reviewNote, error) {
 		if err != nil {
 			return Memory{}, err
 		}
-		m, err := parseMemoryBytes(path, raw)
+		m, err := parseVaultMemoryBytes(cfg, path, raw)
 		if err == nil && m.ID == id {
 			revision = indexstore.ContentSHA256(raw)
 		}

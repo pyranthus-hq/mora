@@ -582,7 +582,7 @@ func meetingBriefMemories(cfg Config) ([]Memory, error) {
 		return nil, err
 	}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil || m.DeletedAt != "" {
 			continue
 		}

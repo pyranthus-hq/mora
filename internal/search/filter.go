@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
 type Filter struct {
@@ -53,6 +55,11 @@ type Filter struct {
 	// AuthoredOnly and NoShares enforce trusted workspace isolation.
 	AuthoredOnly bool
 	NoShares     bool
+
+	// VaultDir is the root of the vault the searched index describes. It is
+	// trusted context for provenance, set from the config at each retrieval
+	// entry point, never a filter and never parsed from caller arguments.
+	VaultDir string
 
 	// Now is the reference instant SinceHours is computed against. It is
 	// captured ONCE per MCP call (mcp.go handlers) and threaded down, so a
@@ -130,7 +137,10 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 	if f.EventSinceHours > 0 {
 		cutoff := f.Now.Add(-time.Duration(f.EventSinceHours) * time.Hour)
 		parts = append(parts, `EXISTS (SELECT 1 FROM activity_stamps ast WHERE ast.memory_id=m.id AND ast.scope=m.scope AND (ast.event_at_unix > ? OR (ast.event_at_unix = ? AND ast.event_at_nanos >= ?)) AND (ast.event_at_unix < ? OR (ast.event_at_unix = ? AND ast.event_at_nanos <= ?)))`)
-		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond())
+		// An agent's note is never a source event. An index written before that
+		// rule may still hold a stamp for one, so the stamp alone is not enough.
+		parts = append(parts, ProvenanceSQL+" <> '"+memory.ProvenanceAuthored+"'")
+		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond(), f.VaultDir)
 	}
 	if len(f.ExcludedMemoryIDs) > 0 {
 		encoded, _ := json.Marshal(f.ExcludedMemoryIDs)
@@ -150,6 +160,7 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 			parts = append(parts, "COALESCE(m.provider, '') = ''")
 		} else {
 			parts = append(parts, authoredOnlySQL)
+			args = append(args, f.VaultDir)
 		}
 	}
 	if len(parts) == 0 {
@@ -157,39 +168,3 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 	}
 	return " AND " + strings.Join(parts, " AND "), args
 }
-
-// authoredOnlySQL is the indexed counterpart to memory.DeriveProvenance's
-// authored branch. Managed project retrieval must apply it before ORDER BY and
-// LIMIT: filesystem records intentionally have no provider, so provider alone
-// is not an authorship boundary. The index already stores every field needed
-// to recognize connector IDs, filesystem documents, and agent-note mirrors.
-const authoredOnlySQL = `(
- m.id NOT LIKE 'gmail\_thread/%' ESCAPE '\'
- AND m.id NOT LIKE 'imessage\_chat/%' ESCAPE '\'
- AND m.id NOT LIKE 'calendar\_event/%' ESCAPE '\'
- AND m.id NOT LIKE 'applecal\_event/%' ESCAPE '\'
- AND m.id NOT LIKE 'whatsapp\_conversation/%' ESCAPE '\'
- AND m.id NOT LIKE 'github:%'
- AND m.id NOT LIKE 'eywa\_fact/%' ESCAPE '\'
- AND (
-  instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/filesystem/claude-memory/') > 0
-  OR instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/filesystem/claude-project-memory/') > 0
-  OR instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/filesystem/claude-remember/') > 0
-  OR instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/filesystem/codex-memory/') > 0
-  OR (',' || lower(COALESCE(m.tags, '')) || ',') LIKE '%,claude-memory,%'
-  OR (',' || lower(COALESCE(m.tags, '')) || ',') LIKE '%,claude-project-memory,%'
-  OR (',' || lower(COALESCE(m.tags, '')) || ',') LIKE '%,claude-remember,%'
-  OR (',' || lower(COALESCE(m.tags, '')) || ',') LIKE '%,codex-memory,%'
-  OR (
-   COALESCE(m.provider, '') = ''
-   AND (
-    m.id LIKE 'mem\_%' ESCAPE '\'
-    OR instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/memories/') > 0
-    OR (
-     instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/') = 0
-     AND (',' || lower(COALESCE(m.tags, '')) || ',') NOT LIKE '%,filesystem,%'
-    )
-   )
-  )
- )
-)`

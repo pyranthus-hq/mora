@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -106,12 +107,199 @@ func hasConnectorID(m Memory) bool {
 // never evidence, whatever provider a hand-edited or injected frontmatter line
 // claims, because the memory file format writes tags unescaped and a tag can
 // smuggle a provider line into the file.
+//
+// The path counts only when the file sits in the memories tree itself; see
+// placeOf. A tag alone does not exempt a file from that, because an agent's
+// note may be tagged "filesystem".
 func isAgentMemory(m Memory) bool {
 	if strings.HasPrefix(m.ID, "mem_") {
 		return true
 	}
-	slashed := leadingSlash(m.Path)
-	return strings.Contains(slashed, "/memories/")
+	place := placeOf(m)
+	return place.tree == treeMemories && (place.certain || m.Provider != "filesystem")
+}
+
+// vaultTree names the part of the vault a record's file sits in.
+type vaultTree int
+
+const (
+	treeUnknown vaultTree = iota
+	treeMemories
+	treeFilesystem
+	treeConnector
+)
+
+// vaultPlace is where a record's file sits in the vault.
+type vaultPlace struct {
+	tree vaultTree
+	// source is the configured name of the filesystem source. It may hold
+	// slashes, so it is every folder below sources/filesystem, not the last.
+	source string
+	// certain is true when the vault root was known, so nothing was guessed.
+	certain bool
+}
+
+// placeOf reads the record's place from its path. With the vault root known the
+// first folder below the root is the tree, whatever the folders above the root,
+// the scope or the source are called. Without it the place is inferred.
+func placeOf(m Memory) vaultPlace {
+	if dirs, ok := vaultRelativeDirs(m); ok {
+		place := placeUnderRoot(dirs)
+		place.certain = true
+		return place
+	}
+	return inferPlace(m)
+}
+
+// placeUnderRoot reads a place from the folders between the vault root and the
+// file.
+func placeUnderRoot(dirs []string) vaultPlace {
+	switch {
+	case len(dirs) == 0:
+		return vaultPlace{}
+	case dirs[0] == "memories":
+		return vaultPlace{tree: treeMemories}
+	case dirs[0] != "sources":
+		return vaultPlace{}
+	case len(dirs) > 1 && dirs[1] == "filesystem":
+		return vaultPlace{tree: treeFilesystem, source: strings.Join(dirs[2:], "/")}
+	}
+	return vaultPlace{tree: treeConnector}
+}
+
+// vaultRelativeDirs returns the folders between the vault root and the record's
+// file. It reports false when the root is not known or the file is not in it,
+// as for a subscribed share's corpus.
+func vaultRelativeDirs(m Memory) ([]string, bool) {
+	if m.VaultDir == "" || m.Path == "" {
+		return nil, false
+	}
+	rel, err := filepath.Rel(m.VaultDir, m.Path)
+	if err != nil && !filepath.IsAbs(m.Path) {
+		// Some responses show the path relative to the vault root already.
+		rel, err = filepath.Clean(m.Path), nil
+	}
+	if (err != nil || !filepath.IsLocal(rel)) && filepath.IsAbs(m.VaultDir) && filepath.IsAbs(m.Path) {
+		// An index row keeps the path the vault was opened by when it was built.
+		// Opened later through a symlink, or without one, the same vault has
+		// another name. Only this rare case touches the disk.
+		root, ok := vaultAlias(m.VaultDir, m.Path)
+		if !ok {
+			return nil, false
+		}
+		rel, err = filepath.Rel(root, filepath.Clean(m.Path))
+	}
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, false
+	}
+	dirs := strings.Split(filepath.ToSlash(rel), "/")
+	return dirs[:len(dirs)-1], true
+}
+
+// vaultAlias returns the folder above path that is the vault under another
+// name. Only whole folders are compared, so a symlink inside the vault is never
+// followed: a note in the memories tree stays there even when it links to a file
+// elsewhere. The folder nearest the filesystem root wins, because a link inside
+// the vault may lead back to the vault.
+func vaultAlias(vaultDir, path string) (string, bool) {
+	vault := resolveExisting(vaultDir)
+	alias, found := "", false
+	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
+		if resolveExisting(dir) == vault {
+			alias, found = dir, true
+		}
+		if dir == filepath.Dir(dir) {
+			return alias, found
+		}
+	}
+}
+
+// resolveExisting resolves the symlinks in path. Folders in it may be gone since
+// the row was indexed, so it resolves the part that exists and keeps the rest as
+// written.
+func resolveExisting(path string) string {
+	rest := ""
+	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if dir == filepath.Dir(dir) {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// inferPlace reads the place off the end of the path when the vault root is not
+// known. Any folder above the vault, and any part of a scope or source name,
+// may be called "sources", "filesystem" or "memories", so this is a best guess.
+// The shapes ingest and write produce are:
+//
+//	sources/filesystem/<source>/<file>
+//	sources/<provider>/<file>
+//	memories/<scope...>/<file>
+//
+// A path that ends in the record's own scope folder is in the memories tree.
+// Then the two fixed shapes are matched, so a source named "memories" stays in
+// the filesystem tree. Otherwise the tree name nearest the file decides. A
+// "memories" folder directly under "sources" is the memories tree of a vault
+// that is itself named "sources": no provider has that name.
+func inferPlace(m Memory) vaultPlace {
+	dirs := strings.Split(leadingSlash(m.Path), "/")
+	dirs = dirs[:len(dirs)-1]
+	n := len(dirs)
+	source := filesystemSource(dirs)
+	if strings.HasPrefix(m.ID, "src_") && source != "" {
+		// Ingest stamps src_ on filesystem files only. A source name may hold
+		// a slash, which makes the path deeper than the shape above.
+		return vaultPlace{tree: treeFilesystem, source: source}
+	}
+	if endsInScopeFolder(dirs, m.Scope) {
+		return vaultPlace{tree: treeMemories}
+	}
+	sourcesPlace := func(i int) vaultPlace {
+		if i+1 < n && dirs[i+1] == "filesystem" {
+			return vaultPlace{tree: treeFilesystem, source: source}
+		}
+		return vaultPlace{tree: treeConnector}
+	}
+	if n >= 3 && dirs[n-3] == "sources" && dirs[n-2] == "filesystem" {
+		return sourcesPlace(n - 3)
+	}
+	if n >= 2 && dirs[n-2] == "sources" && dirs[n-1] != "memories" {
+		return sourcesPlace(n - 2)
+	}
+	for i := n - 1; i >= 0; i-- {
+		switch dirs[i] {
+		case "memories":
+			return vaultPlace{tree: treeMemories}
+		case "sources":
+			return sourcesPlace(i)
+		}
+	}
+	return vaultPlace{}
+}
+
+// endsInScopeFolder reports whether dirs ends in memories/<scope...>, the folder
+// a note with this scope is written to (memoryfile.Path).
+func endsInScopeFolder(dirs []string, scope string) bool {
+	if scope == "" {
+		return false
+	}
+	want := append([]string{"memories"}, strings.Split(strings.ReplaceAll(scope, ":", "/"), "/")...)
+	return len(dirs) >= len(want) && slices.Equal(dirs[len(dirs)-len(want):], want)
+}
+
+// filesystemSource returns every folder below the first sources/filesystem
+// pair, or "" when there is none. Taking the first pair keeps a source whose
+// own name ends in another pair from passing for the source named there.
+func filesystemSource(dirs []string) string {
+	for i := 0; i+2 < len(dirs); i++ {
+		if dirs[i] == "sources" && dirs[i+1] == "filesystem" {
+			return strings.Join(dirs[i+2:], "/")
+		}
+	}
+	return ""
 }
 
 // leadingSlash normalises a path for tree matching so a relative path and an
@@ -124,11 +312,7 @@ func leadingSlash(path string) string {
 // record from disk. Those records carry no provider once hydrated from the
 // index, so the path and the "filesystem" tag are the signals.
 func isFilesystemDocument(m Memory) bool {
-	if m.Provider == "filesystem" {
-		return true
-	}
-	slashed := filepath.ToSlash(m.Path)
-	if strings.Contains(slashed, "/sources/filesystem/") || strings.HasPrefix(slashed, "sources/filesystem/") {
+	if m.Provider == "filesystem" || placeOf(m).tree == treeFilesystem {
 		return true
 	}
 	for _, tag := range m.Tags {
@@ -291,23 +475,12 @@ func isConnectorRecord(m Memory) bool {
 	// under memories. Filesystem records were already taken by
 	// isFilesystemDocument, so whatever is left in the tree came from a
 	// connector with an outside sender.
-	if underVaultSources(m.Path) {
+	if placeOf(m).tree == treeConnector {
 		return true
 	}
 	// A provider name means a connector produced the row even when the record
 	// was hydrated from the index rather than read off disk.
 	return m.Provider != "" && m.Provider != "filesystem"
-}
-
-// underVaultSources reports whether the path sits in the vault's sources tree.
-// It matches the directory name rather than the vault root, because the
-// derivation runs where the config is not in hand.
-func underVaultSources(path string) bool {
-	if path == "" {
-		return false
-	}
-	slashed := filepath.ToSlash(path)
-	return strings.Contains(slashed, "/sources/") || strings.HasPrefix(slashed, "sources/")
 }
 
 // IsAgentNoteMirror reports whether a filesystem record mirrors an agent's
@@ -322,11 +495,6 @@ func IsAgentNoteMirror(m Memory) bool {
 			}
 		}
 	}
-	slashed := leadingSlash(m.Path)
-	for _, name := range agentNoteSources {
-		if strings.Contains(slashed, "/sources/filesystem/"+name+"/") {
-			return true
-		}
-	}
-	return false
+	place := placeOf(m)
+	return place.tree == treeFilesystem && slices.Contains(agentNoteSources, place.source)
 }

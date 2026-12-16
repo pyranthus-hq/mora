@@ -255,7 +255,7 @@ func lookupPublishedMemory(cfg Config, id string, want *Memory) (Memory, bool, e
 			return Memory{}, false, err
 		}
 		if _, err := os.Lstat(path); err == nil {
-			m, perr := parseMemory(path)
+			m, perr := parseVaultMemory(cfg, path)
 			if perr != nil {
 				return Memory{}, false, fmt.Errorf("memory file %s exists but cannot be read: %w", path, perr)
 			}
@@ -269,7 +269,7 @@ func lookupPublishedMemory(cfg Config, id string, want *Memory) (Memory, bool, e
 		return Memory{}, false, err
 	}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil {
 			if strings.Contains(filepath.Base(path), id) {
 				return Memory{}, false, fmt.Errorf("memory file %s cannot be read: %w", path, perr)

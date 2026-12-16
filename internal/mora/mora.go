@@ -992,6 +992,7 @@ func createMemory(ctx context.Context, cfg Config, m Memory, opts ...createOptio
 					// publish a second copy of the thing it pinned the id to
 					// publish exactly once.
 					m.Path = path
+					m.VaultDir = cfg.VaultDir
 					return m, pendingOp{}, errMemoryAlreadyExists
 				}
 				continue // id collision: re-mint and retry
@@ -999,6 +1000,7 @@ func createMemory(ctx context.Context, cfg Config, m Memory, opts ...createOptio
 			return Memory{}, pendingOp{}, err
 		}
 		m.Path = path
+		m.VaultDir = cfg.VaultDir
 		return m, op, nil
 	}
 	return Memory{}, pendingOp{}, fmt.Errorf("create memory: could not mint a unique id after %d attempts", maxCreateAttempts)

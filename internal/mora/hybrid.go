@@ -192,6 +192,7 @@ func hybridSearchTrace(ctx context.Context, cfg Config, query, scope string, lim
 // prevents routing and retrieval from observing different model digests.
 func hybridSearchTraceWithEmbedder(ctx context.Context, cfg Config, query, scope string, limit, tracePool int, resolved Embedder, filters ...searchFilters) ([]Memory, retrievalTrace, error) {
 	f := oneFilter(filters)
+	f.VaultDir = cfg.VaultDir
 	var tr retrievalTrace
 	if _, err := os.Stat(dbPath(cfg)); err != nil {
 		// The rebuild probes the daemon itself, and the model digest may have

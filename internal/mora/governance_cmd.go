@@ -309,7 +309,7 @@ func memoriesMatching(cfg Config, target govAtom) ([]Memory, error) {
 	}
 	var parsed []Memory
 	for _, p := range paths {
-		m, err := parseMemory(p)
+		m, err := parseVaultMemory(cfg, p)
 		if err != nil {
 			continue // unparseable files are skipped everywhere; don't act on them
 		}

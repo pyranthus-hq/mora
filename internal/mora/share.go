@@ -179,7 +179,7 @@ func collectShareMemories(cfg Config, scope string) ([]Memory, error) {
 		if d.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil
 		}
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil {
 			return nil // unparseable files have no attributable scope; nothing leaves
 		}
@@ -1197,6 +1197,8 @@ func searchShareIndex(ctx context.Context, db *sql.DB, owner, corpusDir, query, 
 	f := oneFilter(filters)
 	// Corrections have local corpus authority, never another owner's identity.
 	f.ExcludedMemoryIDs = nil
+	// A share index describes another vault; its paths are not under ours.
+	f.VaultDir = ""
 	match := ftsQuery(query)
 	if strings.TrimSpace(match) == "" {
 		return nil, nil

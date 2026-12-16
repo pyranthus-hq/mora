@@ -174,7 +174,7 @@ func confirmMine(ctx context.Context, cfg Config, id string, jsonOut bool, stdou
 	if err != nil {
 		return err
 	}
-	m, err := parseMemory(found.Path)
+	m, err := parseVaultMemory(cfg, found.Path)
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func confirmMemory(ctx context.Context, cfg Config, id, expectSHA, ownerDigest s
 			return err
 		}
 		// Reparse the file: a read result can carry derived fields.
-		m, err := parseMemory(found.Path)
+		m, err := parseVaultMemory(cfg, found.Path)
 		if err != nil {
 			return err
 		}
@@ -248,7 +248,7 @@ func confirmMemory(ctx context.Context, cfg Config, id, expectSHA, ownerDigest s
 		if err != nil {
 			return fmt.Errorf("memory %s: %w", m.ID, err)
 		}
-		if m, err = parseMemoryBytes(m.Path, body); err != nil {
+		if m, err = parseVaultMemoryBytes(cfg, m.Path, body); err != nil {
 			return err
 		}
 		if ownerDigest != "" && (memory.OwnerConfirmedDigest(m) != ownerDigest || !memory.IsOwnerConfirmed(m)) {
@@ -350,7 +350,7 @@ func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 	}
 	rows := []tentativeRow{}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) {
 			continue
 		}

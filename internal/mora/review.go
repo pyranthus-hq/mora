@@ -133,7 +133,7 @@ func loadReviewNote(cfg Config, kind, id string) (reviewNote, error) {
 		if err != nil {
 			return reviewNote{}, err
 		}
-		m, err := parseMemoryBytes(found.Path, raw)
+		m, err := parseVaultMemoryBytes(cfg, found.Path, raw)
 		if err != nil {
 			return reviewNote{}, err
 		}

@@ -43,6 +43,27 @@ func parseMemoryBytes(path string, b []byte) (Memory, error) {
 	}
 	return m, nil
 }
+
+// parseVaultMemory and parseVaultMemoryBytes read a record that lives in cfg's
+// own vault. They record the vault root, which provenance needs; use the plain
+// forms only for files outside the vault, such as a subscribed share's corpus.
+func parseVaultMemory(cfg Config, path string) (Memory, error) {
+	m, err := parseMemory(path)
+	return inVault(cfg, m), err
+}
+func parseVaultMemoryBytes(cfg Config, path string, b []byte) (Memory, error) {
+	m, err := parseMemoryBytes(path, b)
+	return inVault(cfg, m), err
+}
+
+// vaultReader is parseVaultMemory for callers that take a path-only reader.
+func vaultReader(cfg Config) func(string) (Memory, error) {
+	return func(path string) (Memory, error) { return parseVaultMemory(cfg, path) }
+}
+func inVault(cfg Config, m Memory) Memory {
+	m.VaultDir = cfg.VaultDir
+	return m
+}
 func memoriesRoot(cfg Config) string                  { return memfile.MemoriesRoot(cfg) }
 func sourcesRoot(cfg Config) string                   { return memfile.SourcesRoot(cfg) }
 func memoryPath(cfg Config, m Memory) (string, error) { return memfile.Path(cfg, m) }
@@ -67,7 +88,7 @@ func writeMemory(cfg Config, m Memory) error {
 	return atomicio.Write(path, body, 0o644)
 }
 func findMemoryRaw(cfg Config, id string) (Memory, error) {
-	return findMemoryRawWithReader(cfg, id, parseMemory)
+	return findMemoryRawWithReader(cfg, id, vaultReader(cfg))
 }
 
 func findMemoryRawWithReader(cfg Config, id string, read func(string) (Memory, error)) (Memory, error) {
@@ -154,7 +175,7 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 		return nil, err
 	}
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil {
 			continue
 		}
