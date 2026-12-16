@@ -194,7 +194,9 @@ func hybridSearchTraceWithEmbedder(ctx context.Context, cfg Config, query, scope
 	f := oneFilter(filters)
 	var tr retrievalTrace
 	if _, err := os.Stat(dbPath(cfg)); err != nil {
-		if _, err := rebuildIndex(ctx, cfg); err != nil {
+		// The rebuild probes the daemon itself, and the model digest may have
+		// changed since the router's probe. Query with the embedder it indexed with.
+		if _, err := rebuildIndex(ctx, cfg, &resolved); err != nil {
 			return nil, tr, err
 		}
 	}

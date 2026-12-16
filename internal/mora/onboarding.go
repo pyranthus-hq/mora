@@ -42,7 +42,7 @@ type setupProgressReceipt struct {
 }
 
 var (
-	setupRebuildIndex  = rebuildIndex
+	setupRebuildIndex  = func(ctx context.Context, cfg Config) (int, error) { return rebuildIndex(ctx, cfg) }
 	setupIsInteractive = genericutil.IsInteractive
 )
 

@@ -419,7 +419,7 @@ type ingestRunReceipt struct {
 	sourceRunAggregate
 }
 
-var rebuildIngestIndexFn = rebuildIndex
+var rebuildIngestIndexFn = func(ctx context.Context, cfg Config) (int, error) { return rebuildIndex(ctx, cfg) }
 
 // progressWriter routes a command's running commentary away from stdout when
 // the caller asked for JSON, so a machine payload is never interleaved with
