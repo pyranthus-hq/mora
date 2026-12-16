@@ -327,6 +327,25 @@ func TestLoadConfigRejectsMalformedLines(t *testing.T) {
 		{"blank and comment lines", "\n   \n# note\n  # indented\n\t\n", 0},
 		{"unknown keys", "future_key = \"x\"\nother=1\nempty =\n", 0},
 		{"table header", "[future]\n[[list]] # note\nkey = 1\n", 0},
+		{"quoted table headers", `["future[plugin]"]
+[['a]b']] # ok
+[ a."b # ]".'c\' ]
+["quote \" ] mark"]#note
+[plugins."x=y"]
+`, 0},
+		{"equals in a comment after an unclosed table", "[future # note=a\n", 1},
+		{"empty table", "[]\n", 1},
+		{"blank table", "[  ]\n", 1},
+		{"empty array of tables", "[[]]\n", 1},
+		{"text after a table", "[foo] bar\n", 1},
+		{"assignment after a table", "[foo] bar = 1\n", 1},
+		{"half-closed array of tables", "[[foo]\n", 1},
+		{"split closing brackets", "[[foo] ]\n", 1},
+		{"extra closing bracket", "[foo]]\n", 1},
+		{"unclosed quote", "[\"foo]\n", 1},
+		{"escaped closing quote", `["foo\"] # a="b`, 1},
+		{"bracket in a bare key", "[a[b]]\n", 1},
+		{"equals in a bare key", "[a=b]\n", 1},
 		{"byte order mark", "\ufeff# note\nembedder = \"ollama\"\n", 0},
 	} {
 		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {

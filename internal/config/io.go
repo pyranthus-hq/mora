@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -256,9 +255,41 @@ func load(ctx context.Context) (Config, error) {
 	return resolve(ctx, cfg, injected)
 }
 
-// tableHeader matches a complete TOML table header. Mora defines no tables, so
-// one is ignored like an unknown key, not refused.
-var tableHeader = regexp.MustCompile(`^(\[[^\[\]]+\]|\[\[[^\[\]]+\]\])\s*(#.*)?$`)
+// isTOMLTableHeader reports whether line is a complete [table] or [[table]]
+// header, with nothing after it but a comment. Brackets and # inside a quoted
+// key are text. Mora defines no tables, so this checks that a header is closed,
+// not that every key in it is legal TOML.
+func isTOMLTableHeader(line string) bool {
+	closing := "]"
+	rest, ok := strings.CutPrefix(line, "[[")
+	if ok {
+		closing = "]]"
+	} else if rest, ok = strings.CutPrefix(line, "["); !ok {
+		return false
+	}
+	var quote byte // the open quote, or 0 outside a quoted key
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++ // a literal '...' key has no escapes
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == ']':
+			after, closed := strings.CutPrefix(rest[i:], closing)
+			after = strings.TrimSpace(after)
+			return closed && strings.TrimSpace(rest[:i]) != "" &&
+				(after == "" || after[0] == '#')
+		case c == '[' || c == '#' || c == '=':
+			return false
+		}
+	}
+	return false
+}
 
 // resolve layers config.toml and — only when NOT context-injected — the process
 // environment over the base config. The env skip mirrors what hermetic tests
@@ -282,15 +313,20 @@ func resolve(ctx context.Context, cfg Config, injected bool) (Config, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if tableHeader.MatchString(line) {
+		// Skipping a malformed line would run on defaults the owner did not choose.
+		// Its text stays out of the message, because it may hold a secret.
+		malformed := fmt.Errorf("%s:%d: malformed line: want `key = value`, a comment, or a blank line", path, i+1)
+		if strings.HasPrefix(line, "[") {
+			// Never an assignment, even when a comment on the line holds "=".
+			if !isTOMLTableHeader(line) {
+				return cfg, malformed
+			}
 			continue
 		}
 		parts := strings.SplitN(line, "=", 2)
 		key := strings.TrimSpace(parts[0])
 		if len(parts) != 2 || key == "" {
-			// Skipping the line would run on defaults the owner did not choose.
-			// The text stays out of the message, because it may hold a secret.
-			return cfg, fmt.Errorf("%s:%d: malformed line: want `key = value`, a comment, or a blank line", path, i+1)
+			return cfg, malformed
 		}
 		val := genericutil.ExpandHome(ParseValue(parts[1]))
 		switch key {

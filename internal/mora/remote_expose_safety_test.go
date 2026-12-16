@@ -102,16 +102,18 @@ func TestRemoteExposeReportsUnreadableConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(cfg.ConfigDir, "config.toml")
-	if err := os.WriteFile(path, []byte("# note\n[broken\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{nil, {"--json"}} {
-		out, err := remoteExposeRun(t, args...)
-		if err == nil || !strings.Contains(err.Error(), "config.toml:2:") {
-			t.Errorf("malformed config.toml, args %v: err = %v, want the file and line", args, err)
+	for _, line := range []string{"[broken", "[future # note=a"} {
+		if err := os.WriteFile(path, []byte("# note\n"+line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if out != "" {
-			t.Errorf("malformed config.toml, args %v: printed output beside the error:\n%s", args, out)
+		for _, args := range [][]string{nil, {"--json"}} {
+			out, err := remoteExposeRun(t, args...)
+			if err == nil || !strings.Contains(err.Error(), "config.toml:2:") {
+				t.Errorf("config.toml line %q, args %v: err = %v, want the file and line", line, args, err)
+			}
+			if out != "" {
+				t.Errorf("config.toml line %q, args %v: printed output beside the error:\n%s", line, args, out)
+			}
 		}
 	}
 	// A directory in the file's place is unreadable on every platform.
