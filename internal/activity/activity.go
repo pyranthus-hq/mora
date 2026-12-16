@@ -80,6 +80,11 @@ func DeriveWithOptions(m memory.Memory, now time.Time, opts Options) Projection 
 		}
 		return p
 	}
+	if strings.HasPrefix(m.ID, "mem_") {
+		// Mora stamps this id on agent notes only, so connector fields and
+		// activity stamps on one are hand-edited claims, not source events.
+		return Projection{}
+	}
 	p := deriveEvidence(m)
 	if stamped, ok := validStamp(m); ok {
 		// A stamp is generated from the same retained evidence. Prefer it only

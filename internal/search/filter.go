@@ -184,7 +184,10 @@ const authoredOnlySQL = `(
    COALESCE(m.provider, '') = ''
    AND (
     m.id LIKE 'mem\_%' ESCAPE '\'
-    OR instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/memories/') > 0
+    OR (
+     instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/memories/') > 0
+     AND instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/filesystem/') = 0
+    )
     OR (
      instr('/' || replace(COALESCE(m.path, ''), '\', '/'), '/sources/') = 0
      AND (',' || lower(COALESCE(m.tags, '')) || ',') NOT LIKE '%,filesystem,%'

@@ -159,3 +159,37 @@ func TestConnectorRecordsKeepTheirOriginWhateverTheLabelSays(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, ProvenanceDocument)
 	}
 }
+
+// "memories" is an ordinary word: a filesystem source may be named that, and a
+// vault may sit under a folder named that. Neither makes a copied file an
+// agent's note (#567). Only the vault's own memories tree does.
+func TestAFolderNamedMemoriesDoesNotMakeASourceFileAuthored(t *testing.T) {
+	cases := []struct {
+		name   string
+		record Memory
+		want   string
+	}{
+		{"source named memories", Memory{ID: "src_1", Path: "/home/a/vault/sources/filesystem/memories/src_1.md", Tags: []string{"filesystem", "memories"}}, ProvenanceDocument},
+		{"source named memories by path only", Memory{ID: "src_2", Path: "/home/a/vault/sources/filesystem/memories/src_2.md"}, ProvenanceDocument},
+		{"source named memories by relative path", Memory{ID: "src_3", Path: "sources/filesystem/memories/src_3.md"}, ProvenanceDocument},
+		{"vault under a memories folder", Memory{ID: "src_4", Path: "/tmp/memories/vault/sources/filesystem/docs/src_4.md"}, ProvenanceDocument},
+		{"vault folder itself named memories", Memory{ID: "src_5", Path: "/tmp/memories/sources/filesystem/docs/src_5.md"}, ProvenanceDocument},
+		{"filesystem provider", Memory{ID: "src_6", Provider: "filesystem", Path: "/tmp/memories/src_6.md"}, ProvenanceDocument},
+		{"connector file under a memories folder", Memory{ID: "att_1", Path: "/tmp/memories/vault/sources/imessage/att_1.md"}, ProvenanceEvidence},
+
+		{"mirror under a memories folder", Memory{ID: "src_7", Path: "/tmp/memories/vault/sources/filesystem/claude-memory/src_7.md", Tags: []string{"filesystem", "claude-memory"}}, ProvenanceAuthored},
+		{"mem_ id in the sources tree", Memory{ID: "mem_1", Provider: "filesystem", Path: "/home/a/vault/sources/filesystem/memories/mem_1.md"}, ProvenanceAuthored},
+		{"legacy note", Memory{ID: "old-note", Path: "/home/a/vault/memories/global/old-note.md"}, ProvenanceAuthored},
+		{"legacy note with a forged provider", Memory{ID: "old-note", Provider: "gmail", Path: "/home/a/vault/memories/global/old-note.md"}, ProvenanceAuthored},
+		{"legacy note tagged filesystem", Memory{ID: "old-note", Tags: []string{"filesystem"}, Path: "/home/a/vault/memories/global/old-note.md"}, ProvenanceAuthored},
+		{"legacy note in a vault under a sources folder", Memory{ID: "old-note", Path: "/home/a/sources/vault/memories/global/old-note.md"}, ProvenanceAuthored},
+		{"legacy unscoped note in a vault named sources", Memory{ID: "old-note", Path: "/home/a/sources/memories/old-note.md"}, ProvenanceAuthored},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := DeriveProvenance(c.record); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}

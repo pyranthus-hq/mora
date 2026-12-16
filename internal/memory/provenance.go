@@ -106,12 +106,34 @@ func hasConnectorID(m Memory) bool {
 // never evidence, whatever provider a hand-edited or injected frontmatter line
 // claims, because the memory file format writes tags unescaped and a tag can
 // smuggle a provider line into the file.
+//
+// "memories" is also an ordinary folder name: a filesystem source, or a folder
+// above the vault, may use it. So a file in the vault's sources tree is not
+// matched by its path. A tag alone does not exempt a file, because an agent's
+// note may be tagged "filesystem".
 func isAgentMemory(m Memory) bool {
 	if strings.HasPrefix(m.ID, "mem_") {
 		return true
 	}
-	slashed := leadingSlash(m.Path)
-	return strings.Contains(slashed, "/memories/")
+	if m.Provider == "filesystem" || inSourcesLayout(m.Path) {
+		return false
+	}
+	return strings.Contains(leadingSlash(m.Path), "/memories/")
+}
+
+// inSourcesLayout reports whether the path has the exact shape ingest writes:
+// sources/filesystem/<source>/<file>, or sources/<provider>/<file> for every
+// other connector. Unlike underVaultSources it is not fooled by a folder named
+// "sources" above the vault. A "memories" folder directly under "sources" is
+// the memories tree of a vault that is itself named "sources".
+func inSourcesLayout(path string) bool {
+	slashed := leadingSlash(path)
+	if strings.Contains(slashed, "/sources/filesystem/") {
+		return true
+	}
+	parts := strings.Split(slashed, "/")
+	n := len(parts)
+	return n >= 4 && parts[n-3] == "sources" && parts[n-2] != "memories"
 }
 
 // leadingSlash normalises a path for tree matching so a relative path and an

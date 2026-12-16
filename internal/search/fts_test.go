@@ -66,6 +66,8 @@ func TestExecuteFTSAuthoredOnlyExcludesFilesystemBeforeRanking(t *testing.T) {
 		}
 	}
 	insert("src_raw", "/vault/sources/filesystem/docs/src_raw.md", "filesystem,docs", "isolationneedle isolationneedle isolationneedle")
+	insert("src_named_memories", "/vault/sources/filesystem/memories/src_named_memories.md", "filesystem,memories", "isolationneedle isolationneedle isolationneedle")
+	insert("src_under_memories", "/memories/vault/sources/filesystem/docs/src_under_memories.md", "filesystem,docs", "isolationneedle isolationneedle isolationneedle")
 	insert("gmail_thread/legacy", "/vault/sources/gmail/gmail_thread_legacy.md", "gmail", "isolationneedle isolationneedle")
 	insert("mem_allowed", "/vault/memories/project/demo/mem_allowed.md", "", "isolationneedle")
 	insert("src_mirror", "/vault/sources/filesystem/codex-memory/src_mirror.md", "filesystem,codex-memory", "isolationneedle")
