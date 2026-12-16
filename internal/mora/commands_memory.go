@@ -328,7 +328,7 @@ func cmdList(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	scope := fs.String("scope", "", "scope")
 	limit := fs.Int("limit", 20, "limit")
 	source := fs.String("source", "", "provider family or instance")
-	includeAuthored := fs.Bool("include-authored-writes", false, "include authored CreatedAt placements in event lists; imported mirrors may be re-dated by resync")
+	includeAuthored := fs.Bool("include-authored-writes", false, "include authored CreatedAt placements in event lists, except tentative notes; imported mirrors may be re-dated by resync")
 	eventHours := fs.Int("event-since-hours", 0, "explicit source events within this many hours; orders by event time")
 	jsonOut := fs.Bool("json", false, "json")
 	if err := fs.Parse(args); err != nil {
@@ -362,6 +362,10 @@ func cmdList(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return err
 	}
 	if *eventHours > 0 {
+		// Plain list labels tentative notes; an event window hides them, as MCP
+		// list_memory does, and before the limit so drafts cannot crowd out
+		// confirmed notes.
+		items = withoutTentative(items)
 		items = recentSourceEvents(items, now, *eventHours, *limit, activity.Options{IncludeAuthoredWrites: *includeAuthored})
 	}
 	items, err = decorateDispositions(cfg, items, now, filter)

@@ -193,6 +193,7 @@ func runTentativeSurfaceContract(t *testing.T, typ, scope string) {
 		}{
 			{"read", surfaceLabels, []string{"read", id}},
 			{"list", surfaceLabels, []string{"list"}},
+			{"list event authored", surfaceHides, []string{"list", "--event-since-hours", "24", "--include-authored-writes"}},
 			{"search", surfaceLabels, []string{"search", "Zorbleton deploy pipeline"}},
 			{"entities", surfaceHides, []string{"entities"}},
 			{"entity", surfaceHides, []string{"entities", entity}},
