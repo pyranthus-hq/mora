@@ -120,3 +120,77 @@ func TestFinishSetupSuspendsLoadedUpdateDailyBeforeConnectors(t *testing.T) {
 		t.Errorf("unexpected warning: %s", stderr.String())
 	}
 }
+
+// The old update-daily may still be running after an unexplained bootout
+// failure, so no connector may run and no install may hide it. "Not loaded" and
+// "no GUI domain" both prove that nothing is loaded, so setup goes on.
+func TestFinishSetupStopsWhenUpdateDailyCannotBeUnloaded(t *testing.T) {
+	for _, tc := range []struct {
+		name, out, status string
+		stops             bool
+	}{
+		{"job not loaded", "Boot-out failed: 3: No such process", "exit status 3", false},
+		{"service not found", "Boot-out failed: 113: Could not find specified service", "exit status 113", false},
+		{"no GUI domain", "Could not find domain for user gui: 501", "exit status 112", false},
+		{"GUI domain unsupported", "Boot-out failed: 125: Domain does not support specified action", "exit status 125", false},
+		{"I/O error", "Boot-out failed: 5: Input/output error", "exit status 5", true},
+		{"job still stopping", "Boot-out failed: 36: Operation now in progress", "exit status 36", true},
+		{"launchctl did not run", "", "fork/exec /bin/launchctl: resource temporarily unavailable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempHome(t)
+			withRuntimeGOOS(t, "darwin")
+			bootoutErr := errors.New(tc.status)
+			calls := withScheduleRunner(t, func(_ string, args ...string) ([]byte, error) {
+				if args[0] == "bootout" {
+					return []byte(tc.out), bootoutErr
+				}
+				return nil, nil
+			})
+			ran := false
+			var stdout, stderr bytes.Buffer
+			err := finishSetup(mustConfig(t), updatePolicyAuto, &stdout, &stderr, func() error {
+				ran = true
+				return nil
+			})
+			if ran == tc.stops {
+				t.Errorf("connectors ran = %v, want %v", ran, !tc.stops)
+			}
+			if !tc.stops {
+				if err != nil {
+					t.Errorf("finishSetup: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, bootoutErr) || !strings.Contains(err.Error(), tc.out) || !strings.Contains(err.Error(), "update-daily") {
+				t.Errorf("error does not report the failed unload: %v", err)
+			}
+			if got := launchctlVerbs(*calls); got != "bootout" {
+				t.Errorf("launchctl calls = %s, want only the failed bootout", got)
+			}
+		})
+	}
+}
+
+// A plist that cannot be corrected would bring the old job back at the next
+// login, so it stops setup too.
+func TestFinishSetupStopsWhenUpdateDailyPlistCannotBeWritten(t *testing.T) {
+	withTempHome(t)
+	withRuntimeGOOS(t, "darwin")
+	cfg := mustConfig(t)
+	if err := os.WriteFile(filepath.Join(cfg.HomeDir(), "Library"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := withScheduleRunner(t, nil)
+	var stdout, stderr bytes.Buffer
+	err := finishSetup(cfg, updatePolicyAuto, &stdout, &stderr, func() error {
+		t.Error("connectors ran")
+		return nil
+	})
+	if err == nil {
+		t.Error("finishSetup hid the failed plist write")
+	}
+	if got := launchctlVerbs(*calls); got != "bootout" {
+		t.Errorf("launchctl calls = %s, want the loaded copy booted out anyway", got)
+	}
+}

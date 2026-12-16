@@ -447,17 +447,20 @@ func runSetupMenu(ctx context.Context, cfg Config, stdin io.Reader, stdout, stde
 // job for an active policy. The order matters: the job can replace Mora.app and
 // its index schema, so it must not be loaded while setup still writes the index.
 // A job loaded by an earlier install is therefore suspended first: its plist is
-// replaced and the loaded copy is booted out before any connector runs.
+// replaced and the loaded copy is booted out before any connector runs. If that
+// fails, the old job may still be running, so setup stops there: no connector
+// runs, and no later install can hide the failure. A job that is not loaded, or
+// a machine with no GUI session, is not a failure.
 //
-// The job is installed on every exit from connectors (success, Google skipped,
-// error, or cancel) because the policy that calls for it is already saved. Its
-// own failure is a warning, never a setup failure: a machine that cannot load
+// After a successful suspend, the job is installed on every exit from connectors (success, Google skipped,
+// error, or cancel) because the policy that calls for it is already saved. An
+// install failure is a warning, never a setup failure: a machine that cannot load
 // the job (launchctl over SSH, for example) keeps its connectors.
 func finishSetup(cfg Config, policy updatePolicy, stdout, stderr io.Writer, connectors func() error) error {
 	if policy != updatePolicyOff {
-		// The error is not lost: installSchedule below repeats the same plist write
-		// and reports it if it still fails.
-		_ = suspendSchedule(cfg, "update-daily")
+		if err := suspendSchedule(cfg, "update-daily"); err != nil {
+			return fmt.Errorf("setup stopped before it enabled any connector, because it could not suspend the update-daily job: %w\nYour update policy is saved. Fix the cause, then run `mora connectors setup` again", err)
+		}
 	}
 	err := connectors()
 	if policy != updatePolicyOff {

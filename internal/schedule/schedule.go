@@ -147,8 +147,10 @@ func writePlist(cfg config.Config, job string) (label, path string, err error) {
 // Suspend replaces the job's launchd plist with the current one and boots out
 // any loaded copy, without loading the new one: Install does that later. The
 // plist goes first, so a caller killed in between leaves the corrected file for
-// the next login. The loaded copy is booted out even if the write fails. Only
-// launchd keeps a stale loaded definition, so other platforms have nothing to do.
+// the next login. The loaded copy is booted out even if the write fails. An
+// error means that the old job may still be loaded or its old plist may still be
+// on disk. Only launchd keeps a stale loaded definition, so other platforms have
+// nothing to do.
 func Suspend(cfg config.Config, job string, seams Seams) error {
 	Configure(seams)
 	if _, ok := commands[job]; !ok {
@@ -157,10 +159,29 @@ func Suspend(cfg config.Config, job string, seams Seams) error {
 	if runtimeGOOS() != "darwin" {
 		return nil
 	}
-	_, _, err := writePlist(cfg, job)
-	// "Not loaded" is benign, as in Install.
-	_, _ = commandRunner("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/com.mora."+job)
-	return err
+	_, _, writeErr := writePlist(cfg, job)
+	target := "gui/" + strconv.Itoa(os.Getuid()) + "/com.mora." + job
+	out, err := commandRunner("launchctl", "bootout", target)
+	if err == nil || nothingLoaded(err) {
+		return writeErr
+	}
+	return errors.Join(writeErr, fmt.Errorf("launchctl bootout %s failed, so the old job may still be running: %w: %s",
+		target, err, strings.TrimSpace(string(out))))
+}
+
+// nothingLoaded reports whether a launchctl bootout failure proves that no copy
+// of the job is loaded. Every other status, including 5 (I/O error) and 36 (the
+// job is still stopping), leaves that unknown. `launchctl error <code>` prints
+// the meaning of a code.
+func nothingLoaded(err error) bool {
+	switch err.Error() { // the text of exec.ExitError
+	case "exit status 3", // no such process: the job is not loaded
+		"exit status 113", // could not find the service: the job is not loaded
+		"exit status 112", // could not find the domain: no GUI session, as over SSH
+		"exit status 125": // the domain does not support the action: same cause
+		return true
+	}
+	return false
 }
 
 func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error {
