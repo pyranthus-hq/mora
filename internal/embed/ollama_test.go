@@ -132,7 +132,7 @@ func TestChooseEmbedderRefusesNonLoopback(t *testing.T) {
 
 // TestDigestForModel locks the pure /api/tags → digest parser: it resolves a bare
 // model name to its (":latest"-tagged) digest, matches an explicit tag exactly, and
-// returns "" (caller falls back to the bare model id) for an absent model or garbage.
+// returns "" (caller falls back to the bare model id) for an absent model. Garbage is an error.
 func TestDigestForModel(t *testing.T) {
 	body := []byte(`{"models":[
 		{"name":"nomic-embed-text:latest","model":"nomic-embed-text:latest","digest":"sha256:0a109f"},
@@ -148,15 +148,21 @@ func TestDigestForModel(t *testing.T) {
 		{"missing-model", ""},                        // absent
 	}
 	for _, c := range cases {
-		if got := digestForModel(body, c.model); got != c.want {
-			t.Errorf("digestForModel(%q) = %q, want %q", c.model, got, c.want)
+		if got, err := digestForModel(body, c.model); err != nil || got != c.want {
+			t.Errorf("digestForModel(%q) = %q, %v, want %q", c.model, got, err, c.want)
 		}
 	}
-	if got := digestForModel([]byte("not json"), "nomic-embed-text"); got != "" {
-		t.Errorf("garbage body should yield \"\", got %q", got)
+	for _, first := range []string{"", "sha256:first"} {
+		two := []byte(`{"models":[{"name":"m","digest":"` + first + `"},{"name":"m:latest","digest":"sha256:second"}]}`)
+		if got, err := digestForModel(two, "m"); err != nil || got != first {
+			t.Errorf("two entries for one model = %q, %v, want the first digest %q", got, err, first)
+		}
 	}
-	if got := digestForModel([]byte(`{"models":[]}`), "nomic-embed-text"); got != "" {
-		t.Errorf("empty models should yield \"\", got %q", got)
+	if got, err := digestForModel([]byte("not json"), "nomic-embed-text"); err == nil || got != "" {
+		t.Errorf("garbage body should yield an error, got %q, %v", got, err)
+	}
+	if got, err := digestForModel([]byte(`{"models":[]}`), "nomic-embed-text"); err != nil || got != "" {
+		t.Errorf("empty models should yield \"\", got %q, %v", got, err)
 	}
 }
 
@@ -199,6 +205,145 @@ func TestChooseEmbedderStampsDigest(t *testing.T) {
 	if d, want := embedderDigestOf(e), "sha256:deadbeef"; d != want {
 		t.Fatalf("embedderDigestOf = %q, want %q", d, want)
 	}
+}
+
+// TestProbeFailsClosedOnBrokenTagsReply: a /api/tags reply that did not arrive whole
+// says nothing about the model's digest. Reading it as "no digest listed" stamps the
+// index with the bare model id, and every later search, which sees the full reply and
+// the digest-stamped id, silently gets zero vector hits.
+func TestProbeFailsClosedOnBrokenTagsReply(t *testing.T) {
+	const full = `{"models":[{"name":"nomic-embed-text:latest","digest":"sha256:deadbeef"}]}`
+	oversized := `{"models":[{"name":"nomic-embed-text:latest","digest":"sha256:deadbeef"}],"pad":"` +
+		strings.Repeat("x", maxTagsBytes) + `"}`
+	// Whitespace after the object leaves a valid JSON prefix at the cap, so only the
+	// length check, not the JSON check, can see that the reply was clipped.
+	paddedPastCap := `{"models":[]}` + strings.Repeat(" ", maxTagsBytes)
+	cases := []struct {
+		name          string
+		contentLength string
+		body          string
+	}{
+		{"connection drops mid-body", "500", full[:20]},
+		{"clean EOF mid-JSON", "", full[:20]},
+		{"not JSON", "", "not json"},
+		{"empty body", "", ""},
+		{"digest of the wrong JSON type", "", `{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`},
+		{"name of the wrong JSON type, matched by model", "", `{"models":[{"name":7,"model":"nomic-embed-text:latest","digest":"sha256:deadbeef"}]}`},
+		{"exact name without digest, then :latest with a numeric digest", "", `{"models":[{"name":"nomic-embed-text"},{"name":"nomic-embed-text:latest","digest":123}]}`},
+		{"exact name with a digest, then :latest with a numeric digest", "", `{"models":[{"name":"nomic-embed-text","digest":"sha256:deadbeef"},{"name":"nomic-embed-text:latest","digest":123}]}`},
+		{"no models list", "", `{}`},
+		{"null reply", "", `null`},
+		{"null models list", "", `{"models":null}`},
+		{"error object", "", `{"error":"loading"}`},
+		{"models is not a list", "", `{"models":{}}`},
+		{"valid JSON over the read cap", "", oversized},
+		{"valid JSON prefix at the read cap", "", paddedPastCap},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, err := chooseAgainstTags(t, c.contentLength, c.body)
+			if !errors.Is(err, ErrUnavailable) {
+				t.Errorf("chooseEmbedder() = %v, %v; want ErrUnavailable", e, err)
+			} else if !strings.Contains(err.Error(), "/api/tags") {
+				t.Errorf("error must name the broken reply, not a daemon that is down: %v", err)
+			}
+		})
+	}
+
+	t.Run("wrong digest type keeps the JSON type error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`))
+		}))
+		defer srv.Close()
+		digest, err := NewOllamaEmbedder(srv.URL, "nomic-embed-text", "", 768, srv.Client()).resolveDigest()
+		var typeErr *json.UnmarshalTypeError
+		if digest != "" || !errors.As(err, &typeErr) {
+			t.Fatalf("resolveDigest() = %q, %v; want a wrapped *json.UnmarshalTypeError", digest, err)
+		}
+		if typeErr.Value != "number" || !strings.HasSuffix(typeErr.Field, "digest") {
+			t.Errorf("type error = %+v, want a number in the digest field", typeErr)
+		}
+	})
+}
+
+// TestProbeAcceptsWholeTagsReplyWithoutDigest is the control: a complete reply that
+// lists no digest for the model keeps the bare model id.
+func TestProbeAcceptsWholeTagsReplyWithoutDigest(t *testing.T) {
+	const empty = `{"models":[]}`
+	for name, body := range map[string]string{
+		"no models":              empty,
+		"entry without digest":   `{"models":[{"name":"nomic-embed-text:latest"}]}`,
+		"exactly at the cap":     empty + strings.Repeat(" ", maxTagsBytes-len(empty)),
+		"other model has digest": `{"models":[{"name":"llama3:8b","digest":"sha256:beef"}]}`,
+		"other model is broken":  `{"models":[{"name":"llama3:8b","digest":123}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := chooseAgainstTags(t, "", body)
+			if err != nil {
+				t.Fatalf("a whole reply must resolve: %v", err)
+			}
+			if got := e.ModelID(); got != "ollama:nomic-embed-text" {
+				t.Fatalf("model id = %q, want the bare id", got)
+			}
+		})
+	}
+}
+
+// TestProbeResolvesDigestFromWholeReply: a long model list, or a broken entry for another
+// model, must not cost the configured model its digest.
+func TestProbeResolvesDigestFromWholeReply(t *testing.T) {
+	const entry = `{"name":"nomic-embed-text:latest","digest":"sha256:deadbeef"}`
+	other := `{"name":"llama3:8b","digest":"sha256:beef"},`
+	long := `{"models":[` + strings.Repeat(other, (2<<20)/len(other)) + entry + `]}`
+	if len(long) <= 1<<20 || len(long) >= maxTagsBytes {
+		t.Fatalf("long reply is %d bytes, want between 1 MiB and the cap", len(long))
+	}
+	for name, body := range map[string]string{
+		"reply over 1 MiB":             long,
+		"numeric digest before":        `{"models":[{"name":"llama3:8b","digest":123},` + entry + `]}`,
+		"numeric digest after":         `{"models":[` + entry + `,{"name":"llama3:8b","digest":123}]}`,
+		"other entry is not an object": `{"models":["llama3:8b",null,` + entry + `]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			t.Setenv("MORA_EMBEDDER", "ollama")
+			t.Setenv("MORA_OLLAMA_URL", srv.URL)
+			t.Setenv("MORA_OLLAMA_MODEL", "nomic-embed-text")
+			e, err := chooseEmbedder()
+			if err != nil {
+				t.Fatalf("a whole reply must resolve: %v", err)
+			}
+			if got, want := e.ModelID(), "ollama:nomic-embed-text@sha256:deadbeef"; got != want {
+				t.Fatalf("model id = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// chooseAgainstTags resolves the embedder against a daemon that answers /api/tags with
+// body, and checks that probe() agrees with the resolver. A contentLength longer than
+// body makes the server drop the connection mid-body.
+func chooseAgainstTags(t *testing.T, contentLength, body string) (Embedder, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if contentLength != "" {
+			w.Header().Set("Content-Length", contentLength)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("MORA_EMBEDDER", "ollama")
+	t.Setenv("MORA_OLLAMA_URL", srv.URL)
+	t.Setenv("MORA_OLLAMA_MODEL", "nomic-embed-text")
+	e, err := chooseEmbedder()
+	probed := ollamaEmbedder{baseURL: srv.URL, model: "nomic-embed-text", client: &http.Client{Timeout: 5 * time.Second}}
+	if digest, ok := probed.probe(); digest != "" || ok != (err == nil) {
+		t.Errorf("probe() = %q, %v; want \"\", %v", digest, ok, err == nil)
+	}
+	return e, err
 }
 
 func TestIsLoopbackURL(t *testing.T) {
