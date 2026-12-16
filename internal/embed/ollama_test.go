@@ -201,6 +201,86 @@ func TestChooseEmbedderStampsDigest(t *testing.T) {
 	}
 }
 
+// TestProbeFailsClosedOnBrokenTagsReply: a /api/tags reply that did not arrive whole
+// says nothing about the model's digest. Reading it as "no digest listed" stamps the
+// index with the bare model id, and every later search, which sees the full reply and
+// the digest-stamped id, silently gets zero vector hits.
+func TestProbeFailsClosedOnBrokenTagsReply(t *testing.T) {
+	const full = `{"models":[{"name":"nomic-embed-text:latest","digest":"sha256:deadbeef"}]}`
+	oversized := `{"models":[{"name":"nomic-embed-text:latest","digest":"sha256:deadbeef"}],"pad":"` +
+		strings.Repeat("x", maxTagsBytes) + `"}`
+	// Whitespace after the object leaves a valid JSON prefix at the cap, so only the
+	// length check, not the JSON check, can see that the reply was clipped.
+	paddedPastCap := `{"models":[]}` + strings.Repeat(" ", maxTagsBytes)
+	cases := []struct {
+		name          string
+		contentLength string
+		body          string
+	}{
+		{"connection drops mid-body", "500", full[:20]},
+		{"clean EOF mid-JSON", "", full[:20]},
+		{"not JSON", "", "not json"},
+		{"empty body", "", ""},
+		{"valid JSON over the read cap", "", oversized},
+		{"valid JSON prefix at the read cap", "", paddedPastCap},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, err := chooseAgainstTags(t, c.contentLength, c.body)
+			if !errors.Is(err, ErrUnavailable) {
+				t.Errorf("chooseEmbedder() = %v, %v; want ErrUnavailable", e, err)
+			} else if !strings.Contains(err.Error(), "/api/tags") {
+				t.Errorf("error must name the broken reply, not a daemon that is down: %v", err)
+			}
+		})
+	}
+}
+
+// TestProbeAcceptsWholeTagsReplyWithoutDigest is the control: a complete reply that
+// lists no digest for the model keeps the bare model id.
+func TestProbeAcceptsWholeTagsReplyWithoutDigest(t *testing.T) {
+	const empty = `{"models":[]}`
+	for name, body := range map[string]string{
+		"no models":              empty,
+		"entry without digest":   `{"models":[{"name":"nomic-embed-text:latest"}]}`,
+		"exactly at the cap":     empty + strings.Repeat(" ", maxTagsBytes-len(empty)),
+		"other model has digest": `{"models":[{"name":"llama3:8b","digest":"sha256:beef"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := chooseAgainstTags(t, "", body)
+			if err != nil {
+				t.Fatalf("a whole reply must resolve: %v", err)
+			}
+			if got := e.ModelID(); got != "ollama:nomic-embed-text" {
+				t.Fatalf("model id = %q, want the bare id", got)
+			}
+		})
+	}
+}
+
+// chooseAgainstTags resolves the embedder against a daemon that answers /api/tags with
+// body, and checks that probe() agrees with the resolver. A contentLength longer than
+// body makes the server drop the connection mid-body.
+func chooseAgainstTags(t *testing.T, contentLength, body string) (Embedder, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if contentLength != "" {
+			w.Header().Set("Content-Length", contentLength)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("MORA_EMBEDDER", "ollama")
+	t.Setenv("MORA_OLLAMA_URL", srv.URL)
+	t.Setenv("MORA_OLLAMA_MODEL", "nomic-embed-text")
+	e, err := chooseEmbedder()
+	probed := ollamaEmbedder{baseURL: srv.URL, model: "nomic-embed-text", client: &http.Client{Timeout: 5 * time.Second}}
+	if digest, ok := probed.probe(); digest != "" || ok != (err == nil) {
+		t.Errorf("probe() = %q, %v; want \"\", %v", digest, ok, err == nil)
+	}
+	return e, err
+}
+
 func TestIsLoopbackURL(t *testing.T) {
 	for _, ok := range []string{"http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434"} {
 		if !isLoopbackURL(ok) {

@@ -54,8 +54,8 @@ func (e OllamaEmbedder) ModelID() string {
 // digestForModel extracts the content digest of `model` from an Ollama /api/tags
 // response body. Ollama resolves a bare name (e.g. "nomic-embed-text") to its
 // ":latest" tag, so a bare name matches both an exact entry and the ":latest"-tagged
-// one. Returns "" if the model is absent or the body is unparseable — the caller then
-// falls back to the bare model id.
+// one. Returns "" if the model is absent or the body is unparseable. The caller falls
+// back to the bare model id, so it must reject a broken body first (see resolveDigest).
 func digestForModel(tagsBody []byte, model string) string {
 	var out struct {
 		Models []struct {
@@ -168,29 +168,49 @@ func isLoopbackURL(raw string) bool {
 	return false
 }
 
-// probe does one GET /api/tags: it reports whether the daemon answers quickly and,
-// on success, the resolved digest of e.model ("" if the daemon doesn't list it).
+// maxTagsBytes caps how much of a /api/tags reply is read. A longer reply is refused,
+// not clipped: the model's digest could sit past the cap.
+const maxTagsBytes = 1 << 20
+
+// resolveDigest does one GET /api/tags: it checks that the daemon answers quickly and
+// returns the digest of e.model ("" if a complete reply doesn't list one).
 // Reachability and digest resolution share the single request — no extra round-trip.
-func (e OllamaEmbedder) probe() (digest string, ok bool) {
+//
+// A reply that did not arrive whole is an ERROR, never "no digest". Falling back to the
+// bare model id there let a rebuild stamp every vector with an id that later searches,
+// seeing the full reply, never match: zero vector hits and no warning.
+func (e OllamaEmbedder) resolveDigest() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.baseURL+"/api/tags", nil)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("the Ollama daemon at %s is unreachable: %v", e.baseURL, err)
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("the Ollama daemon at %s is unreachable: %v", e.baseURL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", false
+		return "", fmt.Errorf("the Ollama daemon at %s answered /api/tags with HTTP %d", e.baseURL, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTagsBytes+1)) // +1 tells "at the cap" from "over it"
 	if err != nil {
-		return "", true // reachable but digest unreadable → fall back to the bare model id
+		return "", fmt.Errorf("the /api/tags reply from %s was cut off: %v", e.baseURL, err)
 	}
-	return digestForModel(body, e.model), true
+	if len(body) > maxTagsBytes {
+		return "", fmt.Errorf("the /api/tags reply from %s is over %d bytes", e.baseURL, maxTagsBytes)
+	}
+	if !json.Valid(body) {
+		return "", fmt.Errorf("the /api/tags reply from %s is not complete JSON", e.baseURL)
+	}
+	return digestForModel(body, e.model), nil
+}
+
+// probe is resolveDigest for callers that only need to know whether it worked.
+func (e OllamaEmbedder) probe() (digest string, ok bool) {
+	digest, err := e.resolveDigest()
+	return digest, err == nil
 }
 
 // reachable reports whether the daemon answers a cheap request quickly.
@@ -219,16 +239,16 @@ func chooseEmbedderFor(cfg config.Config) (Embedder, error) {
 func chooseEmbedder() (Embedder, error) { return embedderForPref(os.Getenv("MORA_EMBEDDER")) }
 
 // errEmbedderUnavailable is the fail-closed sentinel (HEALTH-12): an EXPLICIT
-// `ollama` preference whose daemon is unreachable — or whose URL is non-loopback —
-// resolves to this error, NEVER a silent static substitute. It is the ONE
+// `ollama` preference whose daemon is unreachable, whose /api/tags reply is broken, or
+// whose URL is non-loopback resolves to this error, NEVER a silent static substitute. It is the ONE
 // load-bearing gate (Packet D2): every caller propagates it. Write paths hard-fail
 // (a rebuild refuses rather than re-embedding the whole vault with the static
 // fallback); read paths degrade visibly to FTS and redden the health banner.
 var errEmbedderUnavailable = errors.New("configured embedder (ollama) is unavailable; refusing to substitute the static embedder — start the Ollama daemon, fix MORA_OLLAMA_URL, or set embedder=static")
 
 // embedderForPref maps a resolved preference string to an Embedder. "ollama" yields
-// the local Ollama embedder ONLY when the daemon is reachable and the URL is
-// loopback; an unreachable daemon or a non-loopback URL returns errEmbedderUnavailable
+// the local Ollama embedder ONLY when the daemon gives a complete /api/tags reply and
+// the URL is loopback; anything else returns errEmbedderUnavailable
 // (it NEVER substitutes the static embedder — that silent swap is the recorded
 // incident). Anything else (incl. "") is the deterministic static floor, which
 // cannot fail.
@@ -252,9 +272,9 @@ func embedderForPref(pref string) (Embedder, error) {
 		model = "nomic-embed-text"
 	}
 	e := OllamaEmbedder{baseURL: base, model: model, dim: 768, client: &http.Client{Timeout: 30 * time.Second}}
-	digest, ok := e.probe()
-	if !ok {
-		return nil, fmt.Errorf("%w: the Ollama daemon at %s is unreachable", errEmbedderUnavailable, base)
+	digest, err := e.resolveDigest()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errEmbedderUnavailable, err)
 	}
 	e.digest = digest // stamp the resolved digest into ModelID() (see ollamaEmbedder.ModelID)
 	return e, nil
