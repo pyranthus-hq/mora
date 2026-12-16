@@ -57,10 +57,33 @@ func TestProvenanceSQLMatchesGoDerivation(t *testing.T) {
 		{"old", `C:\vault\memories\global\old.md`, "", "", "", false},
 		{"src_1", `C:\memories\vault\sources\filesystem\docs\src_1.md`, "", "", "", false},
 	}
-	db := ftsDB(t)
+	type located struct {
+		id, path, tags, provider string
+		kind                     string
+		authoredOnly             bool
+		scope, vault             string
+	}
+	var all []located
 	for _, c := range cases {
-		t.Run(strings.Join([]string{c.id, c.path, c.tags, c.provider}, "|"), func(t *testing.T) {
-			row := memory.Memory{ID: c.id, Path: c.path, Provider: c.provider}
+		all = append(all, located{c.id, c.path, c.tags, c.provider, c.kind, c.authoredOnly, "", ""})
+	}
+	const nested = "/home/a/vault/sources/filesystem/team/sources/filesystem/codex-memory/src_1.md"
+	const scoped = "/home/a/vault/memories/project/sources/gmail/old-note.md"
+	all = append(all,
+		located{"src_1", nested, "", "", d, false, "personal", ""},
+		located{"src_1", nested, "filesystem,team/sources/filesystem/codex-memory", "", d, false, "personal", "/home/a/vault"},
+		located{"old-note", scoped, "", "", a, true, "project:sources/gmail", ""},
+		located{"old-note", scoped, "", "gmail", a, false, "project:sources/gmail", ""},
+		located{"old-note", scoped, "", "", a, true, "project:sources/gmail", "/home/a/vault"},
+		located{"old-note", scoped, "", "", a, true, "global", "/home/a/vault"},
+		located{"old-note", scoped, "", "gmail", a, false, "global", "/home/a/vault"},
+		located{"src_1", "/tmp/sources/filesystem/team/sources/filesystem/codex-memory/src_1.md", "", "", a, true, "personal", "/tmp/sources/filesystem/team"},
+		located{"att_1", "/tmp/memories/project/sources/gmail/att_1.md", "", "", e, false, "project:sources/gmail", "/tmp/memories/project"},
+	)
+	db := ftsDB(t)
+	for _, c := range all {
+		t.Run(strings.Join([]string{c.id, c.path, c.tags, c.provider, c.scope, c.vault}, "|"), func(t *testing.T) {
+			row := memory.Memory{ID: c.id, Path: c.path, Provider: c.provider, Scope: c.scope, VaultDir: c.vault}
 			if c.tags != "" {
 				row.Tags = strings.Split(c.tags, ",")
 				for i := range row.Tags {
@@ -75,13 +98,13 @@ func TestProvenanceSQLMatchesGoDerivation(t *testing.T) {
 			if _, err := db.Exec(`DELETE FROM memories`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`INSERT INTO memories (id, path, tags, provider) VALUES (?, ?, ?, NULLIF(?, ''))`, c.id, c.path, c.tags, c.provider); err != nil {
+			if _, err := db.Exec(`INSERT INTO memories (id, path, tags, provider, scope) VALUES (?, ?, ?, NULLIF(?, ''), ?)`, c.id, c.path, c.tags, c.provider, c.scope); err != nil {
 				t.Fatal(err)
 			}
 			var sqlKind string
 			var sqlAllowed bool
-			clause, _ := Filter{AuthoredOnly: true}.SQLPredicate()
-			if err := db.QueryRow(`SELECT `+ProvenanceSQL+`, EXISTS(SELECT 1 FROM memories m WHERE 1=1`+clause+`) FROM memories m`).Scan(&sqlKind, &sqlAllowed); err != nil {
+			clause, args := Filter{AuthoredOnly: true, VaultDir: c.vault}.SQLPredicate()
+			if err := db.QueryRow(`SELECT `+ProvenanceSQL+`, EXISTS(SELECT 1 FROM memories m WHERE 1=1`+clause+`) FROM memories m`, append([]any{c.vault}, args...)...).Scan(&sqlKind, &sqlAllowed); err != nil {
 				t.Fatal(err)
 			}
 			if sqlKind != goKind || sqlAllowed != goAllowed {

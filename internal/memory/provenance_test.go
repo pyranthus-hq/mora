@@ -182,6 +182,17 @@ func TestAFolderNamedMemoriesDoesNotMakeASourceFileAuthored(t *testing.T) {
 		{"legacy unscoped note in a vault under sources/filesystem", Memory{ID: "old", Path: "/tmp/sources/filesystem/vault/memories/old.md"}, ProvenanceAuthored},
 		{"document in a vault under a mirror-named source folder", Memory{ID: "src_9", Path: "/tmp/sources/filesystem/codex-memory/vault/sources/filesystem/docs/src_9.md"}, ProvenanceDocument},
 
+		{"source name ending like a mirror's path", Memory{ID: "src_10", Path: "/home/a/vault/sources/filesystem/team/sources/filesystem/codex-memory/src_10.md"}, ProvenanceDocument},
+		{"the same with the vault known", Memory{ID: "src_10", VaultDir: "/home/a/vault", Path: "/home/a/vault/sources/filesystem/team/sources/filesystem/codex-memory/src_10.md"}, ProvenanceDocument},
+		{"scope that looks like a connector folder", Memory{ID: "old", Scope: "project:sources/gmail", Provider: "gmail", Path: "/home/a/vault/memories/project/sources/gmail/old.md"}, ProvenanceAuthored},
+		{"scope that looks like a filesystem source", Memory{ID: "old", Scope: "project:sources/filesystem/docs", Path: "/home/a/vault/memories/project/sources/filesystem/docs/old.md"}, ProvenanceAuthored},
+		{"edited scope, vault known", Memory{ID: "old", Scope: "global", Provider: "gmail", VaultDir: "/home/a/vault", Path: "/home/a/vault/memories/project/sources/gmail/old.md"}, ProvenanceAuthored},
+		{"edited scope, path already relative to the vault", Memory{ID: "old", Scope: "global", Provider: "gmail", VaultDir: "/home/a/vault", Path: "memories/project/sources/gmail/old.md"}, ProvenanceAuthored},
+		{"forged filesystem provider, vault known", Memory{ID: "old", Provider: "filesystem", VaultDir: "/home/a/vault/", Path: "/home/a/vault/memories/global/old.md"}, ProvenanceAuthored},
+		{"mirror in a vault under sources/filesystem, vault known", Memory{ID: "src_11", VaultDir: "/tmp/sources/filesystem/team", Path: "/tmp/sources/filesystem/team/sources/filesystem/codex-memory/src_11.md"}, ProvenanceAuthored},
+		{"connector file in a vault that looks like a scope, vault known", Memory{ID: "att_2", VaultDir: "/tmp/memories/project", Path: "/tmp/memories/project/sources/gmail/att_2.md"}, ProvenanceEvidence},
+		{"file outside the known vault is inferred", Memory{ID: "src_12", VaultDir: "/home/a/vault", Path: "/home/a/vault-2/sources/filesystem/memories/src_12.md"}, ProvenanceDocument},
+
 		{"mirror under a memories folder", Memory{ID: "src_7", Path: "/tmp/memories/vault/sources/filesystem/claude-memory/src_7.md", Tags: []string{"filesystem", "claude-memory"}}, ProvenanceAuthored},
 		{"mem_ id in the sources tree", Memory{ID: "mem_1", Provider: "filesystem", Path: "/home/a/vault/sources/filesystem/memories/mem_1.md"}, ProvenanceAuthored},
 		{"legacy note", Memory{ID: "old-note", Path: "/home/a/vault/memories/global/old-note.md"}, ProvenanceAuthored},

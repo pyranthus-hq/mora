@@ -56,6 +56,11 @@ type Filter struct {
 	AuthoredOnly bool
 	NoShares     bool
 
+	// VaultDir is the root of the vault the searched index describes. It is
+	// trusted context for provenance, set from the config at each retrieval
+	// entry point, never a filter and never parsed from caller arguments.
+	VaultDir string
+
 	// Now is the reference instant SinceHours is computed against. It is
 	// captured ONCE per MCP call (mcp.go handlers) and threaded down, so a
 	// single call sees one consistent clock across every retrieval arm —
@@ -135,7 +140,7 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 		// An agent's note is never a source event. An index written before that
 		// rule may still hold a stamp for one, so the stamp alone is not enough.
 		parts = append(parts, ProvenanceSQL+" <> '"+memory.ProvenanceAuthored+"'")
-		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond())
+		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond(), f.VaultDir)
 	}
 	if len(f.ExcludedMemoryIDs) > 0 {
 		encoded, _ := json.Marshal(f.ExcludedMemoryIDs)
@@ -155,6 +160,7 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 			parts = append(parts, "COALESCE(m.provider, '') = ''")
 		} else {
 			parts = append(parts, authoredOnlySQL)
+			args = append(args, f.VaultDir)
 		}
 	}
 	if len(parts) == 0 {

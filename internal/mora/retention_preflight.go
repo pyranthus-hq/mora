@@ -36,7 +36,7 @@ func validateRetentionSurvivor(cfg Config, report retentionReport) error {
 	}
 	survivor := false
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil {
 			return fmt.Errorf("cannot establish retention survivors from an unreadable memory: %w", err)
 		}

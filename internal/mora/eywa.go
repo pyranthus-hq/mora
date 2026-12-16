@@ -78,7 +78,7 @@ func eywaKnownVersions(cfg Config) map[string]eywa.Known {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil
 		}
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil || m.Provider != eywa.Provider {
 			return nil
 		}
@@ -542,7 +542,7 @@ func buildEywaPushPlan(cfg Config, s Source, scope string, st eywaPushState) (ey
 	}
 	plan := eywaPushPlan{Scope: scope, Topic: s.Eywa.Topic}
 	for _, m := range mems {
-		full, perr := parseMemory(m.Path)
+		full, perr := parseVaultMemory(cfg, m.Path)
 		if perr != nil {
 			return eywaPushPlan{}, fmt.Errorf("reading %s: %w", m.Path, perr)
 		}

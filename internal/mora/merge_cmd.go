@@ -346,7 +346,7 @@ func loadGraphMemories(cfg Config) ([]Memory, error) {
 		return nil, err
 	}
 	for _, p := range paths {
-		m, err := parseMemory(p)
+		m, err := parseVaultMemory(cfg, p)
 		if err != nil {
 			continue
 		}

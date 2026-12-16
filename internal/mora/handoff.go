@@ -351,7 +351,7 @@ func listHandoffMemories(cfg Config, scope string, limit int, now time.Time) ([]
 	}
 	var all []Memory
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil || m.DeletedAt != "" || m.Type != memory.TypeHandoff {
 			continue
 		}

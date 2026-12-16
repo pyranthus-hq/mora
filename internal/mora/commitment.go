@@ -462,7 +462,7 @@ func readCommitmentInventoryWithMemories(ctx context.Context, cfg Config, at tim
 		return nil, nil, err
 	}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr == nil && wanted[m.ID] {
 			memories[m.ID] = m
 		}

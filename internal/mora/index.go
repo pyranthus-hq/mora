@@ -513,7 +513,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		}
 		sum := sha256.Sum256(b)
 		manifestLines = append(manifestLines, manifestLine(cfg, path, sum))
-		m, err := parseMemoryBytes(path, b)
+		m, err := parseVaultMemoryBytes(cfg, path, b)
 		if err != nil {
 			continue
 		}

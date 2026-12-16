@@ -1544,7 +1544,7 @@ func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error)
 	// the whole check→skip→write remains one critical section.
 	out := ingestpkg.MappedTargetPath(cfg, mm)
 	var existing *Memory
-	if parsed, err := parseMemory(out); err == nil {
+	if parsed, err := parseVaultMemory(cfg, out); err == nil {
 		existing = &parsed
 	}
 	m, skip := ingestpkg.PrepareMapped(mm, existing)
