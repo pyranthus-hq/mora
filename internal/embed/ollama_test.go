@@ -152,6 +152,12 @@ func TestDigestForModel(t *testing.T) {
 			t.Errorf("digestForModel(%q) = %q, %v, want %q", c.model, got, err, c.want)
 		}
 	}
+	for _, first := range []string{"", "sha256:first"} {
+		two := []byte(`{"models":[{"name":"m","digest":"` + first + `"},{"name":"m:latest","digest":"sha256:second"}]}`)
+		if got, err := digestForModel(two, "m"); err != nil || got != first {
+			t.Errorf("two entries for one model = %q, %v, want the first digest %q", got, err, first)
+		}
+	}
 	if got, err := digestForModel([]byte("not json"), "nomic-embed-text"); err == nil || got != "" {
 		t.Errorf("garbage body should yield an error, got %q, %v", got, err)
 	}
@@ -223,6 +229,8 @@ func TestProbeFailsClosedOnBrokenTagsReply(t *testing.T) {
 		{"empty body", "", ""},
 		{"digest of the wrong JSON type", "", `{"models":[{"name":"nomic-embed-text:latest","digest":123}]}`},
 		{"name of the wrong JSON type, matched by model", "", `{"models":[{"name":7,"model":"nomic-embed-text:latest","digest":"sha256:deadbeef"}]}`},
+		{"exact name without digest, then :latest with a numeric digest", "", `{"models":[{"name":"nomic-embed-text"},{"name":"nomic-embed-text:latest","digest":123}]}`},
+		{"exact name with a digest, then :latest with a numeric digest", "", `{"models":[{"name":"nomic-embed-text","digest":"sha256:deadbeef"},{"name":"nomic-embed-text:latest","digest":123}]}`},
 		{"no models list", "", `{}`},
 		{"null reply", "", `null`},
 		{"null models list", "", `{"models":null}`},

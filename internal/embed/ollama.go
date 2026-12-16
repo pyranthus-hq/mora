@@ -55,9 +55,10 @@ func (e OllamaEmbedder) ModelID() string {
 // response body. Ollama resolves a bare name (e.g. "nomic-embed-text") to its
 // ":latest" tag, so a bare name matches both an exact entry and the ":latest"-tagged
 // one. Returns "" if the reply lists models but no digest for this one; the caller then
-// uses the bare model id. A reply with no models list, or whose entry for this model does
-// not decode, is an error, never "no digest". Each entry decodes on its own, so a broken
-// entry for another model does not matter.
+// uses the bare model id. The first matching entry's digest wins, even when it is empty,
+// but every entry is read: a reply with no models list, or with any entry for this model
+// that does not decode, is an error, never "no digest". Each entry decodes on its own, so
+// a broken entry for another model does not matter.
 func digestForModel(tagsBody []byte, model string) (string, error) {
 	var out struct {
 		Models []json.RawMessage `json:"models"`
@@ -68,6 +69,7 @@ func digestForModel(tagsBody []byte, model string) (string, error) {
 	if out.Models == nil { // absent or null; an empty list is non-nil
 		return "", errors.New("the reply has no models list")
 	}
+	digest, found := "", false
 	for _, raw := range out.Models {
 		var m struct {
 			Name   string `json:"name"`
@@ -77,16 +79,18 @@ func digestForModel(tagsBody []byte, model string) (string, error) {
 		// On a wrong-typed field Unmarshal still fills the others, so the names tell
 		// whether the broken entry is the configured model's.
 		err := json.Unmarshal(raw, &m)
-		for _, name := range []string{m.Name, m.Model} {
-			if name == model || name == model+":latest" {
-				if err != nil {
-					return "", err
-				}
-				return m.Digest, nil
-			}
+		latest := model + ":latest"
+		if m.Name != model && m.Name != latest && m.Model != model && m.Model != latest {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			digest, found = m.Digest, true
 		}
 	}
-	return "", nil
+	return digest, nil
 }
 
 // Digest returns the resolved Ollama model digest ("" when the daemon didn't list
