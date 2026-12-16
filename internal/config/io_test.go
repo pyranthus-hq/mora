@@ -54,7 +54,6 @@ func TestCoreA_LoadConfigAllKeys(t *testing.T) {
 		"context = \"large\"",
 		"mmr = true",
 		"unknown_key = \"ignored\"",
-		"no_equals_line", // len(parts)!=2 => skipped
 	}, "\n")
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -310,3 +309,63 @@ func TestMoraVaultEnvRejectsRelativePath(t *testing.T) {
 // with a bare environment, so an install whose vault is selected by MORA_VAULT
 // must have the var snapshotted into the plist or the job silently operates on
 // config.toml's vault.
+
+// A line the parser cannot read must not be dropped: the setting the owner
+// meant to write would silently fall back to its default.
+func TestLoadConfigRejectsMalformedLines(t *testing.T) {
+	dir := isolate(t)
+	path := filepath.Join(dir, "config.toml")
+	for _, tc := range []struct {
+		name, body string
+		line       int // 0 means the file is valid
+	}{
+		{"unclosed table", "[broken\n", 1},
+		{"bare word after valid lines", "# note\n\nembedder = \"ollama\"\nvault_dir\n", 4},
+		{"no key", "embedder = \"ollama\"\n= \"x\"\n", 2},
+		{"CRLF", "embedder = \"ollama\"\r\nbroken\r\n", 2},
+		{"empty file", "", 0},
+		{"blank and comment lines", "\n   \n# note\n  # indented\n\t\n", 0},
+		{"unknown keys", "future_key = \"x\"\nother=1\nempty =\n", 0},
+		{"table header", "[future]\n[[list]] # note\nkey = 1\n", 0},
+		{"quoted table headers", `["future[plugin]"]
+[['a]b']] # ok
+[ a."b # ]".'c\' ]
+["quote \" ] mark"]#note
+[plugins."x=y"]
+`, 0},
+		{"equals in a comment after an unclosed table", "[future # note=a\n", 1},
+		{"empty table", "[]\n", 1},
+		{"blank table", "[  ]\n", 1},
+		{"empty array of tables", "[[]]\n", 1},
+		{"text after a table", "[foo] bar\n", 1},
+		{"assignment after a table", "[foo] bar = 1\n", 1},
+		{"half-closed array of tables", "[[foo]\n", 1},
+		{"split closing brackets", "[[foo] ]\n", 1},
+		{"extra closing bracket", "[foo]]\n", 1},
+		{"unclosed quote", "[\"foo]\n", 1},
+		{"escaped closing quote", `["foo\"] # a="b`, 1},
+		{"bracket in a bare key", "[a[b]]\n", 1},
+		{"equals in a bare key", "[a=b]\n", 1},
+		{"byte order mark", "\ufeff# note\nembedder = \"ollama\"\n", 0},
+	} {
+		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load()
+		if tc.line == 0 {
+			if err != nil {
+				t.Errorf("%s: valid file refused: %v", tc.name, err)
+			}
+			continue
+		}
+		if want := fmt.Sprintf("%s:%d:", path, tc.line); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want one naming %s", tc.name, err, want)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err != nil {
+		t.Errorf("missing file: %v", err)
+	}
+}

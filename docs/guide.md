@@ -912,21 +912,31 @@ cannot start a process on yours. `mora mcp serve-http` serves the same tools
 over Streamable HTTP, with one profile for each token:
 
 ```bash
-mora mcp serve-http --port 7780 --allow-host <your-machine>.<tailnet>.ts.net
+mora mcp serve-http --port 7780 --allow-host <your-machine>.<tailnet>.ts.net:8443
 ```
 
 - The server binds only to `127.0.0.1`. To reach it from the internet, run a
   tunnel that you control. `mora remote expose` prints the Tailscale Funnel and
   Cloudflare tunnel commands (and the matching `mora mcp serve-http --allow-host`
-  line) and executes none of them. Mora never opens a public port itself.
+  line for each tunnel) and executes none of them. Mora never opens a public
+  port itself.
+- The printed Funnel uses public port 8443, so agents connect to
+  `https://<your-machine>.<tailnet>.ts.net:8443/mcp`. Port 443 stays free for
+  `mora companion expose`. A Funnel on the same port replaces the phone
+  companion. Use `--funnel-port` to choose another Funnel port (443, 8443 or
+  10000).
+- A Cloudflare quick tunnel gets a new `*.trycloudflare.com` name each time it
+  starts. Start the tunnel first, then start the server with that name in
+  `--allow-host`.
 - Each request needs `Authorization: Bearer <token>`. The token selects exactly
   one profile, and no request argument can widen that profile.
 - The server does not start when no profile is active.
 - It answers `POST /mcp` with plain JSON. It has no SSE stream (`GET` returns
   405), accepts no batches, and refuses any request that has an `Origin` header,
   because its callers are servers, not browsers.
-- `--allow-host` names the public host names that your tunnel forwards. Other
-  `Host` headers get 403.
+- `--allow-host` names the public host names that your tunnel forwards. Include
+  the port unless it is 443. Other `Host` headers get 403. Give a host name, not
+  a URL: the server refuses to start with a value that can never match.
 - The `initialize` reply tells the agent which scopes it can read, so that it
   reads an empty result as "nothing matched here", not "nothing exists".
 
