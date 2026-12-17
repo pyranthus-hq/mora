@@ -22,26 +22,31 @@ func TestRebuildNeverMixesModelVersionsUnderOneDigest(t *testing.T) {
 		name string
 		// serves gives the version in use from the n-th embed call (1-based) on.
 		serves func(call int) string
+		// swapAfterLookup changes the model right after the rebuild's first digest
+		// lookup, before any embed.
+		swapAfterLookup bool
+		// wantEmbeds is how many embed calls the rebuild makes before it stops.
+		wantEmbeds int
 	}{
-		{"before the first embed", func(int) string { return "new" }},
+		{"before the first embed", func(int) string { return "new" }, true, 0},
 		{"mid rebuild", func(n int) string {
 			if n > 2 {
 				return "new"
 			}
 			return "old"
-		}},
+		}, false, 3},
 		{"at the last embed", func(n int) string {
 			if n >= memories {
 				return "new"
 			}
 			return "old"
-		}},
+		}, false, memories},
 		{"changed and restored mid rebuild", func(n int) string {
 			if n == 2 {
 				return "new"
 			}
 			return "old"
-		}},
+		}, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -51,6 +56,9 @@ func TestRebuildNeverMixesModelVersionsUnderOneDigest(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{map[string]string{"name": "nomic-embed-text:latest", "digest": version}}})
+				if armed && tc.swapAfterLookup {
+					version = "new"
+				}
 			})
 			mux.HandleFunc("/api/embeddings", func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
@@ -131,6 +139,12 @@ func TestRebuildNeverMixesModelVersionsUnderOneDigest(t *testing.T) {
 			}
 			if !errors.Is(err, errModelChangedDuringRebuild) {
 				t.Errorf("rebuild error = %v, want errModelChangedDuringRebuild", err)
+			}
+			mu.Lock()
+			embeds := calls
+			mu.Unlock()
+			if embeds != tc.wantEmbeds {
+				t.Errorf("rebuild made %d embed calls, want %d", embeds, tc.wantEmbeds)
 			}
 
 			// The next rebuild, with the model settled, succeeds under its digest.
