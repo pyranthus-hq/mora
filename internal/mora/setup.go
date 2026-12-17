@@ -419,7 +419,7 @@ func runSetupMenu(ctx context.Context, cfg Config, stdin io.Reader, stdout, stde
 	policyForm := huh.NewForm(
 		huh.NewGroup(huh.NewSelect[string]().
 			Title("How should Mora keep itself updated?").
-			Description("Automatic updates verify and replace only signed Mora.app. Notify checks daily but waits for your approval. Off makes no update checks.").
+			Description("Automatic updates verify and replace only signed Mora.app. Notify checks daily but waits for your approval. Update notices work only on macOS today. On Windows or Linux, mora upgrade --status shows the saved result of the last check, which can be out of date. On Linux, the daily check runs only after you add the printed crontab line. Off makes no update checks.").
 			Options(
 				huh.NewOption("Automatic updates (recommended for Mora.app)", string(updatePolicyAuto)),
 				huh.NewOption("Notify only", string(updatePolicyNotify)),
