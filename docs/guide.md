@@ -2110,13 +2110,16 @@ The updater verifies the bundle identity before applying an update.
 The policy and cached status are local. Check receipts live under Mora's state
 directory and contain versions, timestamps, and typed outcome codes only—not
 GitHub tokens, private paths, source content, or raw error text. A failed check
-keeps the last known available version. Update notifications are restrained to
-one per version every 72 hours, and a notification failure leaves the cached
-warning visible.
+keeps the last known available version. On macOS, update notifications are
+restrained to one per version every 72 hours, and a notification failure leaves
+the cached warning visible.
 
 `mora schedule install update-daily` installs the daily policy check (including
-LaunchServices routing on macOS). It runs at 04:00, not at install or login. `notify` remains check plus notification and
-`off` returns before any network, notification, receipt, or lease write. `auto`
+LaunchServices routing on macOS). It runs at 04:00, not at install or login.
+`notify` checks and records a waiting update. Update notices work only on macOS
+today. On Windows or Linux, run `mora upgrade --status`: an `update available`
+line means an update waits. `off` returns before any network, notification,
+receipt, or lease write. `auto`
 can apply only when the running executable resolves inside `Mora.app`, the
 installed bundle passes its exact version/architecture/Developer ID/notarization
 checks, strict product health passes, the app parent is writable, and those
