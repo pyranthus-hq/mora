@@ -585,10 +585,12 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// `embedder = "ollama"` opt-in indexes semantic vectors the query path will match,
 	// and a mid-rebuild daemon death now surfaces as a real error from Embed (rolling
 	// this whole tx back) instead of committing zero vectors.
+	// The guard does the same when one of its digest checks sees that the model
+	// changed mid-rebuild.
 	if err := progress.Update("vectors", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
 	}
-	if err := writeVectors(ctx, tx, emb, live); err != nil {
+	if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), live); err != nil {
 		return count, err
 	}
 
