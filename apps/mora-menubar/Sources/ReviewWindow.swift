@@ -133,10 +133,10 @@ final class ReviewModel: ObservableObject {
         do {
             let client = NativeReviewClient(mora: mora)
             let outcome = try await Task.detached(priority: .userInitiated) { try client.decide(action, preview: preview, status: status) }.value
-            indexVisibilityResult = "Index visibility: \(outcome.indexVisibility.replacingOccurrences(of: "_", with: " "))."
+            indexVisibilityResult = ReviewPresentation.searchVisibility(outcome.indexVisibility)
             switch outcome.status {
             case "cancelled": decisionResult = "Cancelled. Note unchanged."
-            case "applied": decisionResult = "Applied."; await load()
+            case "applied": decisionResult = ReviewPresentation.applied(action: action, kind: preview.kind); await load()
             case "stale": decisionResult = "Changed since shown. Not applied."
             default: decisionResult = "Outcome unknown. Refresh before retrying."
             }
@@ -205,7 +205,7 @@ struct ReviewView: View {
                     .disabled(model.loadingQueue || model.loadingPreview || model.applying)
                     .accessibilityLabel("Refresh review queue")
             }
-            Text("This window renders Mora’s bounded canonical receipts. Keep uses the displayed preview. Keep as my own words and Discard require a fresh native owner proof.")
+            Text("Choose a note to review. To leave it undecided, choose another note or close this window.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.decisionResult.isEmpty { Text(verbatim: model.decisionResult).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true) }
             if !model.indexVisibilityResult.isEmpty { Text(verbatim: model.indexVisibilityResult).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -231,7 +231,7 @@ struct ReviewView: View {
                 confirmationAction = nil; confirmationPreview = nil
             }
             Button("Cancel", role: .cancel) { confirmationAction = nil; confirmationPreview = nil }
-        } message: { Text("The decision applies to the displayed preview. Owner approval requires a fresh native proof.") }
+        } message: { Text(ReviewPresentation.confirmation(action: confirmationAction ?? "", kind: confirmationPreview?.kind ?? "")) }
     }
 
     @ViewBuilder private var previewArea: some View {
@@ -242,7 +242,7 @@ struct ReviewView: View {
         } else if let preview = model.selected {
             previewCard(preview)
         } else {
-            Text("Choose a note to see its full bounded preview.").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("Choose a note to read it before deciding.").font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 
@@ -264,20 +264,27 @@ struct ReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
                 Text(verbatim: preview.title).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
-                Text(verbatim: "\(preview.kind.capitalized) · \(preview.state) · \(preview.scope) · \(preview.type)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
-                Text(verbatim: "Source: \(preview.source) · Provenance: \(preview.provenance)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("Keep this note for later?").font(.system(size: 13, weight: .medium))
+                Text(verbatim: preview.authorExplanation).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(verbatim: preview.reviewExplanation).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                Text("Original note").font(.system(size: 11, weight: .semibold))
                 NoteText(text: preview.text)
                 ForEach(preview.details) { detail in
                     Text(verbatim: "\(detail.label): \(detail.value)").font(.system(size: 11)).textSelection(.enabled)
                 }
+                Text(verbatim: "Status: \(preview.state) · Scope: \(preview.scope) · Type: \(preview.type)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
                 Text(verbatim: "Canonical revision: \(preview.canonicalRevision)").font(.system(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
                 Text(verbatim: "Display digest: \(preview.displayDigest)").font(.system(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
                 if !preview.isKeepEligible {
                     Text(verbatim: "Incomplete preview: \(preview.incompleteness.joined(separator: ", ")). Keep is unavailable.")
                         .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Index visibility is not reported by this read-only preview. Search may lag; this window does not claim the note is indexed.")
+                Text("This preview does not show whether the note appears in search. Search may take time to update.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if preview.isKeepEligible {
+                    Text("Keep does not claim you wrote the note. Keep as my own words attributes it to you and requires authentication.")
+                        .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     if preview.isKeepEligible { Button("Keep") { confirmationAction = "keep"; confirmationPreview = preview }.disabled(!model.canDecide) }
                     if preview.isKeepEligible { Button("Keep as my own words") { confirmationAction = "mine"; confirmationPreview = preview }.disabled(!model.canDecide) }
