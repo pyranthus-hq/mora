@@ -2114,8 +2114,9 @@ keeps the last known available version. On macOS, update notifications are
 restrained to one per version every 72 hours, and a notification failure leaves
 the cached warning visible.
 
-`mora schedule install update-daily` installs the daily policy check (including
-LaunchServices routing on macOS). It runs at 04:00, not at install or login.
+`mora schedule install update-daily` installs the daily policy check on macOS
+(including LaunchServices routing) and Windows; on Linux it only prints the
+crontab line for you to add. It runs at 04:00, not at install or login.
 `notify` checks and records a waiting update, posts a notice only on macOS, and
 does not install the update. Update notices work only on macOS today. On Windows
 or Linux, run `mora upgrade --status` after a check has run. It prints the saved
