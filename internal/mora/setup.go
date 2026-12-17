@@ -434,10 +434,17 @@ func runSetupMenu(ctx context.Context, cfg Config, stdin io.Reader, stdout, stde
 	if err != nil {
 		return err
 	}
-	cfg.UpdatePolicy = string(policy)
-	if err := writeConfig(cfg); err != nil {
+	// cfg was read before the questions, so another command may have changed a
+	// setting since. Save only this answer, on top of the config as it is now.
+	saved, err := loadConfigFor(ctx)
+	if err != nil {
 		return err
 	}
+	saved.UpdatePolicy = string(policy)
+	if err := writeConfig(saved); err != nil {
+		return err
+	}
+	cfg.UpdatePolicy = saved.UpdatePolicy
 	return finishSetup(cfg, policy, stdout, stderr, func() error {
 		return setUpSelectedConnectors(ctx, cfg, selected, stdin, stdout, stderr)
 	})
