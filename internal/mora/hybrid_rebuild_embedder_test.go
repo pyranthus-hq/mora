@@ -59,9 +59,11 @@ func TestHybridSearchMissingIndexUsesRebuildEmbedder(t *testing.T) {
 
 	t.Run("digest changes", func(t *testing.T) {
 		cfg, probes := setup(t, false)
-		// Search 1 probes twice (router, rebuild). Search 2 finds the index and
-		// must add only the router's probe.
-		for i, wantProbes := range []int32{2, 3} {
+		// Search 1 probes for the router and the rebuild, and the rebuild's model
+		// guard adds one probe before the first embed and one after each. Search 2
+		// finds the index and must add only the router's probe.
+		const first = 2 + 1 + memories
+		for i, wantProbes := range []int32{first, first + 1} {
 			got, err := defaultSearchForMCPFiltered(testCtx(t), cfg, "needle", "", 5)
 			if err != nil {
 				t.Fatalf("search %d: %v", i+1, err)
