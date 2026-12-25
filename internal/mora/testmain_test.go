@@ -82,5 +82,13 @@ func TestMain(m *testing.M) {
 		atomicio.MarkerSyncFn = func(*os.File) error { return nil }
 		atomicio.SyncDirFn = func(string) error { return nil }
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, f := range afterPackageTests {
+		f()
+	}
+	os.Exit(code)
 }
+
+// afterPackageTests runs once after every test in the package has finished,
+// for shared fixtures that live longer than one test.
+var afterPackageTests []func()

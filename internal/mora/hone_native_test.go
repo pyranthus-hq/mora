@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -29,6 +30,55 @@ func honeMustWrite(t *testing.T, p, s string) {
 	}
 	if e := os.WriteFile(p, []byte(s), 0700); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// honeBuiltMora builds ./cmd/mora once per test process and returns its path.
+// Every hone test used to run its own `go build -o`, which links the whole
+// binary again; with one build, `go test -run Hone ./internal/mora` fell from
+// a median of 87 s to 58 s. The source cannot change during one test process,
+// so one build gives each test the same freshly built binary it got before.
+var honeBuild struct {
+	once sync.Once
+	bin  string
+	out  []byte
+	err  error
+}
+
+func honeBuiltMora(t *testing.T) string {
+	t.Helper()
+	honeBuild.once.Do(func() {
+		dir, err := os.MkdirTemp("", "mora-hone-bin-")
+		if err != nil {
+			honeBuild.err = err
+			return
+		}
+		afterPackageTests = append(afterPackageTests, func() { _ = os.RemoveAll(dir) })
+		honeBuild.bin = filepath.Join(dir, "mora")
+		c := exec.Command("go", "build", "-o", honeBuild.bin, "./cmd/mora")
+		c.Dir = "../.."
+		honeBuild.out, honeBuild.err = c.CombinedOutput()
+	})
+	if honeBuild.err != nil {
+		t.Fatalf("go build ./cmd/mora: %v\n%s", honeBuild.err, honeBuild.out)
+	}
+	return honeBuild.bin
+}
+
+// honeInstallMora puts the shared build at dst, so each test still runs its
+// own copy at the path it chose.
+func honeInstallMora(t *testing.T, dst string) {
+	t.Helper()
+	src := honeBuiltMora(t)
+	if err := os.Link(src, dst); err == nil {
+		return
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, b, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 func honeCmd(t *testing.T, dir string, args ...string) string {
@@ -51,7 +101,7 @@ func honeNewFixture(t *testing.T) *honeFixture {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "mora")
-	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	honeInstallMora(t, bin)
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"} {
 		p := filepath.Join(root, key)
 		if e := os.MkdirAll(p, 0700); e != nil {
@@ -715,7 +765,7 @@ func honeLegacy744Case(t *testing.T, verdict, mutation, diagnostic string) {
 	before := honeSnapshot(t, state)
 	var out bytes.Buffer
 	bin := filepath.Join(t.TempDir(), "mora")
-	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	honeInstallMora(t, bin)
 	command := exec.Command(bin, "hone", "show", "legacy", "--state-dir", state, "--json")
 	command.Env = append(os.Environ(), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir())
 	output, err := command.CombinedOutput()
