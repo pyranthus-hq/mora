@@ -12,7 +12,8 @@ import (
 func recentSourceEvents(items []Memory, now time.Time, hours, limit int, options ...activity.Options) []Memory {
 	out := selectActivityEvents(items, now, hours, limit, options...)
 	for i := range out {
-		if out[i].Provider != "gmail" {
+		// A provider line alone is not proof: a hand-edited agent note can carry one.
+		if out[i].Provider != "gmail" || memory.DeriveProvenance(out[i]) != memory.ProvenanceEvidence {
 			continue
 		}
 		rows, diag := segments.Derive(out[i])

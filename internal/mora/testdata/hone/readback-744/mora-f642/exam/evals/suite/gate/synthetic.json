@@ -1,0 +1,1 @@
+{"task_id":"critical-check","skill_id":"demo","critical":true,"prompt":"Check the isolated synthetic skill","command":["python3","{exam}/check.py"],"assertions":[{"type":"stdout_contains","value":"status=pass"}]}

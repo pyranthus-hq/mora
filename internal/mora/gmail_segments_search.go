@@ -24,8 +24,12 @@ func gmailSegmentQueryArmBounded(ctx context.Context, db *sql.DB, query, scope s
 func completeGmailSegmentEvidence(ctx context.Context, db *sql.DB, query, scope string, rows []Memory, evidence map[string]GmailSegmentEvidence, filters ...searchFilters) map[string]GmailSegmentEvidence {
 	return segmentspkg.CompleteEvidence(ctx, db, query, scope, rows, evidence, oneFilter(filters), searchSnippetLen)
 }
-func admitGmailSegmentCandidates(ctx context.Context, db *sql.DB, candidates []Memory, ids []string, pool int) ([]Memory, error) {
-	return segmentspkg.AdmitCandidates(ctx, db, candidates, ids, pool, parseMemory)
+func admitGmailSegmentCandidates(ctx context.Context, cfg Config, db *sql.DB, candidates []Memory, ids []string, pool int) ([]Memory, error) {
+	out, err := segmentspkg.AdmitCandidates(ctx, db, candidates, ids, pool, vaultReader(cfg))
+	for i := range out {
+		out[i] = inVault(cfg, out[i]) // a row whose file could not be read has no root yet
+	}
+	return out, err
 }
 func fuseGmailSegmentArm(candidates []Memory, parentIDs, segmentIDs []string) []Memory {
 	return segmentspkg.FuseCandidates(candidates, parentIDs, segmentIDs)

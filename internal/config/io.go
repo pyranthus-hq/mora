@@ -255,6 +255,42 @@ func load(ctx context.Context) (Config, error) {
 	return resolve(ctx, cfg, injected)
 }
 
+// isTOMLTableHeader reports whether line is a complete [table] or [[table]]
+// header, with nothing after it but a comment. Brackets and # inside a quoted
+// key are text. Mora defines no tables, so this checks that a header is closed,
+// not that every key in it is legal TOML.
+func isTOMLTableHeader(line string) bool {
+	closing := "]"
+	rest, ok := strings.CutPrefix(line, "[[")
+	if ok {
+		closing = "]]"
+	} else if rest, ok = strings.CutPrefix(line, "["); !ok {
+		return false
+	}
+	var quote byte // the open quote, or 0 outside a quoted key
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++ // a literal '...' key has no escapes
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == ']':
+			after, closed := strings.CutPrefix(rest[i:], closing)
+			after = strings.TrimSpace(after)
+			return closed && strings.TrimSpace(rest[:i]) != "" &&
+				(after == "" || after[0] == '#')
+		case c == '[' || c == '#' || c == '=':
+			return false
+		}
+	}
+	return false
+}
+
 // resolve layers config.toml and — only when NOT context-injected — the process
 // environment over the base config. The env skip mirrors what hermetic tests
 // used to guarantee by blanking MORA_VAULT: an injected root must never be
@@ -271,16 +307,27 @@ func resolve(ctx context.Context, cfg Config, injected bool) (Config, error) {
 		}
 		return cfg, err
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	// Windows editors may begin the file with a byte order mark.
+	for i, line := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		// Skipping a malformed line would run on defaults the owner did not choose.
+		// Its text stays out of the message, because it may hold a secret.
+		malformed := fmt.Errorf("%s:%d: malformed line: want `key = value`, a comment, or a blank line", path, i+1)
+		if strings.HasPrefix(line, "[") {
+			// Never an assignment, even when a comment on the line holds "=".
+			if !isTOMLTableHeader(line) {
+				return cfg, malformed
+			}
 			continue
 		}
+		parts := strings.SplitN(line, "=", 2)
 		key := strings.TrimSpace(parts[0])
+		if len(parts) != 2 || key == "" {
+			return cfg, malformed
+		}
 		val := genericutil.ExpandHome(ParseValue(parts[1]))
 		switch key {
 		case "vault_dir":
@@ -297,6 +344,8 @@ func resolve(ctx context.Context, cfg Config, injected bool) (Config, error) {
 			cfg.SelfEmails = splitCommaList(val)
 		case "mmr":
 			cfg.MMR = val == "true" || val == "1"
+		case "hook_unbound_brief":
+			cfg.HookUnboundBrief = val == "true"
 		case "mcp_write_policy":
 			p, e := ParseMCPWritePolicy(val)
 			if e != nil {
@@ -327,7 +376,21 @@ func Write(cfg Config) error {
 	if cfg.MMR {
 		mmr = "true"
 	}
-	owned := []struct{ key, val string }{{"vault_dir", cfg.PersistVaultDir()}, {"data_dir", cfg.DataDir}, {"state_dir", cfg.StateDir}, {"embedder", cfg.Embedder}, {"context", cfg.ContextProfile}, {"mmr", mmr}, {"mcp_write_policy", cfg.MCPWritePolicy}, {"update_policy", cfg.UpdatePolicy}}
+	hookUnboundBrief := ""
+	if cfg.HookUnboundBrief {
+		hookUnboundBrief = "true"
+	}
+	owned := []struct{ key, val string }{
+		{"vault_dir", cfg.PersistVaultDir()},
+		{"data_dir", cfg.DataDir},
+		{"state_dir", cfg.StateDir},
+		{"embedder", cfg.Embedder},
+		{"context", cfg.ContextProfile},
+		{"mmr", mmr},
+		{"hook_unbound_brief", hookUnboundBrief},
+		{"mcp_write_policy", cfg.MCPWritePolicy},
+		{"update_policy", cfg.UpdatePolicy},
+	}
 	ownedVal := func(key string) (string, bool) {
 		for _, kv := range owned {
 			if kv.key == key {
@@ -365,7 +428,7 @@ func Write(cfg Config) error {
 		}
 		written[key] = true
 		if val == "" {
-			if key == "embedder" || key == "context" || key == "mmr" || key == "mcp_write_policy" || key == "update_policy" {
+			if key == "embedder" || key == "context" || key == "mmr" || key == "hook_unbound_brief" || key == "mcp_write_policy" || key == "update_policy" {
 				continue
 			}
 			out = append(out, line)

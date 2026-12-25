@@ -72,11 +72,13 @@ cosign verify-blob \
   || die "app checksum signature is invalid for $tag"
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-(cd "$root" && go run ./cmd/gencask --tag "$tag" --checksums "$work/checksums-app.txt" --out "$work/mora.rb") >/dev/null \
+(cd "$root" && go run ./cmd/gencask --tag "$tag" --checksums "$work/checksums-app.txt" --archive "$work/$arm64" --pair-manifest "$work/pair.json" --out "$work/mora.rb") >/dev/null \
   || die "app checksum manifest is invalid for $tag"
 (cd "$work" && shasum -a 256 -c checksums-app.txt) >/dev/null \
   || die "downloaded app bytes do not match checksums-app.txt"
 
 mkdir -p "$(dirname "$out")"
+cp "$work/pair.json" "$out.pair.json"
 cp "$work/mora.rb" "$out"
+printf 'Outstanding release qualification: clean Mac guest identities, CLI link/version, Status handshake, upgrade, uninstall; exact-pair signature and notarization\n'
 printf 'Verified signed app release %s; wrote %s\n' "$tag" "$out"

@@ -62,7 +62,14 @@ func gmailMessages(m memory.Memory) []message {
 func isGmail(m memory.Memory) bool {
 	return strings.EqualFold(m.Provider, "gmail") || strings.Contains(strings.ToLower(m.ProviderID), "gmail")
 }
+
+// Derive returns the message segments of a connector record. Segments are shown
+// as what a sender wrote, so a record that is not connector evidence has none,
+// whatever provider or message list its frontmatter claims.
 func Derive(m memory.Memory) ([]Row, *Diagnostic) {
+	if memory.DeriveProvenance(m) != memory.ProvenanceEvidence {
+		return nil, nil
+	}
 	if m.Provider == "imessage" || m.Type == "imessage" || m.Provider == "whatsapp" || m.Type == "whatsapp" {
 		return deriveIMessage(m)
 	}

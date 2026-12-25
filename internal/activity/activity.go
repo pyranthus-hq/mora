@@ -72,8 +72,13 @@ func Derive(m memory.Memory, now time.Time) Projection {
 // It uses derived provenance, never a caller-supplied provenance label or stamp.
 // Imported authored mirrors can be re-dated by resync; this is opt-in only.
 func DeriveWithOptions(m memory.Memory, now time.Time, opts Options) Projection {
-	if opts.IncludeAuthoredWrites && memory.DeriveProvenance(m) == memory.ProvenanceAuthored {
+	if memory.DeriveProvenance(m) == memory.ProvenanceAuthored {
 		p := Projection{}
+		if !opts.IncludeAuthoredWrites {
+			// Connector fields and activity stamps on an agent's note are
+			// hand-edited claims, not source events.
+			return p
+		}
 		if at, ok := parseTime(m.CreatedAt); ok && !at.IsZero() {
 			p.EventAt, p.EventSource = at, EventSourceAuthoredWrite
 			p.Eligible = !at.After(now)

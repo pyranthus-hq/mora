@@ -43,6 +43,27 @@ func parseMemoryBytes(path string, b []byte) (Memory, error) {
 	}
 	return m, nil
 }
+
+// parseVaultMemory and parseVaultMemoryBytes read a record that lives in cfg's
+// own vault. They record the vault root, which provenance needs; use the plain
+// forms only for files outside the vault, such as a subscribed share's corpus.
+func parseVaultMemory(cfg Config, path string) (Memory, error) {
+	m, err := parseMemory(path)
+	return inVault(cfg, m), err
+}
+func parseVaultMemoryBytes(cfg Config, path string, b []byte) (Memory, error) {
+	m, err := parseMemoryBytes(path, b)
+	return inVault(cfg, m), err
+}
+
+// vaultReader is parseVaultMemory for callers that take a path-only reader.
+func vaultReader(cfg Config) func(string) (Memory, error) {
+	return func(path string) (Memory, error) { return parseVaultMemory(cfg, path) }
+}
+func inVault(cfg Config, m Memory) Memory {
+	m.VaultDir = cfg.VaultDir
+	return m
+}
 func memoriesRoot(cfg Config) string                  { return memfile.MemoriesRoot(cfg) }
 func sourcesRoot(cfg Config) string                   { return memfile.SourcesRoot(cfg) }
 func memoryPath(cfg Config, m Memory) (string, error) { return memfile.Path(cfg, m) }
@@ -67,6 +88,10 @@ func writeMemory(cfg Config, m Memory) error {
 	return atomicio.Write(path, body, 0o644)
 }
 func findMemoryRaw(cfg Config, id string) (Memory, error) {
+	return findMemoryRawWithReader(cfg, id, vaultReader(cfg))
+}
+
+func findMemoryRawWithReader(cfg Config, id string, read func(string) (Memory, error)) (Memory, error) {
 	files, err := allMemoryFiles(cfg)
 	if err != nil {
 		return Memory{}, err
@@ -91,13 +116,13 @@ func findMemoryRaw(cfg Config, id string) (Memory, error) {
 			fallback = append(fallback, path)
 			continue
 		}
-		m, err := parseMemory(path)
+		m, err := read(path)
 		if err == nil && m.ID == id {
 			return m, nil
 		}
 	}
 	for _, path := range fallback {
-		m, err := parseMemory(path)
+		m, err := read(path)
 		if err == nil && m.ID == id {
 			return m, nil
 		}
@@ -110,14 +135,21 @@ func findMemory(cfg Config, id string) (Memory, error) {
 	if err != nil {
 		return Memory{}, err
 	}
-	g, err := loadGovernance(cfg)
-	if err != nil {
+	if err := requireCurrentMemory(cfg, m.ID); err != nil {
 		return Memory{}, err
 	}
-	if !g.memoryVisible(m.ID) {
-		return Memory{}, fmt.Errorf("memory is not current: %s (use `mora teach history --memory-id %s` to audit revisions)", id, id)
-	}
 	return decorateDecision(m, time.Now()), nil
+}
+
+func requireCurrentMemory(cfg Config, id string) error {
+	g, err := loadGovernance(cfg)
+	if err != nil {
+		return err
+	}
+	if !g.memoryVisible(id) {
+		return fmt.Errorf("memory is not current: %s (use `mora teach history --memory-id %s` to audit revisions)", id, id)
+	}
+	return nil
 }
 
 // listMemories backs `mora list`, list_memory, and context_memory's no-query
@@ -143,7 +175,7 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 		return nil, err
 	}
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil {
 			continue
 		}
@@ -161,6 +193,9 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 		if scope != "" && m.Scope != scope {
 			continue
 		}
+		if len(f.Scopes) > 0 && !scopeInFilter(f.Scopes, m.Scope) {
+			continue
+		}
 		if f.Active() && !searchFilterPasses(f, m) {
 			continue
 		}
@@ -176,6 +211,15 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func scopeInFilter(scopes []string, scope string) bool {
+	for _, allowed := range scopes {
+		if allowed == scope {
+			return true
+		}
+	}
+	return false
 }
 
 // writeWikiIndex refreshes a derived state-cache page. It intentionally never

@@ -62,7 +62,7 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 	}
 	all := make([]Memory, 0, len(files))
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil || m.DeletedAt != "" || !g.memoryVisible(m.ID) {
 			continue
 		}

@@ -198,9 +198,9 @@ func TestMc_OllamaEmbedDecodeError(t *testing.T) {
 // TestMc_OllamaProbeErrors covers probe()'s three failure arms:
 //   - an invalid request URL (NewRequestWithContext fails) → ("", false);
 //   - a non-200 status → ("", false);
-//   - a truncated body that reads short (io.ReadAll errors) → ("", true):
-//     the daemon is reachable but the digest is unreadable, so the caller
-//     falls back to the bare model id.
+//   - a truncated body that reads short (io.ReadAll errors) → ("", false):
+//     falling back to the bare model id here stored vectors that no later
+//     digest-stamped query could match.
 func TestMc_OllamaProbeErrors(t *testing.T) {
 	// Invalid URL: a control char makes http.NewRequestWithContext fail.
 	e := ollamaEmbedder{baseURL: "http://\x7f-bad", model: "m", client: &http.Client{Timeout: time.Second}}
@@ -222,7 +222,7 @@ func TestMc_OllamaProbeErrors(t *testing.T) {
 	}
 
 	// Truncated body: promise 100 bytes, send 5 then close → client ReadAll errors,
-	// but the status was 200, so probe reports reachable with an empty digest.
+	// and the 200 status must not turn that into "no digest listed".
 	srvShort := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hj, ok := w.(http.Hijacker)
 		if !ok {
@@ -240,12 +240,8 @@ func TestMc_OllamaProbeErrors(t *testing.T) {
 	}))
 	defer srvShort.Close()
 	e = ollamaEmbedder{baseURL: srvShort.URL, model: "m", client: &http.Client{Timeout: 5 * time.Second}}
-	digest, ok := e.probe()
-	if !ok {
-		t.Fatal("a 200 daemon with a short body must still be reachable")
-	}
-	if digest != "" {
-		t.Fatalf("unreadable body must yield an empty digest, got %q", digest)
+	if digest, ok := e.probe(); ok || digest != "" {
+		t.Fatalf("short-body probe = (%q,%v), want (\"\",false)", digest, ok)
 	}
 }
 

@@ -147,9 +147,12 @@ func loadMemoriesByID(ctx context.Context, cfg Config, db *sql.DB, ids []string)
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err := graphstore.LoadMemoriesByID(ctx, db, ids, graphstore.LoadOptions{Hydrate: parseMemory})
+	out, err := graphstore.LoadMemoriesByID(ctx, db, ids, graphstore.LoadOptions{Hydrate: vaultReader(cfg)})
 	if err != nil {
 		return nil, err
+	}
+	for i := range out {
+		out[i] = inVault(cfg, out[i]) // a row whose file could not be read has no root yet
 	}
 	out = suppressPendingDeletes(cfg, out)
 	return currentMemories(cfg, out, time.Now())
