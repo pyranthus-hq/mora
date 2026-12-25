@@ -861,11 +861,14 @@ func (r *Registry) Status() (Status, error) {
 // would read that rename as a host substitution.
 func (r *Registry) HostFingerprint() (string, error) {
 	// Fast path: the seed exists, so no lock is needed. writeSecretFile
-	// publishes by rename, so a concurrent reader sees either no file or the
-	// whole file, never a partial one.
+	// publishes by rename, so a concurrent reader sees no file, the whole
+	// file, or (on Windows only) a sharing violation while the creator's
+	// rename is in flight. That last one is not an answer: fall through to
+	// the lock, which the creator holds until its rename has completed, and
+	// read again there. Any error the locked read returns is surfaced.
 	if seed, err := r.readHostSeed(); err == nil {
 		return Fingerprint(string(seed)), nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) && !transientSharingViolation(err) {
 		return "", err
 	}
 
