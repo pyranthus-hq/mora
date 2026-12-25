@@ -26,7 +26,9 @@ func lookupReadMemoryEvidenceRef(ctx context.Context, cfg Config, m Memory, evid
 	if err != nil {
 		return gmailSegmentRow{}, err
 	}
-	if !ok {
+	// An index written before segments were limited to connector evidence may
+	// still hold rows for an agent's note that claims to be mail.
+	if !ok || memory.DeriveProvenance(m) != memory.ProvenanceEvidence {
 		return gmailSegmentRow{}, fmt.Errorf("evidence_ref %q is not a derived segment of memory %q (unknown ref, a different memory's ref, or this memory's segments failed closed at index time)", evidenceRef, m.ID)
 	}
 	return seg, nil

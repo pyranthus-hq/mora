@@ -1,4 +1,8 @@
-# 24 — Eywa connector (company memory)
+# Company memory connector: implementation reference
+
+This page is the implementation reference for the connector summarized in
+[24 — Company memory connector](../24-connectors-company-memory.md). It keeps
+the exact package, command, setting, and record names from the source code.
 
 Eywa is a governed company memory service with an agent MCP API. A company
 runs it; agents read admitted facts from it and propose updates to it, and the

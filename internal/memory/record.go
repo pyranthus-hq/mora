@@ -12,23 +12,27 @@ const (
 
 // Memory is Mora's shared memory record across persistence, indexing, retrieval, and API surfaces.
 type Memory struct {
-	ID          string   `json:"id"`
-	Scope       string   `json:"scope"`
-	Type        string   `json:"type"`
-	Title       string   `json:"title"`
-	Tags        []string `json:"tags"`
-	Source      string   `json:"source"`
-	CreatedAt   string   `json:"created_at"`
-	Path        string   `json:"path"`
-	Text        string   `json:"text,omitempty"`
-	Score       float64  `json:"score,omitempty"`
-	Provider    string   `json:"provider,omitempty"`
-	Account     string   `json:"account,omitempty"` // multi-account label; composes the "provider:account" instance key
-	ProviderID  string   `json:"provider_id,omitempty"`
-	ContentHash string   `json:"content_hash,omitempty"`
-	LastSynced  string   `json:"last_synced,omitempty"`
-	Truncated   bool     `json:"truncated,omitempty"`
-	DeletedAt   string   `json:"deleted_at,omitempty"`
+	ID        string   `json:"id"`
+	Scope     string   `json:"scope"`
+	Type      string   `json:"type"`
+	Title     string   `json:"title"`
+	Tags      []string `json:"tags"`
+	Source    string   `json:"source"`
+	CreatedAt string   `json:"created_at"`
+	Path      string   `json:"path"`
+	// VaultDir is the root of the vault Path was read from. Provenance needs it
+	// to tell the vault's own folders from same-named folders above it or inside
+	// a scope. It is set when a record is read, and never stored or shown.
+	VaultDir    string  `json:"-"`
+	Text        string  `json:"text,omitempty"`
+	Score       float64 `json:"score,omitempty"`
+	Provider    string  `json:"provider,omitempty"`
+	Account     string  `json:"account,omitempty"` // multi-account label; composes the "provider:account" instance key
+	ProviderID  string  `json:"provider_id,omitempty"`
+	ContentHash string  `json:"content_hash,omitempty"`
+	LastSynced  string  `json:"last_synced,omitempty"`
+	Truncated   bool    `json:"truncated,omitempty"`
+	DeletedAt   string  `json:"deleted_at,omitempty"`
 	// Provenance says where the record came from: "evidence" for a connector
 	// record with an outside sender, "document" for a file the filesystem
 	// connector copied from disk, and "authored" for something an agent wrote.

@@ -37,3 +37,8 @@ internal/corrections/testdata/** -text
 # golden to live under docs/ rather than a testdata tree. Windows checkout
 # conversion would rewrite it to CRLF and fail TestContractReceiptGolden.
 docs/experiments/memory-replay/contract/*.json text eol=lf
+
+# Native Hone fixtures and pinned archive tests are verified by SHA-256 byte
+# digests and contain LF shell/Python scripts. Keep Windows checkout CRLF
+# conversion out of this tree.
+internal/mora/testdata/hone/** -text

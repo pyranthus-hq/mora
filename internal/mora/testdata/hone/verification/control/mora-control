@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+import json, os, pathlib, sys
+args=sys.argv[1:]
+if args == ['hone','--help']:
+ print('mora hone run|show'); raise SystemExit(0)
+if len(args)>1 and args[:2]==['hone','run']:
+ p=pathlib.Path(args[args.index('--state-dir')+1]); p.mkdir(parents=True,exist_ok=True)
+ rid=args[args.index('--run-id')+1]; base=args[args.index('--baseline')+1]; cand=args[args.index('--candidate')+1]
+ bad='bad' in (pathlib.Path(args[args.index('--skills-repo')+1])/'skills/active/demo/SKILL.md').read_text()
+ result={'run_id':rid,'overall':'REJECTED' if bad else 'READY_FOR_HUMAN_REVIEW','harnesses':{'codex':{'paired_tasks':1,'candidate_failures':int(bad),'critical_failures':['critical-check'] if bad else [],'regressions':0,'evidence_errors':0}}}
+ (p/(rid+'.json')).write_text(json.dumps({'complete':True,'run_id':rid,'manifest':{'run_id':rid,'baseline_sha':base,'candidate_sha':cand},'result':result}))
+ print(json.dumps(result)); raise SystemExit(2 if bad else 0)
+if len(args)>1 and args[:2]==['hone','show']:
+ p=pathlib.Path(args[args.index('--state-dir')+1]); print(json.dumps(json.loads((p/(args[2]+'.json')).read_text()))); raise SystemExit(0)
+print('unsupported',file=sys.stderr); raise SystemExit(1)

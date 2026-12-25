@@ -528,7 +528,7 @@ func digestInputs(cfg Config, now time.Time, opts briefOpts) (perSourceCap int, 
 		return 0, nil, nil, digestEmptyEvidence{}, err
 	}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil {
 			continue
 		}

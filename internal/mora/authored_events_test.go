@@ -147,8 +147,27 @@ func TestAuthoredEventsExcludeTentativeBeforeLimit(t *testing.T) {
 	useShippedWritePolicyDefault(t)
 	withTempHome(t)
 	run(t, "init")
+	legacyOpenPolicy(t)
 	run(t, "write", "--scope", "project:demo", "--type", "fact", "--title", "Confirmed event", "--text", "Confirmed note.")
 	cfg := mustConfig(t)
+	cfg.MCPWritePolicy = ""
+	if err := writeConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate the confirmed note inside the window so every draft is newer.
+	confirmed, err := listMemories(cfg, "project:demo", 0)
+	if err != nil || len(confirmed) != 1 {
+		t.Fatalf("baseline rows = %+v, %v", confirmed, err)
+	}
+	older := confirmed[0]
+	older.CreatedAt = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	body, err := renderMemory(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mustFindPath(t, cfg, older.ID), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 3; i++ {
 		tentativeMemoryID(t, tentativeServe(t, map[string]any{
 			"title": "Draft " + strings.Repeat("x", i+1), "text": "agent draft", "type": "fact", "scope": "project:demo",
@@ -163,6 +182,40 @@ func TestAuthoredEventsExcludeTentativeBeforeLimit(t *testing.T) {
 	rows := res.(map[string]any)["memories"].([]Memory)
 	if len(rows) != 1 || rows[0].Title != "Confirmed event" || rows[0].EventSource != "authored_write" {
 		t.Fatalf("authored event list admitted drafts or lost confirmed row: %+v", rows)
+	}
+
+	cliList := func(args ...string) []Memory {
+		t.Helper()
+		var out struct {
+			Memories []Memory `json:"memories"`
+		}
+		raw := run(t, append([]string{"list", "--scope", "project:demo", "--json"}, args...)...)
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, raw)
+		}
+		return out.Memories
+	}
+	event := []string{"--event-since-hours", "24", "--include-authored-writes"}
+	for _, limit := range []string{"1", "20"} {
+		rows := cliList(append(event, "--limit", limit)...)
+		if len(rows) != 1 || rows[0].ID != older.ID || rows[0].EventSource != "authored_write" {
+			t.Errorf("CLI event list --limit %s admitted drafts or lost confirmed row: %+v", limit, rows)
+		}
+	}
+	text := run(t, "list", "--event-since-hours", "24", "--include-authored-writes", "--limit", "1")
+	if !strings.Contains(text, "Confirmed event") || strings.Contains(text, "Draft ") {
+		t.Errorf("CLI event list text admitted drafts or lost confirmed row:\n%s", text)
+	}
+
+	// Control: plain list is the owner's own view, so it keeps the newest draft
+	// and labels it.
+	plain := cliList("--limit", "1")
+	if len(plain) != 1 || !strings.HasPrefix(plain[0].Title, "Draft ") || plain[0].Trust != "tentative" {
+		t.Errorf("plain list lost the labelled draft: %+v", plain)
+	}
+	text = run(t, "list", "--limit", "1")
+	if !strings.Contains(text, "Draft ") || !strings.Contains(text, "tentative") {
+		t.Errorf("plain list text lost the labelled draft:\n%s", text)
 	}
 }
 
