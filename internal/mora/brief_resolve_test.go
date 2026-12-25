@@ -65,9 +65,6 @@ func seedBriefFile(t *testing.T, cfg Config, date, body string) string {
 // TestLatestBriefPathEmptyDir: an existing but empty (or junk-only) briefs/ dir
 // => ok=false.
 
-// TestLatestBriefPathDeterministic: two calls over the same seeded dir return a
-// byte-identical path.
-
 // TestBriefIsFresh pins the four freshness cases (pure today-or-yesterday UTC).
 
 // TestBriefIsFreshUTCBoundary: a dated file expressed in a non-UTC zone is

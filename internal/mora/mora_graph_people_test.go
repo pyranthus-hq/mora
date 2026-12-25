@@ -247,9 +247,6 @@ func TestGraphPersonTombstone(t *testing.T) {
 	}
 }
 
-// TestGraphFanoutCap proves a memory with more than the fan-out cap participants
-// caps its person edges and emits a warning (no silent truncation).
-
 // TestPersonCoOccurrence proves the query-time self-join surfaces people who
 // shared a thread/event, and excludes those who never co-occurred.
 func TestPersonCoOccurrence(t *testing.T) {

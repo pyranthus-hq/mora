@@ -12,10 +12,8 @@ import (
 // memory.SafeFilename, which maps only "/", ":" and " " to "_" — leaving the GUID's
 // ";", "+", "-", "@" chars intact so any later findMemory lookup matches.
 //
-// The verbatim half overlaps with TestStableIDForm by design; the value here is the
-// wantFile column, which exercises the SafeFilename mapping that the connector
-// actually depends on (and which neither TestStableIDForm nor the original version of
-// this test asserted). wantFile values are derived from the spec, not the impl.
+// The wantFile column exercises the SafeFilename mapping that the connector depends
+// on. wantFile values are derived from the spec, not the impl.
 func TestIMessageStableID(t *testing.T) {
 	tests := []struct {
 		name     string

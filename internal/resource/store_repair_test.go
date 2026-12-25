@@ -83,6 +83,57 @@ func TestResourceLargeEscapedManifestRoundTrip(t *testing.T) {
 	}
 }
 
+// A manifest over 1 MiB must stay readable. The revision is written here without
+// disk syncs, which take most of the time of a real import of 900 files.
+func TestResourceManifestOverOneMiBIsReadable(t *testing.T) {
+	root, source := t.TempDir(), t.TempDir()
+	c := Candidate{Kind: KindTool, Purpose: "large fixture", EffectiveScope: "project:alpha", Source: SourceFolder, Folder: source}
+	names := make([]string, 900)
+	for i := range names {
+		names[i] = fmt.Sprintf("%04d-%s.md", i, strings.Repeat("&", 190))
+		if err := os.WriteFile(filepath.Join(source, names[i]), []byte("evidence"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepared, identity, _, tree, err := prepareCandidate(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := stableID(c.Kind, identity)
+	resourceRoot, err := ensureResourceLayout(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := buildRevision(Record{Schema: 1, StableID: id, Kind: c.Kind}, prepared, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := mustJSON(v)
+	if len(manifest) <= 1<<20 {
+		t.Fatalf("manifest is %d bytes, want more than 1 MiB", len(manifest))
+	}
+	stored := filepath.Join(resourceRoot, "revisions", v.RevisionDigest)
+	if err := os.MkdirAll(filepath.Join(stored, "tree"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(stored, "tree", name), []byte("evidence"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stored, "manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Import must find and accept the stored revision, not publish a new one.
+	r, _, result, err := Import(root, c)
+	if err != nil || !result.CreatedRecord || result.CreatedRevision {
+		t.Fatalf("import over stored revision: %#v %v", result, err)
+	}
+	if _, _, err := ReadRevision(root, r.StableID, v.RevisionDigest); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestResourceRecordPublicationFailurePreservesRetryAndExistingBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "record.json")
 	original := atomicio.MarkerSyncFn

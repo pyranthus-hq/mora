@@ -118,7 +118,7 @@ import (
 //	      fallback collapsed a 200-thread same-sender fixture, all sharing one
 //	      CreatedAt, into a single giant cluster — see
 //	      TestClusterContractNoOccurredAtNoFallback and
-//	      TestClusterContractAntiHubRefusalCap below.); AND
+//	      TestClusterContractRefusalCapBoundary5vs6 below.); AND
 //	  (b) their participant-identity sets intersect, where a memory's identity
 //	      set is the lowercased, trimmed union of Meta["from"], Meta["to"],
 //	      Meta["cc"], Meta["attendees"], Meta["organizer"], and the "handle" of
@@ -145,8 +145,7 @@ import (
 // records stays an independent hit; none of them cluster with each other at
 // all. This is precision-first: a hub pattern (e.g. one sender fanning out to
 // many distinct recipients, all sharing an instant) is a sign the anchor is
-// too weak to safely collapse, not evidence of one real-world event (see
-// TestClusterContractAntiHubRefusalCap). A refused candidate's records are
+// too weak to safely collapse, not evidence of one real-world event. A refused candidate's records are
 // excluded from clustering for the REST of that query's walk — refusal is
 // final, not a smaller retry: none of them get a second chance to cluster
 // with each other, or with anything else, once refused (see
@@ -1302,11 +1301,41 @@ func TestClusterContractCLIContextExposesFoldedMembers(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+//  15. T0 GUARD — think's and context_memory's token ceilings still pass on
+//     the cluster fixture. PASS today (a small 8-memory fixture is nowhere
+//     near either ceiling); guards a future implementation that exposes
+//     corroborating refs on these surfaces (test 12/13 above) from doing so
+//     at unbounded cost.
+//
+// ---------------------------------------------------------------------------
+func TestClusterContractThinkBudgetUnderCeiling(t *testing.T) {
+	seedClusterFixture(t)
+	line := budgetCall("think", `{"query":"`+clusterQuery+`"}`)
+	bytes := measureEnvelope(t, line)
+	tok := bytes / charsPerToken
+	const thinkCeiling = 6000 // mora_mcp_budget_test.go budgetCases(), tool:"think"
+	if tok > thinkCeiling {
+		t.Fatalf("clustered think envelope = %d tokens (%d bytes), exceeds the T0 ceiling %d", tok, bytes, thinkCeiling)
+	}
+}
+
+func TestClusterContractContextMemoryBudgetUnderCeiling(t *testing.T) {
+	seedClusterFixture(t)
+	line := budgetCall("context_memory", `{"query":"`+clusterQuery+`"}`)
+	bytes := measureEnvelope(t, line)
+	tok := bytes / charsPerToken
+	const contextCeiling = 12000 // mora_mcp_budget_test.go budgetCases(), tool:"context_default"/"context_max"
+	if tok > contextCeiling {
+		t.Fatalf("clustered context_memory envelope = %d tokens (%d bytes), exceeds the T0 ceiling %d", tok, bytes, contextCeiling)
+	}
+}
+
+// ---------------------------------------------------------------------------
 //  16. P2 HARDENING — refusal-cap boundary. Exactly 5 total members (head +
 //     4 corroborating) is AT the clusterMaxMembers cap, not over it, and must
 //     commit; exactly 6 (head + 5) exceeds it and must refuse whole. Distilled
-//     from the same hub/fan-out pathology as TestClusterContractAntiHubRefusalCap
-//     (which tests well past the cap, at 8), pinned here at the exact boundary.
+//     from the hub/fan-out pathology (one sender, many recipients, one instant),
+//     pinned here at the exact boundary.
 //     GREEN today: cluster.go's clusterMaxMembers=5 check (`len(candidates)+1 >
 //     clusterMaxMembers`) already gets the boundary right.
 //
