@@ -4,18 +4,23 @@ on:
   # No `edited`: a title or body edit does not change the code, so it must not
   # re-run (and cancel) the whole suite. The one check that reads the PR body,
   # readable-golden-reason, lives in pr-body.yml and does run on edits.
+  # A base-branch change is also an `edited` event; ci-base-change.yml calls
+  # this workflow for it, so a retargeted PR still gets a full run.
   pull_request:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A new commit supersedes a PR's in-progress run. Main's runs are never
-  # cancelled: each is the full-suite record for its commit.
+  # A new commit (or a new base) supersedes a PR's in-progress run. Each push
+  # to main gets its own group, keyed by commit, so a main run is never
+  # cancelled or dropped while waiting: each is the full-suite record for its
+  # commit.
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
