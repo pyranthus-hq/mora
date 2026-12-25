@@ -146,7 +146,7 @@ func backfillEnabledGoogleWithStats(ctx context.Context, cfg Config, stdout io.W
 
 // backfillEnabledFilesystem re-walks every enabled filesystem source, then
 // rebuilds the derived index once so the refreshed files are immediately
-// searchable. A failure in one source does not starve the remaining sources or
+// searchable, unless nothing was written and the index is still current. A failure in one source does not starve the remaining sources or
 // skip the rebuild, but it is still returned at the end: a partial snapshot must
 // never be reported as wholly fresh.
 func backfillEnabledFilesystem(ctx context.Context, cfg Config, stdout io.Writer) (int, error) {
@@ -194,7 +194,11 @@ func runEnabledSourceBackfillWithStats(ctx context.Context, cfg Config, stdout i
 		sink.Phase("indexing")
 		rebuildCtx = context.WithoutCancel(ctx)
 	}
-	_, rebuildErr := rebuildIndex(rebuildCtx, cfg)
+	// Rebuild unless nothing was written and the index provably matches the vault.
+	var rebuildErr error
+	if sourceOutcomesMaterialized(outcomes) > 0 || !indexIsCurrent(rebuildCtx, cfg) {
+		_, rebuildErr = rebuildIndex(rebuildCtx, cfg)
+	}
 	aggregate, aggregateErr := aggregateSourceRuns(plans, outcomes, nil, rebuildErr)
 	if ctx.Err() != nil {
 		if connectProgressFrom(ctx) != nil && rebuildErr != nil {

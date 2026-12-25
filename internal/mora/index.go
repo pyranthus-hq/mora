@@ -312,6 +312,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	for _, u := range used {
 		*u = emb
 	}
+	inputsBefore, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
 	// _txlock=immediate acquires the write lock at BeginTx instead of lazily
 	// upgrading a deferred read lock mid-transaction — two concurrent rebuilds
 	// would otherwise both start, then one hits SQLITE_BUSY on the first write and
@@ -632,6 +633,10 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		emb.ModelID(), fmt.Sprintf("%d", emb.Dim()), embedderDigestOf(emb),
 		indexManifestAlgo, manifestDigestOf(manifestLines),
 		fmt.Sprintf("%d", len(files)), fmt.Sprintf("%d", len(files)-parsedCount)); err != nil {
+		return count, err
+	}
+
+	if err := stampRebuildInputs(ctx, tx, cfg, emb, commitmentGeneration, inputsBefore, parsed, stampNow); err != nil {
 		return count, err
 	}
 
