@@ -9,8 +9,10 @@ import (
 	"fmt"
 	commitmentpkg "github.com/pyranthus-hq/mora/internal/commitment"
 	"github.com/pyranthus-hq/mora/internal/commitmentclassify"
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	meetingpkg "github.com/pyranthus-hq/mora/internal/meeting"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -157,7 +159,12 @@ func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvide
 			eligible = append(eligible, m)
 		}
 	}
-	projected := commitmentpkg.EvidenceFromMemories(eligible, selfEmails(cfg))
+	self := selfEmails(cfg)
+	parts := make([][]commitmentpkg.Evidence, len(eligible))
+	genericutil.ParallelEach(len(eligible), func(i int) {
+		parts[i] = commitmentpkg.EvidenceFromMemories(eligible[i:i+1], self)
+	})
+	projected := slices.Concat(parts...)
 	out := make([]commitmentEvidence, len(projected))
 	for i, e := range projected {
 		out[i] = commitmentEvidence{MemoryID: e.MemoryID, MessageRef: e.MessageRef, BlockRef: e.BlockRef, Text: e.Text, OccurredAt: e.OccurredAt, Party: commitmentPartyRole(e.Party), Authored: e.Authored, Citation: e.Citation, Source: e.Source, CounterpartyKeys: e.CounterpartyKeys}
@@ -201,8 +208,10 @@ func materializeCommitments(mems []Memory, cfg Config, now time.Time) []Commitme
 	}
 	var commitments []Commitment
 	self := selfEmails(cfg) // reads the sources file, so once for the whole vault
-	for _, m := range authority {
-		commitments = append(commitments, classifyCommitmentsFor(m, self)...)
+	found := make([][]Commitment, len(authority))
+	genericutil.ParallelEach(len(authority), func(i int) { found[i] = classifyCommitmentsFor(authority[i], self) })
+	for _, some := range found {
+		commitments = append(commitments, some...)
 	}
 	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, cfg))
 	commitments = deduplicateCommitments(commitments)

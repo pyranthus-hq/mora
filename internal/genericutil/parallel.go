@@ -1,0 +1,39 @@
+package genericutil
+
+import (
+	"runtime"
+	"sync"
+	"sync/atomic"
+)
+
+// parallelWorkers caps the goroutines of one ParallelEach call. Past eight,
+// more readers of a vault gain nothing and only take cores from other work.
+const parallelWorkers = 8
+
+// ParallelEach calls fn once for each index in [0,n) from a few goroutines and
+// returns when all calls are done. fn must write only to its own index.
+func ParallelEach(n int, fn func(i int)) {
+	workers := min(runtime.GOMAXPROCS(0), parallelWorkers, n)
+	if workers <= 1 {
+		for i := range n {
+			fn(i)
+		}
+		return
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+}
