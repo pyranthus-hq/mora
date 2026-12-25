@@ -135,13 +135,17 @@ func commitmentCounterparty(m Memory, cfg Config) (govAtom, bool) {
 // anaphoric acceptance with corroborating object overlap.
 
 func classifyCommitments(m Memory, cfg Config) []Commitment {
+	return classifyCommitmentsFor(m, selfEmails(cfg))
+}
+
+func classifyCommitmentsFor(m Memory, self map[string]bool) []Commitment {
 	// Two-lane gate (#295): an informational-lane WhatsApp memory may inform the
 	// brief but can NEVER create a commitment/task. Fails closed on missing lane
 	// metadata.
 	if isWhatsAppInformationalMemory(m) {
 		return nil
 	}
-	return commitmentclassify.Classify(m, commitmentclassify.Options{SelfEmails: selfEmails(cfg), ServiceOnly: memoryIsServiceOnly(m)})
+	return commitmentclassify.Classify(m, commitmentclassify.Options{SelfEmails: self, ServiceOnly: memoryIsServiceOnly(m)})
 }
 
 func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvidence {
@@ -196,8 +200,9 @@ func materializeCommitments(mems []Memory, cfg Config, now time.Time) []Commitme
 		}
 	}
 	var commitments []Commitment
+	self := selfEmails(cfg) // reads the sources file, so once for the whole vault
 	for _, m := range authority {
-		commitments = append(commitments, classifyCommitments(m, cfg)...)
+		commitments = append(commitments, classifyCommitmentsFor(m, self)...)
 	}
 	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, cfg))
 	commitments = deduplicateCommitments(commitments)
