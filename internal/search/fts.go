@@ -54,6 +54,7 @@ func ExecuteFTS(ctx context.Context, db *sql.DB, query, scope string, limit int,
 			return FTSResult{}, err
 		}
 		m.Tags = genericutil.SplitCSV(tags)
+		m.VaultDir = filter.VaultDir
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {

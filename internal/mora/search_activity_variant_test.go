@@ -18,9 +18,9 @@ func TestActivitySearchCombinedVariantContract(t *testing.T) {
 	briefClock = func() time.Time { return now }
 	t.Cleanup(func() { briefClock = old })
 	for _, m := range []Memory{
-		{ID: "excluded", Scope: "global", Type: "event", Provider: "calendar", Source: "calendar", Title: "excluded", Text: "windowprobe windowprobe windowprobe", CreatedAt: "2026-08-01T00:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}},
-		{ID: "kept", Scope: "global", Type: "event", Provider: "calendar", Source: "calendar", Title: "kept", Text: "a passing windowprobe with unrelated words", CreatedAt: "2026-08-01T00:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T10:00:00Z"}},
-		{ID: "correction", Scope: "global", Type: "correction", Source: "manual", Title: "correction", Text: "set aside", CreatedAt: "2026-09-02T00:00:00Z", Meta: map[string]any{"target": "excluded", "disposition": "not-context"}},
+		{ID: "calendar_event/excluded", Scope: "global", Type: "event", Provider: "calendar", Source: "calendar", Title: "excluded", Text: "windowprobe windowprobe windowprobe", CreatedAt: "2026-08-01T00:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}},
+		{ID: "calendar_event/kept", Scope: "global", Type: "event", Provider: "calendar", Source: "calendar", Title: "kept", Text: "a passing windowprobe with unrelated words", CreatedAt: "2026-08-01T00:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T10:00:00Z"}},
+		{ID: "correction", Scope: "global", Type: "correction", Source: "manual", Title: "correction", Text: "set aside", CreatedAt: "2026-09-02T00:00:00Z", Meta: map[string]any{"target": "calendar_event/excluded", "disposition": "not-context"}},
 	} {
 		if err := writeMemory(cfg, m); err != nil {
 			t.Fatal(err)
@@ -33,7 +33,7 @@ func TestActivitySearchCombinedVariantContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := got["memories"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["id"] != "kept" || got["excluded_by_disposition"] != float64(1) {
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != "calendar_event/kept" || got["excluded_by_disposition"] != float64(1) {
 		t.Fatalf("combined filter/refill/count failed: %s", raw)
 	}
 	for _, row := range rows {

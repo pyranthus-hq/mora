@@ -40,7 +40,7 @@ func TestActivitySQLPredicateExactBoundsAndPreLimitExclusion(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	for _, statement := range []string{
-		`CREATE TABLE memories(id TEXT PRIMARY KEY,scope TEXT,created_at_unix INTEGER)`,
+		`CREATE TABLE memories(id TEXT PRIMARY KEY,scope TEXT,created_at_unix INTEGER,path TEXT,tags TEXT,provider TEXT)`,
 		`CREATE TABLE activity_stamps(memory_id TEXT PRIMARY KEY,scope TEXT,event_at_unix INTEGER,event_at_nanos INTEGER)`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
@@ -51,7 +51,7 @@ func TestActivitySQLPredicateExactBoundsAndPreLimitExclusion(t *testing.T) {
 	cutoff := now.Add(-24 * time.Hour)
 	stamps := map[string]time.Time{"lower": cutoff, "upper": now, "before": cutoff.Add(-time.Nanosecond), "future": now.Add(time.Nanosecond), "excluded": now.Add(-time.Hour)}
 	for id, at := range stamps {
-		if _, err := db.Exec(`INSERT INTO memories VALUES (?, 'global', ?)`, id, now.Unix()); err != nil {
+		if _, err := db.Exec(`INSERT INTO memories VALUES (?, 'global', ?, '', '', 'calendar')`, id, now.Unix()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(`INSERT INTO activity_stamps VALUES (?, 'global', ?, ?)`, id, at.Unix(), at.Nanosecond()); err != nil {

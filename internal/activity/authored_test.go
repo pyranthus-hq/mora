@@ -64,4 +64,12 @@ func TestAuthoredWriteRangeAndConnectorEvidence(t *testing.T) {
 	if p := DeriveWithOptions(forged, now, Options{IncludeAuthoredWrites: true}); p.EventSource != EventSourceAuthoredWrite || !p.EventAt.Equal(from) {
 		t.Fatalf("forged source won: %+v", p)
 	}
+	// Without the opt-in the forged note is not a source event, stamped or not.
+	if p := Derive(forged, now); p.EventAt != nil || p.Eligible {
+		t.Fatalf("forged note became a source event: %+v", p)
+	}
+	forged.Meta = map[string]any{"occurred_at": items[3].Meta["occurred_at"], "activity_stamp": StampMeta(forged)}
+	if p := Derive(forged, now); p.EventAt != nil || p.Eligible {
+		t.Fatalf("forged stamp became a source event: %+v", p)
+	}
 }

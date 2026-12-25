@@ -433,7 +433,7 @@ func givenTitles(cfg Config, ids []string) map[string]string {
 		if !ok {
 			continue
 		}
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil || m.ID != id || !wanted[id] {
 			continue
 		}

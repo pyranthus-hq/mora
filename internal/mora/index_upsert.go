@@ -267,6 +267,9 @@ func stageUpsert(ctx context.Context, cfg Config, tx *sql.Tx, m Memory) error {
 		if err != nil {
 			return err
 		}
+		// The segment and activity projections derive provenance from the path.
+		m.Path = path
+		m = inVault(cfg, m)
 		tags := strings.Join(m.Tags, ",")
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

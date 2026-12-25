@@ -1,0 +1,36 @@
+{
+  "baseline_sha": "4b91d7ab8e777ee87e90f8039c70caa6ae51ba4b",
+  "candidate_sha": "e5f9469993ed0a4cbc895487a3a0ef4789252f4a",
+  "changed_paths": [
+    "skills/active/demo/SKILL.md"
+  ],
+  "created_at": "2026-12-11T17:07:15Z",
+  "critical_tasks": [
+    "critical-check"
+  ],
+  "exam_sha": "57f726525ed232cc8db5e15653f02833c48111b6",
+  "exam_tree_sha256": "452f1ce8813cf78caa9445238c5aae0448bbdf3d181205d282a1c9344a6817e0",
+  "harnesses": [
+    "claude",
+    "codex"
+  ],
+  "instruction_diff": {
+    "added_lines": 1,
+    "removed_lines": 1,
+    "review": "REVIEW_ADDED_OR_CONTRADICTORY_WORDING",
+    "sha256": "6e1480f45f5719595885320f7d24ba0c9e3e4e0632dc265061efd6b4b7dc79f3",
+    "stored_bytes": 220,
+    "total_bytes": 220,
+    "truncated": false
+  },
+  "partitions": [
+    "gate",
+    "shadow"
+  ],
+  "policy": "deterministic code checks only; no model judges",
+  "run_id": "fixture-run",
+  "skill": "demo",
+  "suite_hash": "2e192ffe3c9f37170a6e19d9e145df0534a9922010734c90565a0c1e8d9e2914",
+  "timeout_seconds": 900,
+  "v": 1
+}

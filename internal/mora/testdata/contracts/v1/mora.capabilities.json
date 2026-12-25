@@ -427,6 +427,14 @@
     {
       "json_contract": "exempt",
       "kind": "verb",
+      "path": "hone",
+      "payload": "",
+      "platform": "all",
+      "reason": "Native Hone run/show uses its own deterministic evaluation record and structured error protocol."
+    },
+    {
+      "json_contract": "exempt",
+      "kind": "verb",
       "path": "hook",
       "payload": "",
       "platform": "all",
@@ -829,6 +837,14 @@
       "kind": "subcommand",
       "path": "retention recover",
       "payload": "mora.retention.recovery",
+      "platform": "all",
+      "reason": ""
+    },
+    {
+      "json_contract": "receipt",
+      "kind": "subcommand",
+      "path": "review desktop",
+      "payload": "mora.review.desktop",
       "platform": "all",
       "reason": ""
     },
@@ -1914,6 +1930,10 @@
         "version": 1
       },
       {
+        "name": "mora.mcp.discover_resources",
+        "version": 1
+      },
+      {
         "name": "mora.mcp.get_entity",
         "version": 1
       },
@@ -1938,6 +1958,10 @@
         "version": 1
       },
       {
+        "name": "mora.mcp.submit_resource",
+        "version": 1
+      },
+      {
         "name": "mora.mcp.think",
         "version": 1
       },
@@ -1952,12 +1976,14 @@
       "context_memory",
       "delete_memory",
       "digest",
+      "discover_resources",
       "get_entity",
       "list_entities",
       "list_memory",
       "meeting_prep",
       "read_memory",
       "search_memory",
+      "submit_resource",
       "think",
       "write_memory"
     ],
@@ -2245,6 +2271,10 @@
     },
     {
       "name": "mora.review",
+      "version": 1
+    },
+    {
+      "name": "mora.review.desktop",
       "version": 1
     },
     {

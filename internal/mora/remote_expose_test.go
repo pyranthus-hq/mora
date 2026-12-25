@@ -11,21 +11,21 @@ import (
 const remoteExposeExampleHost = "node.tailnet-example.example"
 
 func TestBuildRemoteExposeCommandsIsStringOnly(t *testing.T) {
-	got := buildRemoteExposeCommands(7780, remoteExposeExampleHost)
+	got := buildRemoteExposeCommands(7780, defaultFunnelPort, remoteExposeExampleHost)
 	if !got.ExecutesNothing {
 		t.Fatal("executes_nothing must be true")
 	}
 	if got.Backend != "http://127.0.0.1:7780/mcp" {
 		t.Fatalf("backend = %q", got.Backend)
 	}
-	if got.AllowHost != remoteExposeExampleHost || !got.HostnameKnown {
+	if got.AllowHost != remoteExposeExampleHost+":8443" || got.Hostname != remoteExposeExampleHost || !got.HostnameKnown {
 		t.Fatalf("hostname fields = %+v", got)
 	}
-	wantListen := []string{"mora", "mcp", "serve-http", "--port", "7780", "--allow-host", remoteExposeExampleHost}
+	wantListen := []string{"mora", "mcp", "serve-http", "--port", "7780", "--allow-host", remoteExposeExampleHost + ":8443"}
 	if strings.Join(got.ListenCommand, " ") != strings.Join(wantListen, " ") {
 		t.Fatalf("listen = %v", got.ListenCommand)
 	}
-	wantFunnel := []string{"tailscale", "funnel", "--bg", "--https=443", "http://127.0.0.1:7780"}
+	wantFunnel := []string{"tailscale", "funnel", "--bg", "--https=8443", "http://127.0.0.1:7780"}
 	if strings.Join(got.FunnelCommand, " ") != strings.Join(wantFunnel, " ") {
 		t.Fatalf("funnel = %v", got.FunnelCommand)
 	}
@@ -33,12 +33,12 @@ func TestBuildRemoteExposeCommandsIsStringOnly(t *testing.T) {
 	if strings.Join(got.CloudflareCommand, " ") != strings.Join(wantCF, " ") {
 		t.Fatalf("cloudflare = %v", got.CloudflareCommand)
 	}
-	wantOff := []string{"tailscale", "funnel", "off"}
+	wantOff := []string{"tailscale", "funnel", "--https=8443", "off"}
 	if strings.Join(got.FunnelOffCommand, " ") != strings.Join(wantOff, " ") {
 		t.Fatalf("off = %v", got.FunnelOffCommand)
 	}
 
-	placeholder := buildRemoteExposeCommands(9001, "")
+	placeholder := buildRemoteExposeCommands(9001, defaultFunnelPort, "")
 	if placeholder.HostnameKnown || placeholder.Hostname != hostnamePlaceholder {
 		t.Fatalf("placeholder hostname = %+v", placeholder)
 	}
@@ -55,10 +55,10 @@ func TestRemoteExposePrintsTunnelCommands(t *testing.T) {
 	for _, want := range []string{
 		"executes\tnothing",
 		"mora' 'mcp' 'serve-http'",
-		"'--allow-host' '" + remoteExposeExampleHost + "'",
-		"'tailscale' 'funnel' '--bg' '--https=443'",
+		"'--allow-host' '" + remoteExposeExampleHost + ":8443'",
+		"'tailscale' 'funnel' '--bg' '--https=8443'",
 		"'cloudflared' 'tunnel' '--url'",
-		"'tailscale' 'funnel' 'off'",
+		"'tailscale' 'funnel' '--https=8443' 'off'",
 		"No active agent profiles yet",
 	} {
 		if !strings.Contains(human, want) {
@@ -81,7 +81,7 @@ func TestRemoteExposePrintsTunnelCommands(t *testing.T) {
 	if !got.ExecutesNothing {
 		t.Fatal("json executes_nothing=false")
 	}
-	if strings.Join(got.FunnelCommand, " ") != "tailscale funnel --bg --https=443 http://127.0.0.1:7780" {
+	if strings.Join(got.FunnelCommand, " ") != "tailscale funnel --bg --https=8443 http://127.0.0.1:7780" {
 		t.Fatalf("funnel command = %v", got.FunnelCommand)
 	}
 }
@@ -115,13 +115,13 @@ func TestRemoteExposePrintsOnlyOneCommandPerLine(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the printed lines are POSIX shell lines; there is no /bin/sh here")
 	}
-	got := buildRemoteExposeCommands(7780, remoteExposeExampleHost)
-	for _, argv := range [][]string{got.ListenCommand, got.FunnelCommand, got.CloudflareCommand, got.FunnelOffCommand} {
+	got := buildRemoteExposeCommands(7780, defaultFunnelPort, remoteExposeExampleHost)
+	for _, argv := range [][]string{got.ListenCommand, got.FunnelCommand, got.CloudflareCommand, got.CloudflareListenCommand, got.FunnelOffCommand} {
 		assertOneShellCommand(t, argv)
 	}
 	// Injection in the hostname must stay one argument, not a second command.
 	assertOneShellCommand(t, []string{"tailscale", "funnel", "--bg", "--https=443", "http://node.example;id/"})
-	assertOneShellCommand(t, buildRemoteExposeCommands(7780, "a b'c;$(id)`id`").ListenCommand)
+	assertOneShellCommand(t, buildRemoteExposeCommands(7780, defaultFunnelPort, "a b'c;$(id)`id`").ListenCommand)
 }
 
 func TestRemoteExposeRefusesBadPort(t *testing.T) {

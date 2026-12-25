@@ -16,11 +16,12 @@ import (
 func seedHybridIOFixture(t *testing.T, count int) (Config, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	var probes, embeds atomic.Int32
+	var indexed atomic.Bool // the digest may change only after the fixture's rebuild
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, r *http.Request) {
 		n := probes.Add(1)
 		digest := "original"
-		if n > 1 {
+		if indexed.Load() && n > 1 {
 			digest = "changed-after-routing"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{map[string]string{"name": "nomic-embed-text", "digest": digest}}})
@@ -47,6 +48,7 @@ func seedHybridIOFixture(t *testing.T, count int) (Config, *atomic.Int32, *atomi
 	if _, err := rebuildIndex(testCtx(t), cfg); err != nil {
 		t.Fatal(err)
 	}
+	indexed.Store(true)
 	probes.Store(0)
 	embeds.Store(0)
 	return cfg, &probes, &embeds

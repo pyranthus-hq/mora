@@ -26,10 +26,18 @@ read the [architecture documents](architecture/00-overview.md).
 Mora is beta software. Back up important data. Check cited source records
 before you act on an answer.
 
+To have Claude Code, Codex, or Cursor install and configure Mora interactively, start with the
+[copy setup prompt](../README.md#copy-setup-prompt) (which follows the
+[agent setup runbook](agent-setup.md)).
+
+The commands below install the latest stable release, **v0.17.2**. Each one
+downloads the installer from the `v0.17.2` tag and selects that version. Do not
+use the installer scripts on the `main` branch for a stable install: their
+default version can differ from the latest stable release.
+
 ### macOS: signed Mora.app
 
-The public Homebrew Cask is the shortest install path. The direct installer
-below is for people who do not use Homebrew. It downloads the release,
+The direct installer is the recommended path. It downloads the release,
 checks its checksum, Apple signature, notarization ticket, app identity,
 architecture, and version. It installs `~/Applications/Mora.app` and links the
 `mora` command to the app's executable. It does not clear quarantine or sign
@@ -37,12 +45,13 @@ the app again.
 
 ```bash
 (
-  set -e
-  mora_installer="$(mktemp -t mora-install)"
+  set -eu
+  mora_installer="$(mktemp "${TMPDIR:-/tmp}/mora-install.XXXXXX")"
   trap '/bin/rm -f "$mora_installer"' EXIT
-  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/main/install-app.sh
-  sh "$mora_installer"
+  curl -fsSLo "$mora_installer" https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install-app.sh
+  VERSION=0.17.2 sh "$mora_installer"
 )
+mora version
 ```
 
 The app is the Full Disk Access target for iMessage, WhatsApp, and Apple
@@ -52,7 +61,9 @@ Calendar. Install it before you grant that permission.
 
 The public [Homebrew Cask](homebrew.md#installation-and-updates) installs the
 signed app in `/Applications/Mora.app`. Run `brew tap pyranthus-hq/tap` and
-`brew install --cask pyranthus-hq/tap/mora`. Do not use the old raw-binary Cask.
+`brew install --cask pyranthus-hq/tap/mora`. The cask installs the version in
+the [public cask file](https://github.com/pyranthus-hq/homebrew-tap/blob/main/Casks/mora.rb),
+which can be older than v0.17.2. Run `mora version` to check. Do not use the old raw-binary Cask.
 Installation does not configure connectors or an update schedule. `auto_updates`
 is omitted because it cannot enable scheduling.
 
@@ -73,7 +84,7 @@ reads still work. Run `mora doctor` and a protected sync after every update.
 ### Linux and standalone compatibility
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.sh | VERSION=0.17.2 sh
 ```
 
 The script checks the release SHA-256 checksum. On macOS, new installs should
@@ -84,7 +95,7 @@ use `Mora.app` instead. The standalone file remains for old installs and Linux.
 Run this in PowerShell:
 
 ```powershell
-iwr https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1
+iwr https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1 -Version 0.17.2
 ```
 
 The installer checks the release checksum, installs `mora.exe` under
@@ -292,6 +303,12 @@ include `event_source`: `authored_write` for authored `created_at` placement,
 zero, and future authored times are excluded. Selection and ordering happen
 before the limit; ordinary filesystem documents are excluded.
 
+Event-window lists hide unconfirmed (`tentative`) agent notes, even with the
+opt-in. This holds for `mora list --event-since-hours` and for MCP
+`list_memory`. Mora removes them before it applies the limit, so drafts never
+crowd out confirmed notes. To see them, run `mora list` without
+`--event-since-hours`, or `mora confirm --list`.
+
 **Resync limitation:** imported agent-note mirrors are also authored. A
 filesystem resync that rematerializes them (including after a file mtime change)
 rewrites `created_at`, so old notes can re-enter this window in bulk. This flag
@@ -386,6 +403,19 @@ mora connect google --since-days 365
 Calendar uses a fixed window of about six months back and three months ahead.
 Refresh the accounts with `mora sync google`. Remove local Google tokens with
 `mora disconnect google`. That command does not delete Gmail or Calendar data.
+
+`mora sync google --json` includes `gmail_runs` when Gmail run measurements are
+available, one entry per source instance. The matching ingest operation receipt
+also records them when possible. Counts for history, thread list, and thread get
+are request attempts, including retries; each source run uses a fresh fetcher.
+`delta_class` is `initial_backfill`, `expired_history`, `empty_delta`,
+`label_churn`, or `new_threads`. Despite its name, `new_threads` means a typed
+message addition affected a thread; it does not establish that a thread was
+created. Typed additions take precedence over other history. Deletion-only,
+label-and-deletion, ambiguous untyped, and incomplete history are unclassified
+and use an empty string. Missing run data is absent, not a zero-count run. If
+the optional operation receipt metrics cannot be saved, Mora warns; the sync
+outcome and freshness still reflect the connector result.
 
 On WSL, Mora may print the OAuth URL instead of opening it. Open the URL in the
 Windows browser. Keep the command running while the browser returns to the
@@ -629,14 +659,23 @@ mora config mcp-write-policy readonly
   add them to the vault before approval. It refuses deletes.
 - `readonly` refuses writes and deletes.
 
+On a successful MCP `write_memory`, `memory.path` is a vault-relative,
+slash-delimited receipt path (for example, `memories/global/mem_x.md`), never an
+absolute machine path. It cannot escape the vault. Use `memory.id` with
+`read_memory` to retrieve the record; do not treat the receipt path as an
+arbitrary filesystem path.
+
 An explicit policy is never changed. v0.15.3 resolved an unset policy to
 `propose`. v0.15.2 and earlier resolved it to `open`. Writes still queued from
-v0.15.3 stay queued: `mora doctor` prints how many are pending, and
-`mora mcp proposals approve <id>` publishes one.
+v0.15.3 stay queued: `mora doctor` prints how many are pending. CLI approval
+currently fails closed with `ERR_OWNER_VERIFICATION_UNAVAILABLE`, so those
+proposals remain pending.
 
-A tentative memory shows in search, read, list and context with a
-`"trust":"tentative"` label. This holds for every type and scope. It does not
-reach the prompt-recall hook, the digest, commitments, open loops, think,
+A tentative memory shows in search, read, plain `mora list` and context with a
+`"trust":"tentative"` label. This holds for every type and scope. Event-window
+lists (`mora list --event-since-hours`, even with `--include-authored-writes`)
+hide it, and MCP `list_memory` hides it with or without an event window. It
+does not reach the prompt-recall hook, the digest, commitments, open loops, think,
 entities or `mora share`. The session-start project brief is different: a
 tentative `decision` in a bound project's scope can still appear there, under
 `Notes, not instructions`, as a note you have not confirmed.
@@ -644,16 +683,20 @@ tentative `decision` in a bound project's scope can still appear there, under
 A tentative note is a vault file. `mora sync git` uploads vault files to your
 own git remote, tentative notes included, and the tag travels with the file.
 `mora backup` also archives them. `mora share` leaves tentative notes out.
-Run `mora confirm --list` before you sync if you want to review first. List them and keep one like this:
+Run `mora confirm --list` before you sync if you want to review first. Listing
+works today:
 
 ```bash
-mora confirm --list            # tentative memories
-mora confirm <memory-id>       # remove the tag; the memory becomes normal
+mora confirm --list            # list tentative memories
+mora confirm <memory-id>       # currently refused (see below)
 ```
 
-`mora confirm` has no MCP tool, and it logs a `confirm` line. Both commands
-accept `--json`. Plain `mora confirm` never makes a note owner-confirmed. To do
-that, use `mora confirm <id> --mine` (see owner-confirmed below).
+Confirming a note needs a trusted native owner verifier, and none is installed
+in this release. `mora confirm <memory-id>` therefore exits with
+`ERR_OWNER_VERIFICATION_UNAVAILABLE`, changes nothing, and the note stays
+tentative. `mora confirm` has no MCP tool. Both forms accept `--json`. Plain
+`mora confirm` never makes a note owner-confirmed; `mora confirm <id> --mine`
+(see owner-confirmed below) is refused the same way today.
 
 To see every agent note that waits for you, saved or held, and to keep or
 reject each one in a single pass:
@@ -661,13 +704,22 @@ reject each one in a single pass:
 ```bash
 mora review --list [--json]    # one row per note: id, saved|held, scope, type, title
 mora review                    # walk the notes: [k]eep [r]eject [s]kip [q]uit
+mora review --show saved ID --json  # read-only bounded desktop preview
+mora review --show held ID --json   # read-only bounded desktop preview
 ```
 
-`mora review` needs your own terminal. It refuses when stdin is not a terminal
-or an agent session variable is set. Keep and reject do what `mora confirm` or
-`mora mcp proposals approve` (keep), and `mora undo` or
-`mora mcp proposals reject` (reject), do. If a note changes after it is shown,
-the walk does not act on it and shows it again.
+`mora review --show` is a read-only inspection seam for a native desktop shell.
+It requires `--json` and returns the bounded, redacted preview plus
+`canonical_revision` and `display_digest`. Both digests identify what was read;
+neither authorizes a Keep or Discard decision. The command accepts only pending
+`saved` and `held` IDs, does not prompt, and makes no vault, state, index, or
+proposal-queue changes.
+
+`mora review --list` and `--show` are read-only. Keep and reject require a
+verified owner action bound to the shown revision and digest. No production
+owner verifier is installed yet, so the interactive decision path returns
+`ERR_OWNER_VERIFICATION_UNAVAILABLE`; a terminal, typed response, or cleared
+agent marker is not authority proof.
 
 While agent notes wait for review, Mora says so: the `write_memory` result
 (`review_notice`), `mora brief`, the MCP brief, the session-start hook and
@@ -686,7 +738,10 @@ of those fields (`OwnerConfirmedFields` and `OwnerConfirmedDigest` in
 exact text in their own terminal. Agents are told to treat such a note as your
 own words. The keep logs an `owner-confirm` line.
 
-Three actions set this status, each only in your own terminal:
+These actions need a trusted native owner verifier. None is installed in this
+release, so their mutating path fails closed with
+`ERR_OWNER_VERIFICATION_UNAVAILABLE`; a terminal, typed response, or cleared
+agent marker is not authority:
 
 ```bash
 mora review                       # the keep action
@@ -735,8 +790,9 @@ and types `y` passes, and a program that can write vault files can write the tag
 itself.
 
 The hold filter is coarse. It does not stop a false claim written in plain
-words. An agent with a shell can run `mora confirm` or
-`mora mcp proposals approve`, so tentative is a review aid, not a sandbox.
+words. An agent with a shell can invoke `mora confirm` or `mora mcp proposals
+approve`, but those owner actions currently fail closed without a trusted
+verifier. Tentative is a review aid, not a sandbox.
 
 Every agent write that reaches the vault (MCP stdio, the loopback HTTP
 `/call` route, companion captures, and approved proposals) appends one line to
@@ -750,17 +806,21 @@ mora undo --force <memory-id>  # any memory
 ```
 
 `mora undo` uses the same delete path as `mora delete`, updates the index, and
-appends an `undo` line to the log. It refuses a memory an agent did not write
-unless you pass `--force`.
+appends an `undo` line to the log. Both destructive CLI routes require an
+explicit `mcp_write_policy=open`; tentative, propose, and readonly refuse
+before mutation, and `--force` does not bypass that policy.
 
-Review staged writes locally:
+Inspect staged writes locally:
 
 ```bash
 mora mcp proposals list
 mora mcp proposals show <proposal-id>
-mora mcp proposals approve <proposal-id>
-mora mcp proposals reject <proposal-id>
 ```
+
+CLI `mora mcp proposals approve <proposal-id>` and `reject <proposal-id>`
+require a trusted owner verifier. No production verifier is installed yet, so
+both return `ERR_OWNER_VERIFICATION_UNAVAILABLE` and pending proposals remain
+pending.
 
 `mora mcp proposals show <proposal-id> [--json]` is a local, read-only inspection.
 Both forms print an indented `mora.mcp.proposals` v1 JSON receipt with an
@@ -860,21 +920,31 @@ cannot start a process on yours. `mora mcp serve-http` serves the same tools
 over Streamable HTTP, with one profile for each token:
 
 ```bash
-mora mcp serve-http --port 7780 --allow-host <your-machine>.<tailnet>.ts.net
+mora mcp serve-http --port 7780 --allow-host <your-machine>.<tailnet>.ts.net:8443
 ```
 
 - The server binds only to `127.0.0.1`. To reach it from the internet, run a
   tunnel that you control. `mora remote expose` prints the Tailscale Funnel and
   Cloudflare tunnel commands (and the matching `mora mcp serve-http --allow-host`
-  line) and executes none of them. Mora never opens a public port itself.
+  line for each tunnel) and executes none of them. Mora never opens a public
+  port itself.
+- The printed Funnel uses public port 8443, so agents connect to
+  `https://<your-machine>.<tailnet>.ts.net:8443/mcp`. Port 443 stays free for
+  `mora companion expose`. A Funnel on the same port replaces the phone
+  companion. Use `--funnel-port` to choose another Funnel port (443, 8443 or
+  10000).
+- A Cloudflare quick tunnel gets a new `*.trycloudflare.com` name each time it
+  starts. Start the tunnel first, then start the server with that name in
+  `--allow-host`.
 - Each request needs `Authorization: Bearer <token>`. The token selects exactly
   one profile, and no request argument can widen that profile.
 - The server does not start when no profile is active.
 - It answers `POST /mcp` with plain JSON. It has no SSE stream (`GET` returns
   405), accepts no batches, and refuses any request that has an `Origin` header,
   because its callers are servers, not browsers.
-- `--allow-host` names the public host names that your tunnel forwards. Other
-  `Host` headers get 403.
+- `--allow-host` names the public host names that your tunnel forwards. Include
+  the port unless it is 443. Other `Host` headers get 403. Give a host name, not
+  a URL: the server refuses to start with a value that can never match.
 - The `initialize` reply tells the agent which scopes it can read, so that it
   reads an empty result as "nothing matched here", not "nothing exists".
 
@@ -976,6 +1046,10 @@ brief" and "Which notes appear on their own" below); search and save do not.
 
 ### Project friction and recovery
 
+**Development builds only.** The `mora friction` commands were added after the
+v0.17.2 release. The v0.17.2 binary reports `unknown command "friction"`. Run
+`mora capabilities --json` to list the commands in your installed version.
+
 Run friction commands from a bound project. In an unbound folder, pass
 `--scope project:name` before the query or JSON input. A bound folder always
 uses its own scope. Commands return JSON.
@@ -1007,8 +1081,8 @@ original Drona ID as `source_id`. Omit `report_id` on imported recoveries.
 Keep credentials, private client material, and raw traces on the source host.
 
 Run `mora friction import < packet.json` to stage the packet. Inspect each
-pending ID with `mora mcp proposals show ID` and approve reviewed proposals
-with `mora mcp proposals approve ID ...`, with the report first. Replaying
+pending ID with `mora mcp proposals show ID`. CLI approval currently fails
+closed as described above, so imported proposals remain pending. Replaying
 the packet reuses matching pending proposals or saved records. A later packet
 can include additional recoveries for the same report. Conflicting content
 for an existing source ID is refused.
@@ -1017,7 +1091,8 @@ for an existing source ID is refused.
 
 When an agent session starts in a bound folder, the global `SessionStart` hook
 writes that project's owner rules instead of the daily mail and calendar brief.
-In a folder with no binding, nothing changes. See it yourself:
+In a folder with no binding, SessionStart stays quiet by default. See the
+project brief yourself:
 
 ```bash
 mora brief --project            # the bound folder, or DIR if you pass one
@@ -1054,7 +1129,8 @@ The session-start hook never falls back to the daily brief for a project folder
 it cannot serve. When `projects.json` exists but cannot be read, it writes one
 line telling you to run `mora project list`. When the folder is bound but the
 brief cannot be built, it writes one line telling you to run `mora doctor`. With
-no `projects.json`, or no binding for the folder, the daily brief is unchanged.
+no `projects.json` or no binding for the folder, SessionStart emits no context
+by default.
 
 ### Use Mora in one project
 
@@ -1202,17 +1278,28 @@ a `wsl.exe` command into that Windows file.
 
 The installer adds three commands to `~/.claude/settings.json`:
 
-- `SessionStart` adds the current brief when a session begins. In a bound
-  folder it adds that project's brief.
+- `SessionStart` adds the project brief when a session begins in a bound folder.
 - `UserPromptSubmit` adds up to three short related memories for a prompt.
 - `SessionEnd` keeps your last requests of the session in a bound folder (see
   "Handoff of the last session"). It writes nothing to the session.
 
 In the global install, `SessionStart` and `SessionEnd` check the folder Claude
-runs in: a bound folder gets its project brief and its handoff, any other
-folder gets the daily brief and no handoff. `UserPromptSubmit` recall follows the
-folder too (see "Which notes appear on their own"). Run `mora hook install` again to add a missing one; it never adds a
-second copy.
+runs in. A bound folder gets its project brief and handoff. An unbound
+folder gets no startup context or handoff by default, including on upgrades
+from older configs. To opt in to the daily brief at the start of unbound
+sessions, set this in your Mora `config.toml` (normally
+`~/.config/mora/config.toml`):
+
+```toml
+hook_unbound_brief = true
+```
+
+This allows the unbound daily brief, which can include personal mail and
+calendar summaries, to appear in the agent's context. Remove the setting
+or set it to `false` to restore the quiet default. Project-only hooks with
+`--project-dir` never fall back to the daily brief. `UserPromptSubmit` recall
+follows the folder (see "Which notes appear on their own"). Run
+`mora hook install` again to add a missing hook. It never adds a second copy.
 
 Mora keeps other valid settings and hooks. It refuses to change an unreadable
 or invalid JSON settings file. Remove only Mora's managed hooks with:
@@ -1288,7 +1375,7 @@ the brief at session start. Both follow the folder the session runs in:
 | --- | --- |
 | In a folder bound to `project:X` | `project:X` and `global` |
 | In a folder bound with `--owner-only` | `project:X`, `global` and `personal` in recall. The project brief never shows `personal` notes. |
-| In a folder with no binding | every scope except `project:*` (so `global`, `personal` and any other) |
+| In a folder with no binding | Recall searches every scope except `project:*`. SessionStart stays quiet unless `hook_unbound_brief` is enabled. |
 
 The binding of the folder the hook runs in decides, and the deepest binding wins:
 an owner-only parent gives no `personal` notes inside a nested binding that is not
@@ -1303,15 +1390,16 @@ of recall, as before.
 In a folder with a binding, the health banner is replaced by one fixed line,
 `Mora: memory health needs attention. Run "mora doctor".`, shown only when the
 detailed banner would not be empty, so a source error of another project cannot
-leak. Folders without a binding keep the detailed banner.
+leak. In unbound folders, prompt recall and an opted-in daily brief keep the
+detailed banner.
 
 The scope limit is applied inside every search arm before ranking, so a note of
 another project is never fetched and cannot push a matching note out of the
-result. At session start in a folder with no binding, the daily brief leaves out
-every record whose scope starts with `project:`, whatever its origin (authored
-notes, mail, messages, calendar). Records in other scopes are unchanged. That
-brief is built fresh each time, because the saved daily brief can hold project
-records. `mora brief` typed in your own terminal is unchanged.
+result. If you opt in to the daily brief for unbound sessions, that brief
+excludes every record whose scope starts with `project:`, including authored
+notes, mail, messages and calendar records. Mora builds it fresh each time
+because the saved daily brief can hold project records. You can still run
+`mora brief` from your terminal.
 
 A deliberate search is not limited by any of this: `mora search`, `search_memory`
 and `context_memory` still find other projects' notes.
@@ -1627,8 +1715,9 @@ note: it carries the `mora-tentative` tag like an MCP write under the default
 policy, appears in `mora review`, stays out of the prompt-recall hook (a
 decision can still show in the project brief as an unconfirmed note), and
 prints one stderr line saying so. An agent session cannot clear the tag: `mora
-confirm <id>` and `mora mcp proposals approve` refuse there, and the owner runs
-them from their own terminal. It does not run the hold checks an MCP write gets (credential-like or
+confirm <id>` and `mora mcp proposals approve` refuse there. These owner actions
+also currently fail closed outside an agent session because no production owner
+verifier is installed. It does not run the hold checks an MCP write gets (credential-like or
 hidden text), and piped stdin alone does not count as an agent session.
 
 Add `--mine` to save the note as your own statement, owner-confirmed. It needs
@@ -1860,8 +1949,11 @@ decision log lives under `entries`, and is `[]` when there is no history.
 
 ### Delete or forget
 
-`mora delete <id> --yes` removes one local memory. A connector can create it
-again on the next sync. Use `forget` for a lasting local block:
+`mora delete <id> --yes` removes one local memory only with explicit
+`mcp_write_policy=open`. A connector can create it again on the next sync.
+`forget --yes` changes durable governance and likewise needs a trusted owner
+verifier; list and `--dry-run` stay read-only. Use `forget` for a lasting local
+block:
 
 ```bash
 mora forget --chat imessage_chat/<guid> --dry-run
@@ -2018,12 +2110,20 @@ The updater verifies the bundle identity before applying an update.
 The policy and cached status are local. Check receipts live under Mora's state
 directory and contain versions, timestamps, and typed outcome codes only—not
 GitHub tokens, private paths, source content, or raw error text. A failed check
-keeps the last known available version. Update notifications are restrained to
-one per version every 72 hours, and a notification failure leaves the cached
-warning visible.
+keeps the last known available version. On macOS, update notifications are
+restrained to one per version every 72 hours, and a notification failure leaves
+the cached warning visible.
 
-`mora schedule install update-daily` installs the daily policy check (including
-LaunchServices routing on macOS). `notify` remains check plus notification and
+`mora schedule install update-daily` installs the daily policy check on macOS
+(including LaunchServices routing) and Windows; on Linux it only prints the
+crontab line for you to add. It runs at 04:00, not at install or login.
+`notify` checks and records a waiting update, posts a notice only on macOS, and
+does not install the update. Update notices work only on macOS today. On Windows
+or Linux, run `mora upgrade --status` after a check has run. It prints the saved
+result of the last check and does not check again, so an `update available` line
+can name a release that you installed after that check. On Linux, the daily
+check runs only after you add the printed crontab line (or your own systemd user
+timer). If no check has run, the command shows `last check: never`.
 `off` returns before any network, notification, receipt, or lease write. `auto`
 can apply only when the running executable resolves inside `Mora.app`, the
 installed bundle passes its exact version/architecture/Developer ID/notarization
