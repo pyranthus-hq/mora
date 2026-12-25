@@ -81,6 +81,20 @@ var (
 // filepath.Dir(path), so the rename never crosses a filesystem and EXDEV is
 // not a risk.
 func WriteDurable(path string, body []byte, mode os.FileMode) error {
+	if err := WriteSynced(path, body, mode); err != nil {
+		return err
+	}
+	// Parent-directory sync so the renamed directory entry is itself durable
+	// before this call returns (and thus before any caller-visible publish
+	// begins).
+	return SyncDirFn(filepath.Dir(path))
+}
+
+// WriteSynced is WriteDurable without the final directory sync: the bytes are on
+// stable storage, the name is not yet. A caller that writes many files into one
+// directory must call SyncDir on it once after the last file, and must not let
+// anything depend on the files before that.
+func WriteSynced(path string, body []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -108,13 +122,7 @@ func WriteDurable(path string, body []byte, mode os.FileMode) error {
 	if err := os.Chmod(tmp, mode); err != nil {
 		return err
 	}
-	if err := RenameReplaceWithRetry(tmp, path); err != nil {
-		return err
-	}
-	// Parent-directory sync so the renamed directory entry is itself durable
-	// before this call returns (and thus before any caller-visible publish
-	// begins).
-	return SyncDirFn(dir)
+	return RenameReplaceWithRetry(tmp, path)
 }
 
 // AppendFile appends line to the file at path, creating the parent directory

@@ -15,6 +15,7 @@ package mora
 // (read ↔ corpus_digest, search ↔ index_digest), recomputed on every serve.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/pyranthus-hq/mora/internal/atomicio"
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	sharingpkg "github.com/pyranthus-hq/mora/internal/sharing"
 )
 
@@ -225,6 +227,10 @@ func writeShareIndexRows(ctx context.Context, tx *sql.Tx, mems []Memory) error {
 	return nil
 }
 
+// shareCorpusBatch is how many corpus files pass the storage check together,
+// just before they are written.
+const shareCorpusBatch = 64
+
 // testHookPostFirstGenCorpusWrite fires (tests only) right after the FIRST
 // corpus file of a new generation lands durably — the deterministic seam T2 uses
 // to SIGKILL a subprocess after attempt.json is written and the first corpus
@@ -242,6 +248,27 @@ var testHookPreCommitClaim func()
 // seam.
 var shareCommitSyncDirFn = atomicio.SyncDir
 
+// linkFrozenFile gives dst the published file src when src holds exactly body.
+// Published files never change in place, so two generations can share one. The
+// check reads dst, after the link, so it covers the very file that is kept. On
+// any doubt, or where the file system has no links, it leaves no dst and
+// reports false, and the caller writes the file.
+func linkFrozenFile(src, dst string, body []byte) bool {
+	// A link call may follow a symlink and share a file outside the corpus.
+	was, err := os.Lstat(src)
+	if err != nil || !was.Mode().IsRegular() || os.Link(src, dst) != nil {
+		return false
+	}
+	info, err := os.Lstat(dst)
+	if err == nil && os.SameFile(was, info) && info.Mode().Perm()&0o022 == 0 && info.Size() == int64(len(body)) {
+		if got, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(got, body) {
+			return true
+		}
+	}
+	_ = os.Remove(dst)
+	return false
+}
+
 // buildShareGenerationFromEntries writes a new immutable generation (durable
 // corpus → index → atomicio.SyncDir(gen) → atomicio.SyncDir(gens)) from an already-decrypted,
 // validated entry set and returns the frozen digests. It never touches a
@@ -255,7 +282,7 @@ func buildShareGenerationFromEntries(ctx context.Context, cfg Config, name, gen 
 	if err != nil {
 		return "", "", err
 	}
-	return buildShareGenerationBounded(ctx, cfg, name, gen, entries, storage, ledger)
+	return buildShareGenerationBounded(ctx, cfg, name, gen, "", entries, storage, ledger)
 }
 
 // buildShareGenerationBounded builds under one storage decision. The product is
@@ -263,7 +290,10 @@ func buildShareGenerationFromEntries(ctx context.Context, cfg Config, name, gen 
 // cap are then checked against the ledger's running count, not a fresh walk.
 // The closing checkCurrent walks again, so bytes anyone else wrote during the
 // build still refuse the generation before a commit can make it visible.
-func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen string, entries []shareBlobEntry, storage *shareStorageAdmission, ledger *sharingpkg.StorageLedger) (corpusDigest, indexDigest string, err error) {
+//
+// parentCorpus is the frozen corpus of the published generation this one
+// replaces, or "". A note with the same bytes there is linked, not written again.
+func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen, parentCorpus string, entries []shareBlobEntry, storage *shareStorageAdmission, ledger *sharingpkg.StorageLedger) (corpusDigest, indexDigest string, err error) {
 	corpusDir := shareGenCorpusDir(cfg, name, gen)
 	if err := os.MkdirAll(corpusDir, 0o700); err != nil {
 		return "", "", err
@@ -271,24 +301,48 @@ func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen stri
 	// Deterministic order so the "first corpus file" seam (T2) is stable.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].mem.ID < entries[j].mem.ID })
 	mems := make([]Memory, len(entries))
+	corpusFile := func(i int) string { return filepath.Join(corpusDir, entries[i].mem.ID+".md") }
 	for i := range entries {
-		dst := filepath.Join(corpusDir, entries[i].mem.ID+".md")
-		if ledger != nil {
-			if aerr := ledger.Admit(int64(len(entries[i].body))); aerr != nil {
-				return "", "", aerr
-			}
-		}
-		if werr := atomicio.WriteDurable(dst, entries[i].body, 0o644); werr != nil {
-			return "", "", werr
-		}
 		mems[i] = entries[i].mem
 		// The index stores the corpus path relative to the generation, so two
 		// builds of one corpus produce one index digest. A serve rebuilds the
 		// absolute path from the generation it resolved (searchShareIndex).
 		mems[i].Path = shareIndexRelPath(mems[i].ID)
-		if i == 0 && testHookPostFirstGenCorpusWrite != nil {
+	}
+	// Every file reaches stable storage before the commit link names this
+	// generation. A linked file did so when its own generation was published.
+	// The others are each synced, side by side, because a sync mostly waits for
+	// the disk. The corpus directory is synced once, after the last file.
+	for start := 0; start < len(entries); {
+		batch := entries[start:min(start+shareCorpusBatch, len(entries))]
+		if start == 0 {
+			batch = batch[:1] // alone, for the seam below
+		}
+		if ledger != nil {
+			for _, e := range batch {
+				if aerr := ledger.Admit(int64(len(e.body))); aerr != nil {
+					return "", "", aerr
+				}
+			}
+		}
+		errs := make([]error, len(batch))
+		genericutil.ParallelEach(len(batch), func(i int) {
+			dst := corpusFile(start + i)
+			if parentCorpus != "" && linkFrozenFile(filepath.Join(parentCorpus, filepath.Base(dst)), dst, batch[i].body) {
+				return
+			}
+			errs[i] = atomicio.WriteSynced(dst, batch[i].body, 0o644)
+		})
+		if werr := errors.Join(errs...); werr != nil {
+			return "", "", werr
+		}
+		if start == 0 && testHookPostFirstGenCorpusWrite != nil {
 			testHookPostFirstGenCorpusWrite()
 		}
+		start += len(batch)
+	}
+	if err := atomicio.SyncDir(corpusDir); err != nil {
+		return "", "", err
 	}
 	indexPath := shareGenIndexPath(cfg, name, gen)
 	indexCtx := ctx

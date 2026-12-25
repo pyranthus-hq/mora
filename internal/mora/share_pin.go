@@ -291,7 +291,11 @@ func buildAndCommitGeneration(ctx context.Context, cfg Config, sub shareSubscrip
 	}
 
 	gen := "gen-" + runID
-	corpusDigest, indexDigest, err := buildShareGenerationBounded(ctx, cfg, sub.Name, gen, entries, storage, ledger)
+	parentCorpus := ""
+	if head, ok, herr := resolvePublishedCommit(cfg, sub.Name); herr == nil && ok {
+		parentCorpus = shareGenCorpusDir(cfg, sub.Name, head.Gen)
+	}
+	corpusDigest, indexDigest, err := buildShareGenerationBounded(ctx, cfg, sub.Name, gen, parentCorpus, entries, storage, ledger)
 	if err != nil {
 		return 0, shareImportStats{}, err
 	}
