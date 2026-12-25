@@ -17,7 +17,7 @@ import (
 // AC-005.2: independently named synthetic skill on the same freshly built binary.
 func TestHoneReadback744Outcomes(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "mora")
-	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	honeInstallMora(t, bin)
 	for _, tc := range []struct {
 		name, script string
 		code         int
@@ -60,7 +60,7 @@ func TestHoneReadback744Outcomes(t *testing.T) {
 // AC-001.3 AC-001.5 AC-003.5 AC-004.2 AC-005.4 AC-005.8
 func TestHoneReadback744GenuineArchive(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "mora")
-	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	honeInstallMora(t, bin)
 	source := "testdata/hone/readback-744"
 	var pins struct{ Files map[string]string }
 	b, err := os.ReadFile(filepath.Join(source, "SOURCE-MANIFEST.json"))
@@ -368,7 +368,7 @@ func honeReadbackLegacy744Case(t *testing.T, verdict, mutation, diagnostic strin
 	before := honeSnapshot(t, state)
 	var out bytes.Buffer
 	bin := filepath.Join(t.TempDir(), "mora")
-	honeCmd(t, "../..", "go", "build", "-o", bin, "./cmd/mora")
+	honeInstallMora(t, bin)
 	command := exec.Command(bin, "hone", "show", "legacy", "--state-dir", state, "--json")
 	command.Env = append(os.Environ(), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir())
 	output, err := command.CombinedOutput()
