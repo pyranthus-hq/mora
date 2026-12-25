@@ -184,6 +184,14 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
+      - name: Put the Go caches on the runner's local disk
+        # setup-go restores GOCACHE and GOMODCACHE to C:, the runner's slow
+        # OS disk. D: is the VM's local disk. Pointing both at D: before
+        # setup-go makes it restore and save the same cache there instead.
+        shell: bash
+        run: |
+          echo "GOCACHE=D:\\gocache\\build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=D:\\gocache\\mod" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Native Windows review build and self-test
         shell: powershell
@@ -224,6 +232,14 @@ jobs:
       matrix:
         shard: [run, skip, rest]
     steps:
+      - name: Put the Go caches on the runner's local disk
+        # setup-go restores GOCACHE and GOMODCACHE to C:, the runner's slow
+        # OS disk. D: is the VM's local disk. Pointing both at D: before
+        # setup-go makes it restore and save the same cache there instead.
+        shell: bash
+        run: |
+          echo "GOCACHE=D:\\gocache\\build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=D:\\gocache\\mod" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
