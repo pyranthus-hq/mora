@@ -137,6 +137,9 @@ jobs:
   # --exclusive tests assert that a fixed SQLite busy_timeout absorbs every
   # collision; they assume a machine of their own (as under `go test`), so they
   # run alone, one at a time, after the parallel phase.
+  # TestConnectIMessagePreservesSourceDeadline uses a 30 ms deadline and fails
+  # under CPU load on main too (19 of 200 runs with -race -cpu 1), so it also
+  # runs alone until its timing is fixed.
   # `rest` is every other package (`go test` already runs packages in
   # parallel); its guard fails if the shards stop covering `go list ./...`.
   # No `needs:`: these start with everything else. Every job is still required,
@@ -170,7 +173,7 @@ jobs:
             python3 scripts/ci/gotest_shard.py --pkg ./internal/mora \
               --shard "$SHARD" --shards 2 --timeout 20m \
               --build-flag=-race --build-flag=-covermode=atomic \
-              --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy)' \
+              --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline)' \
               --seed scripts/ci/test-timings/linux-race.tsv \
               --record "test-timings/linux-race-$SHARD.tsv"
             exit
@@ -261,7 +264,7 @@ jobs:
           # relative test cost is what balances, and it carries across.
           python scripts/ci/gotest_shard.py --pkg ./internal/mora \
             --shard "$SHARD" --shards 2 --timeout 20m \
-            --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy)' \
+            --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline)' \
             --seed scripts/ci/test-timings/windows.tsv \
             --seed scripts/ci/test-timings/linux-race.tsv \
             --record "test-timings/windows-$SHARD.tsv"
