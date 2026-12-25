@@ -143,18 +143,35 @@ jobs:
   # TestCompanionServeBindsAndAnswersOneRequest and TestServeHTTPSurfaceHonorsVaultEnv
   # each free a loopback port and then bind it; in parallel processes one can
   # take the other's port. They run alone until the tests bind port 0 directly.
+  # TestRemoveLeaseFileGuardedSingleAttemptOffWindows (100 ms), TestHk_PreToolBudgetSlowLoad
+  # and TestReviewNoticeDroppedFastOnLockedIndex (1 s) time real file and SQLite
+  # work, which parallel processes slow down, so they run alone too.
   # `rest` is every other package (`go test` already runs packages in
   # parallel); its guard fails if the shards stop covering `go list ./...`.
-  # No `needs:`: these start with everything else. Every job is still required,
-  # so a broken exam ground truth (the `test` job) still blocks the merge.
+  # No `needs:`: these start with everything else. main has no required checks
+  # today, so a red `test` job (the exam ground truth) no longer stops these
+  # shards from running; it still shows red on the PR.
+  # The first step checks the matrix: its values must be exactly "0".."SHARDS-1"
+  # plus `rest`, so no shard of internal/mora can be dropped by a matrix edit.
   test-race:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         shard: ["0", "1", rest]
+    env:
+      SHARDS: 2
     steps:
       - uses: actions/checkout@v4
+      - name: Check the shard matrix
+        # The matrix must be "0".."SHARDS-1" in order, then `rest`. Each job
+        # checks its own place, so a missing, extra or repeated shard fails.
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+        run: bash scripts/ci/check-shard-matrix.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -174,16 +191,16 @@ jobs:
           mora=github.com/pyranthus-hq/mora/internal/mora
           if [ "$SHARD" != rest ]; then
             python3 scripts/ci/gotest_shard.py --pkg ./internal/mora \
-              --shard "$SHARD" --shards 2 --timeout 20m \
+              --shard "$SHARD" --shards "$SHARDS" --timeout 20m \
               --build-flag=-race --build-flag=-covermode=atomic \
-              --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline|TestCompanionServeBindsAndAnswersOneRequest|TestServeHTTPSurfaceHonorsVaultEnv)' \
+              --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline|TestCompanionServeBindsAndAnswersOneRequest|TestServeHTTPSurfaceHonorsVaultEnv|TestRemoveLeaseFileGuardedSingleAttemptOffWindows|TestHk_PreToolBudgetSlowLoad|TestReviewNoticeDroppedFastOnLockedIndex)' \
               --seed scripts/ci/test-timings/linux-race.tsv \
               --record "test-timings/linux-race-$SHARD.tsv"
             exit
           fi
           all=$(go list ./...)
           mapfile -t rest < <(printf '%s\n' "$all" | grep -vx "$mora")
-          # Guard: internal/mora (run + skip) plus rest must be exactly `go list ./...`.
+          # Guard: internal/mora (its shards) plus rest must be exactly `go list ./...`.
           if [ "$(printf '%s\n' "$mora" "${rest[@]}" | sort)" != "$(printf '%s\n' "$all" | sort)" ]; then
             echo "::error::CI test shards do not cover exactly 'go list ./...'"; exit 1
           fi
@@ -248,8 +265,19 @@ jobs:
       fail-fast: false
       matrix:
         shard: ["0", "1", rest]
+    env:
+      SHARDS: 2
     steps:
       - uses: actions/checkout@v4
+      - name: Check the shard matrix
+        # The matrix must be "0".."SHARDS-1" in order, then `rest`. Each job
+        # checks its own place, so a missing, extra or repeated shard fails.
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+        run: bash scripts/ci/check-shard-matrix.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -266,8 +294,8 @@ jobs:
           # Falls back to the Linux weights until Windows times are committed;
           # relative test cost is what balances, and it carries across.
           python scripts/ci/gotest_shard.py --pkg ./internal/mora \
-            --shard "$SHARD" --shards 2 --timeout 20m \
-            --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline|TestCompanionServeBindsAndAnswersOneRequest|TestServeHTTPSurfaceHonorsVaultEnv)' \
+            --shard "$SHARD" --shards "$SHARDS" --timeout 20m \
+            --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy|TestConnectIMessagePreservesSourceDeadline|TestCompanionServeBindsAndAnswersOneRequest|TestServeHTTPSurfaceHonorsVaultEnv|TestRemoveLeaseFileGuardedSingleAttemptOffWindows|TestHk_PreToolBudgetSlowLoad|TestReviewNoticeDroppedFastOnLockedIndex)' \
             --seed scripts/ci/test-timings/windows.tsv \
             --seed scripts/ci/test-timings/linux-race.tsv \
             --record "test-timings/windows-$SHARD.tsv"
@@ -287,7 +315,7 @@ jobs:
           $all = @(go list ./...)
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $rest = @($all | Where-Object { $_ -ne $mora })
-          # Guard: internal/mora (run + skip) plus rest must be exactly `go list ./...`.
+          # Guard: internal/mora (its shards) plus rest must be exactly `go list ./...`.
           if ($all.Count -ne $rest.Count + 1) {
             Write-Output "::error::CI test shards do not cover exactly 'go list ./...'"; exit 1
           }

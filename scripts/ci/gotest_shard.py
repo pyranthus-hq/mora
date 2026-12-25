@@ -107,6 +107,11 @@ def go_duration_seconds(s: str) -> float:
     return sum(float(n) * scale[u] for n, u in parts)
 
 
+# What this script started, so an interrupt or an error can clean it up.
+LIVE: set[subprocess.Popen] = set()
+WORKDIRS: list[Path] = []
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     """Stop one worker: test2json and the test binary it started, nothing else."""
     if os.name == "nt":
@@ -149,6 +154,7 @@ class Worker(threading.Thread):
         proc = subprocess.Popen(cmd, cwd=self.pkg_dir, env=self.env, text=True,
                                 encoding="utf-8", errors="replace",
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **group)
+        LIVE.add(proc)
 
         def expire():
             self.timed_out = True
@@ -177,6 +183,7 @@ class Worker(threading.Thread):
                 self.results[test] = action
                 self.elapsed[test] = float(ev.get("Elapsed", 0.0))
         self.rc = proc.wait()
+        LIVE.discard(proc)
         if watchdog:
             watchdog.cancel()
         self.wall = time.monotonic() - start
@@ -213,6 +220,7 @@ def main() -> int:
     limit_s = timeout_s + go_duration_seconds(a.grace) if timeout_s else 0.0
     pkg_dir = Path(a.pkg).resolve()
     work = Path(tempfile.mkdtemp(prefix="gotest-shard-"))
+    WORKDIRS.append(work)
     exe = ".exe" if os.name == "nt" else ""
     binary = work / f"pkg.test{exe}"
 
@@ -324,6 +332,8 @@ def main() -> int:
         log(f"\n::error::worker {w.idx} was still running {limit_s:.0f}s after it started "
             f"(--timeout {a.timeout} + --grace {a.grace}); its test binary never finished, "
             f"for example a hang before the tests start. Stopped that worker only.")
+        unfinished = [n for n in w.names if n not in w.results]
+        log(f"worker {w.idx} left {len(unfinished)} test(s) unfinished: {' '.join(unfinished[:50])}")
         sys.stdout.write("".join(w.stray[-200:]))
     for w in bad_exit:
         # Exit status without a failing test: panic, timeout, or a race report
@@ -361,7 +371,6 @@ def main() -> int:
             for n in sorted(elapsed):
                 f.write(f"{n}\t{elapsed[n]:.3f}\n")
 
-    shutil.rmtree(work, ignore_errors=True)
     rc = 0
     if failed:
         log(f"::error::{len(failed)} test(s) failed: {' '.join(failed)}")
@@ -378,5 +387,23 @@ def main() -> int:
     return rc
 
 
+def _interrupted(signum, frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    # A cancelled CI job sends SIGINT or SIGTERM. Either way, stop only the
+    # workers this script started and remove its temp folder.
+    signal.signal(signal.SIGTERM, _interrupted)
+    signal.signal(signal.SIGINT, _interrupted)  # also when started with SIGINT ignored
+    try:
+        code = main()
+    except KeyboardInterrupt:
+        log("::error::interrupted; stopped this script's own workers")
+        code = 130
+    finally:
+        for p in list(LIVE):
+            kill_tree(p)
+        for d in WORKDIRS:
+            shutil.rmtree(d, ignore_errors=True)
+    sys.exit(code)
