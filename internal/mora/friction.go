@@ -189,7 +189,7 @@ func frictionAt(cfg Config, scope, id string) (Memory, bool, error) {
 	if err != nil {
 		return m, false, err
 	}
-	m, err = parseMemory(path)
+	m, err = parseVaultMemory(cfg, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, false, nil
 	}

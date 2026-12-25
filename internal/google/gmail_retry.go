@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"google.golang.org/api/googleapi"
@@ -24,7 +25,17 @@ func retryableGmail(err error) bool {
 	if !errors.As(err, &api) {
 		return false
 	}
-	if api.Code == 429 || api.Code >= 500 {
+	return api.Code >= 500 || gmailRateLimited(err)
+}
+
+// gmailRateLimited reports whether Gmail rejected a request for quota. Quota is
+// per user, so this concerns every worker, unlike a server error.
+func gmailRateLimited(err error) bool {
+	var api *googleapi.Error
+	if !errors.As(err, &api) {
+		return false
+	}
+	if api.Code == 429 {
 		return true
 	}
 	if api.Code == 403 {
@@ -35,6 +46,48 @@ func retryableGmail(err error) bool {
 		}
 	}
 	return false
+}
+
+// gmailCooldown is the rate-limit backoff shared by a fetcher's workers. It is
+// active while at least one worker is in such a backoff. The zero value is ready.
+type gmailCooldown struct {
+	mu     sync.Mutex
+	active int
+	done   chan struct{} // closed when active returns to 0
+}
+
+func (c *gmailCooldown) begin() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active == 0 {
+		c.done = make(chan struct{})
+	}
+	c.active++
+}
+
+func (c *gmailCooldown) end() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active--; c.active == 0 {
+		close(c.done)
+	}
+}
+
+// wait blocks until no backoff is active or ctx is cancelled.
+func (c *gmailCooldown) wait(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		active, done := c.active, c.done
+		c.mu.Unlock()
+		if active == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
 }
 
 // Bounded, cancellable retry at the individual request: a late-page rate limit

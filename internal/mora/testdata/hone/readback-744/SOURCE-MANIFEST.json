@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "source": "Synthetic f642 Mora run and independent installed Drona run; immutable source archive hashes retained in campaign evidence.",
+  "files": {
+    "drona-real-format/cleanup.json": "fd3e9f8dc297eae3c38e374282e7f5674b9835af5a34c9d2e9609fb876633519",
+    "drona-real-format/instruction.diff": "6e1480f45f5719595885320f7d24ba0c9e3e4e0632dc265061efd6b4b7dc79f3",
+    "drona-real-format/manifest.json": "c9cfb59f1a946280d0cd7f1fd7c304101bd7dd0c862784c5f1021b1715e4bcb7",
+    "drona-real-format/outputs/baseline/claude/critical-check.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "drona-real-format/outputs/baseline/claude/critical-check.stdout.txt": "7a06b4e6d8a9079ee036fc2d86b186142cf0a07877f5e9804b977b5e16d85196",
+    "drona-real-format/outputs/baseline/codex/critical-check.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "drona-real-format/outputs/baseline/codex/critical-check.stdout.txt": "7a06b4e6d8a9079ee036fc2d86b186142cf0a07877f5e9804b977b5e16d85196",
+    "drona-real-format/outputs/candidate/claude/critical-check.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "drona-real-format/outputs/candidate/claude/critical-check.stdout.txt": "7a06b4e6d8a9079ee036fc2d86b186142cf0a07877f5e9804b977b5e16d85196",
+    "drona-real-format/outputs/candidate/codex/critical-check.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "drona-real-format/outputs/candidate/codex/critical-check.stdout.txt": "7a06b4e6d8a9079ee036fc2d86b186142cf0a07877f5e9804b977b5e16d85196",
+    "drona-real-format/records.jsonl": "2d5817e4fae1d91202d36d1770f3af62d1b1a0e80ce26d990ce52173f279a41e",
+    "drona-real-format/report.md": "41a0c7f713a1bcb62e90c05645ce1bfb76ee51d44deb396e23556048691a75bd",
+    "drona-real-format/result.json": "51eda77b70a8bd157fe0d4fc0c4b350f5675533b195f5122206302cd600d2b62",
+    "mora-f642/baseline/SKILL.md": "4fe2d445a1f7443ae316121a6c03fdaba94fde1097f1da4663ee6c13517670e6",
+    "mora-f642/baseline.json": "654c2fc23c6e9c2e9432d5f8607f8ab9cf08d4b94e43b3c9f1a5c82aa609c735",
+    "mora-f642/candidate/SKILL.md": "d908b5e839086db85d5d56f9dfb13f3a5cd38ac6e789148770b745b6b59a1490",
+    "mora-f642/candidate.json": "d2a735bfe2a05514eef9c5a70c5fa2a3545807bc867c4d7cbb1bef08453fe32f",
+    "mora-f642/exam/check.py": "ba059616b990edb6b1a5d844a15ea8a7cffa8fa48da9986954af77060ce4cd5f",
+    "mora-f642/exam/evals/suite/gate/synthetic.json": "82b10361c38e73370f5095c0fef0575e927d61b0faf7894fa6e724c83e62853c",
+    "mora-f642/record.json": "e93e76af54fbd5c83aaeecd24747bc8a7bb36f709597f58f73b8612e53ca8ce7"
+  }
+}

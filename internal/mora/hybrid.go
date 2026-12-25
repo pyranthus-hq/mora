@@ -192,9 +192,12 @@ func hybridSearchTrace(ctx context.Context, cfg Config, query, scope string, lim
 // prevents routing and retrieval from observing different model digests.
 func hybridSearchTraceWithEmbedder(ctx context.Context, cfg Config, query, scope string, limit, tracePool int, resolved Embedder, filters ...searchFilters) ([]Memory, retrievalTrace, error) {
 	f := oneFilter(filters)
+	f.VaultDir = cfg.VaultDir
 	var tr retrievalTrace
 	if _, err := os.Stat(dbPath(cfg)); err != nil {
-		if _, err := rebuildIndex(ctx, cfg); err != nil {
+		// The rebuild probes the daemon itself, and the model digest may have
+		// changed since the router's probe. Query with the embedder it indexed with.
+		if _, err := rebuildIndex(ctx, cfg, &resolved); err != nil {
 			return nil, tr, err
 		}
 	}
@@ -250,9 +253,14 @@ func hybridSearchTraceWithEmbedder(ctx context.Context, cfg Config, query, scope
 			useVec = embedderIsSemantic(emb)
 		}
 		if useVec {
-			if queryVector, err = emb.Embed(query); err != nil {
-				return nil, tr, err
+			// The daemon can stop between the availability check and this call.
+			// Same rule as above: drop the vector arm (and MMR, which needs emb),
+			// keep FTS + graph.
+			if queryVector, embErr = emb.Embed(query); embErr != nil {
+				emb, useVec = nil, false
 			}
+		}
+		if useVec {
 			if vecIDs, err = vectorSearchIDsForVector(ctx, db, emb.ModelID(), queryVector, scope, pool, f); err != nil {
 				return nil, tr, err
 			}

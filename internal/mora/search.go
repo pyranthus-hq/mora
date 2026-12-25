@@ -69,6 +69,7 @@ func searchMemories(ctx context.Context, cfg Config, query, scope string, limit 
 // fuseGmailSegmentArm overwrites Memory.Score with positive RRF values.
 func searchMemoriesObserved(ctx context.Context, cfg Config, query, scope string, limit int, observed *searchMemoryObservation, filters ...searchFilters) ([]Memory, error) {
 	f := oneFilter(filters)
+	f.VaultDir = cfg.VaultDir
 	if _, err := os.Stat(dbPath(cfg)); err != nil {
 		if _, err := rebuildIndex(ctx, cfg); err != nil {
 			return nil, err
@@ -89,7 +90,7 @@ func searchMemoriesObserved(ctx context.Context, cfg Config, query, scope string
 	out, parentIDs, sqlLimit := fts.Memories, fts.ParentIDs, fts.PoolLimit
 	// Hydrate persisted frontmatter fields which are deliberately absent from the index row.
 	for i, row := range out {
-		if full, ferr := parseMemory(row.Path); ferr == nil {
+		if full, ferr := parseVaultMemory(cfg, row.Path); ferr == nil {
 			full.Score = row.Score
 			out[i] = full
 		} else {
@@ -120,7 +121,7 @@ func searchMemoriesObserved(ctx context.Context, cfg Config, query, scope string
 	// memories (frozen interface #5).
 	segIDs, gsegEvidence, segErr := gmailSegmentQueryArmBounded(ctx, db, query, scope, sqlLimit, f)
 	if segErr == nil && len(segIDs) > 0 {
-		if admitted, admitErr := admitGmailSegmentCandidates(ctx, db, out, segIDs, sqlLimit); admitErr == nil {
+		if admitted, admitErr := admitGmailSegmentCandidates(ctx, cfg, db, out, segIDs, sqlLimit); admitErr == nil {
 			out = admitted
 		}
 		out = fuseGmailSegmentArm(out, parentIDs, segIDs)

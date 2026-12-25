@@ -37,6 +37,17 @@
   },
   "groups": [
     {
+      "name": "native Hone evaluation",
+      "paths": ["hone"],
+      "evidence": {
+        "success": {"status": "test", "tests": ["TestHoneRunPassAndShowIdentity"]},
+        "json": {"status": "test", "tests": ["TestHoneRunPassAndShowIdentity"]},
+        "state": {"status": "test", "tests": ["TestHoneShowArtifactChecksumsStable"]},
+        "error": {"status": "test", "tests": ["TestHoneExitContract"]},
+        "refusal": {"status": "test", "tests": ["TestHoneNeverAdopts"]}
+      }
+    },
+    {
       "name": "help and version aliases",
       "paths": ["version", "--version", "-v", "help", "-h", "--help"],
       "evidence": {
@@ -133,6 +144,17 @@
         "state": {"status": "test", "tests": ["TestReviewWalkKeepsRejectsAndSkips"]},
         "error": {"status": "test", "tests": ["TestReviewWalkRefusesAChangedNote"]},
         "refusal": {"status": "test", "tests": ["TestReviewWalkRefusesOutsideOwnTerminal"]}
+      }
+    },
+    {
+      "name": "desktop review status",
+      "paths": ["review desktop"],
+      "evidence": {
+        "success": {"status": "test", "tests": ["TestReviewDesktopStatusIsReadOnly"]},
+        "json": {"status": "test", "tests": ["TestReviewDesktopStatusIsReadOnly"]},
+        "state": {"status": "not_applicable", "reason": "The production desktop verifier is unavailable and the status receipt is read-only."},
+        "error": {"status": "test", "tests": ["TestReviewDesktopStatusIsReadOnly"]},
+        "refusal": {"status": "test", "tests": ["TestReviewDesktopStatusIsReadOnly"]}
       }
     },
     {
@@ -494,8 +516,8 @@
         "success": {"status": "test", "tests": ["TestAgentsCLIStoresOnlyTokenHashAndRevokes", "TestMCPHTTPRequiresProfileTokenAndAllowedHost", "TestRemoteExposePrintsTunnelCommands", "TestDoctorFlagsAgentRemoteDefaultRelaxations"], "reason": "add/update/list/rotate/revoke run through cmdAgents; serve-http through its handler; remote expose prints tunnel argv only; doctor names relaxing profiles."},
         "json": {"status": "test", "tests": ["TestMCPHTTPRequiresProfileTokenAndAllowedHost", "TestRemoteExposePrintsTunnelCommands", "TestDoctorFlagsAgentRemoteDefaultRelaxations"], "reason": "serve-http answers JSON-RPC; remote expose and doctor publish structured relaxations / tunnel argv; agents verbs remain CLI-JSON exempt."},
         "state": {"status": "test", "tests": ["TestAgentsCLIStoresOnlyTokenHashAndRevokes", "TestAgentReceiptsRecordRowsNeverText", "TestAgentProfileProposesEvenWhenVaultPolicyIsOpen"], "reason": "Durable state is agents.json in ConfigDir (token hashes only) and per-agent receipts in StateDir."},
-        "error": {"status": "test", "tests": ["TestAgentProfileValidation"]},
-        "refusal": {"status": "test", "tests": ["TestAgentProfileNeverReturnsRawSourcesOrForeignScopes", "TestMCPHTTPRequiresProfileTokenAndAllowedHost", "TestRemoteExposeDoesNotRunTunnels", "TestRemoteExposeRefusesBadPort"], "reason": "A profile never receives raw sources or foreign scopes; serve-http refuses missing/wrong tokens; remote expose never execs tunnels and refuses a bad port."}
+        "error": {"status": "test", "tests": ["TestAgentProfileValidation", "TestRemoteExposeReportsUnreadableProfiles", "TestRemoteExposeReportsUnreadableConfig"]},
+        "refusal": {"status": "test", "tests": ["TestAgentProfileNeverReturnsRawSourcesOrForeignScopes", "TestMCPHTTPRequiresProfileTokenAndAllowedHost", "TestRemoteExposeDoesNotRunTunnels", "TestRemoteExposeRefusesBadPort", "TestRemoteExposeRefusesBadHostname", "TestMCPServeHTTPRefusesBadAllowHost"], "reason": "A profile never receives raw sources or foreign scopes; serve-http refuses missing/wrong tokens and malformed allow-hosts; remote expose never execs tunnels and refuses a bad port or hostname."}
       }
     },
     {

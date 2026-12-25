@@ -87,10 +87,10 @@ func TestCompleteEvidenceChunksAndBestEffortError(t *testing.T) {
 func TestAdmitFuseAndAttachCandidates(t *testing.T) {
 	db := seedQueryDB(t)
 	ctx := context.Background()
-	base := []memory.Memory{{ID: "m1"}}
+	base := []memory.Memory{{ID: "m1", Provider: "gmail"}}
 	out, err := AdmitCandidates(ctx, db, base, []string{"m1", "m2", "missing"}, 3, func(path string) (memory.Memory, error) {
 		if path == "p2" {
-			return memory.Memory{ID: "m2", Title: "hydrated"}, nil
+			return memory.Memory{ID: "m2", Title: "hydrated", Provider: "gmail"}, nil
 		}
 		return memory.Memory{}, sql.ErrNoRows
 	})
@@ -120,6 +120,11 @@ func TestAdmitFuseAndAttachCandidates(t *testing.T) {
 		t.Fatalf("fused=%+v", fused)
 	}
 	AttachEvidence(fused, nil)
+	forged := []memory.Memory{{ID: "mem_forged", Provider: "gmail"}}
+	AttachEvidence(forged, map[string]memory.GmailSegmentEvidence{"mem_forged": {EvidenceRef: "mem_forged#a"}})
+	if forged[0].Evidence != nil {
+		t.Fatalf("agent note gained message evidence: %+v", forged[0].Evidence)
+	}
 }
 
 func TestAttachReadableBoundsProjectionAndLeavesSnippet(t *testing.T) {

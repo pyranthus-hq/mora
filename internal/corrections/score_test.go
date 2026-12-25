@@ -733,3 +733,131 @@ func TestSinceSkippedParentHidesResumedWork(t *testing.T) {
 		t.Errorf("parent skipped as old: Repeat = %+v", r)
 	}
 }
+
+// assertOneReport feeds every order of the records and wants one Report from
+// them all. Each order runs many times, because a map walk can also leak order.
+func assertOneReport(t *testing.T, calls []sessions.Call, denials []sessions.Denial) Report {
+	t.Helper()
+	want := report(calls, denials)
+	differ, total := 0, 0
+	var other Report
+	check := func() {
+		for range 50 {
+			total++
+			if got := report(calls, denials); !reflect.DeepEqual(got, want) {
+				differ++
+				other = got
+			}
+		}
+	}
+	permute(len(calls), func(i, j int) { calls[i], calls[j] = calls[j], calls[i] }, func() {
+		permute(len(denials), func(i, j int) { denials[i], denials[j] = denials[j], denials[i] }, check)
+	})
+	if differ > 0 {
+		t.Errorf("%d of %d reports differ from the first\nfirst: %+v %+v\nother: %+v %+v",
+			differ, total, want.Corrections, want.Repeat, other.Corrections, other.Repeat)
+	}
+	return want
+}
+
+// permute calls visit once for each order of n records (Heap's algorithm).
+func permute(n int, swap func(i, j int), visit func()) {
+	if n <= 1 {
+		visit()
+		return
+	}
+	for i := range n {
+		permute(n-1, swap, visit)
+		if n%2 == 0 {
+			swap(i, n-1)
+		} else {
+			swap(0, n-1)
+		}
+	}
+}
+
+// Two calls can share a session, a Key and a millisecond but not a Shape. The
+// lowest Shape text then names the pair, as it does for a scored correction.
+func TestBaselineTieDoesNotDependOnOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, a, b, later string
+		want              int
+	}{
+		{"two shapes, lowest comes back", `rm "-rf x" y`, `rm "a b" y`, "rm other", 1},
+		{"two shapes, highest comes back", `rm "-rf x" y`, `rm "a b" y`, "rm -rf other", 0},
+		// A NUL joins words in the Key, so a known and an unknown name can share one.
+		{"shape and no shape", "rm x", "rm\x00x", "rm other", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := Parse(tc.a).Segments[0], Parse(tc.b).Segments[0]
+			if a.Key != b.Key || a.Shape == b.Shape {
+				t.Fatalf("want one Key and two Shapes, got %q and %q, same Key %v", a.Shape, b.Shape, a.Key == b.Key)
+			}
+			r := assertOneReport(t, []sessions.Call{
+				bash("s1", "t1", tc.a, hour(0)),
+				bash("s1", "t2", tc.b, hour(0)),
+				bash("s2", "t3", tc.later, hour(5)),
+			}, nil)
+			if r.Repeat.BaselinePairs != 1 || r.Repeat.BaselineShape != tc.want {
+				t.Errorf("Repeat = %+v, want 1 pair and BaselineShape %d", r.Repeat, tc.want)
+			}
+		})
+	}
+}
+
+func TestScoredTieDoesNotDependOnOrder(t *testing.T) {
+	r := assertOneReport(t, []sessions.Call{
+		bash("s1", "t1", `rm "-rf x" y`, hour(0)),
+		bash("s1", "t2", `rm "a b" y`, hour(0)),
+		bash("s2", "t3", "rm -rf other", hour(5)),
+	}, []sessions.Denial{rejected("s1", "t1", hour(1)), rejected("s1", "t2", hour(1))})
+	if r.Repeat.Scored != 1 || r.Repeat.SameShape != 0 {
+		t.Errorf("Repeat = %+v", r.Repeat)
+	}
+}
+
+// Copies of one call can agree on file start, time and session, and still differ.
+func TestEqualCallCopiesDoNotDependOnOrder(t *testing.T) {
+	assertOneReport(t, []sessions.Call{
+		bash("s1", "t1", "rm -rf build", hour(0)),
+		bash("s1", "t1", "git status", hour(0)),
+		bash("s1", "t1", "ls; git status", hour(0)),
+		bash("s2", "t2", "rm -rf other", hour(5)),
+	}, nil)
+}
+
+// A transcript copied before the next prompt knows less than the full one. The
+// copy that saw who sent the next prompt wins.
+func TestEqualDenialCopiesDoNotDependOnOrder(t *testing.T) {
+	cut := rejected("s1", "t1", hour(1))
+	cut.Kind = "interrupted"
+	full := cut
+	full.NextOrigin = "peer"
+	r := assertOneReport(t, []sessions.Call{
+		bash("s1", "t1", "rm -rf build", hour(0)),
+		bash("s2", "t2", "rm -rf build", hour(5)),
+	}, []sessions.Denial{cut, full})
+	if r.NotCounted.InterruptedNotHuman != 1 || r.Corrections != (Counts{}) {
+		t.Errorf("NotCounted = %+v, Corrections = %+v", r.NotCounted, r.Corrections)
+	}
+}
+
+// Rows hold milliseconds. Copies that differ by less must not let the first one
+// in decide which side of since the call is on.
+func TestSinceInsideAMillisecondDoesNotDependOnOrder(t *testing.T) {
+	a, b := bash("s1", "t1", "git status", hour(0)), bash("s1", "t1", "git status", hour(0).Add(800*time.Microsecond))
+	da, db := rejected("s1", "t1", a.TS), rejected("s1", "t1", b.TS)
+	feed := func(calls []sessions.Call, denials []sessions.Denial) Report {
+		c := NewCorpus(hour(0).Add(400 * time.Microsecond))
+		for i := range calls {
+			c.Call(calls[i])
+			c.Denial(denials[i])
+		}
+		return c.Report(sessions.Stats{})
+	}
+	x := feed([]sessions.Call{a, b}, []sessions.Denial{da, db})
+	y := feed([]sessions.Call{b, a}, []sessions.Denial{db, da})
+	if !reflect.DeepEqual(x, y) {
+		t.Errorf("order changed the Report\n%+v\n%+v", x, y)
+	}
+}

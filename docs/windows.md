@@ -8,12 +8,12 @@ on your disk and uses read-only connector scopes. It runs no cloud service.
 Run this from PowerShell:
 
 ```powershell
-iwr https://raw.githubusercontent.com/pyranthus-hq/mora/main/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1
+iwr https://raw.githubusercontent.com/pyranthus-hq/mora/v0.17.2/install.ps1 -OutFile $env:TEMP\install-mora.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-mora.ps1 -Version 0.17.2
 ```
 
 The installer does these steps:
 
-- resolves the latest release, or uses `-Version 0.10.0` when pinned
+- uses the release named by `-Version` (the command above pins 0.17.2), or the latest release when you omit it
 - downloads `mora_<version>_windows_amd64.zip`
 - downloads `checksums.txt`
 - verifies the zip with `Get-FileHash -Algorithm SHA256`

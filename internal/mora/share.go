@@ -179,7 +179,7 @@ func collectShareMemories(cfg Config, scope string) ([]Memory, error) {
 		if d.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil
 		}
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil {
 			return nil // unparseable files have no attributable scope; nothing leaves
 		}
@@ -1197,6 +1197,8 @@ func searchShareIndex(ctx context.Context, db *sql.DB, owner, corpusDir, query, 
 	f := oneFilter(filters)
 	// Corrections have local corpus authority, never another owner's identity.
 	f.ExcludedMemoryIDs = nil
+	// A share index describes another vault; its paths are not under ours.
+	f.VaultDir = ""
 	match := ftsQuery(query)
 	if strings.TrimSpace(match) == "" {
 		return nil, nil
@@ -1353,6 +1355,9 @@ func unionSharedResults(ctx context.Context, cfg Config, local []Memory, query, 
 // were rewritten onto the cross-corpus RRF domain. MCP confidence consumes
 // that observation instead of inferring a scale from the local retrieval path.
 func unionSharedResultsObserved(ctx context.Context, cfg Config, local []Memory, query, scope string, limit int, filters ...searchFilters) ([]Memory, bool, error) {
+	if oneFilter(filters).NoShares {
+		return local, false, nil
+	}
 	shared, err := searchSharedCorpora(ctx, cfg, query, scope, limit, filters...)
 	if err != nil {
 		return nil, false, err

@@ -58,9 +58,9 @@ func TestListReceiptStatesTheWindowItApplied(t *testing.T) {
 			// The newest row sits exactly on the inclusive upper bound, with nanos.
 			atNow := boundsClock.UTC().Format(time.RFC3339Nano)
 			cfg := seedRecencyVault(t,
-				boundsEvent("on-the-bound", atNow),
-				boundsEvent("inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)),
-				boundsEvent("outside", boundsClock.Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)))
+				boundsEvent("calendar_event/on-the-bound", atNow),
+				boundsEvent("calendar_event/inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)),
+				boundsEvent("calendar_event/outside", boundsClock.Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)))
 			pinBoundsClock(t)
 
 			result, err := mcpListMemory(testCtx(t), cfg, map[string]any{"source": "calendar", argument: 24, "limit": 200})
@@ -82,7 +82,7 @@ func TestListReceiptStatesTheWindowItApplied(t *testing.T) {
 			}
 
 			rows := out["memories"].([]Memory)
-			if len(rows) != 2 || rows[0].ID != "on-the-bound" {
+			if len(rows) != 2 || rows[0].ID != "calendar_event/on-the-bound" {
 				t.Fatalf("unexpected selection: %+v", rows)
 			}
 			// The receipt must round-trip as a closed interval: every row the kernel
@@ -104,7 +104,7 @@ func TestListReceiptStatesTheWindowItApplied(t *testing.T) {
 // TestListReceiptStatesBoundsForAnEmptyWindow: the bounds describe the read,
 // not the rows, so an empty successful window still states them.
 func TestListReceiptStatesBoundsForAnEmptyWindow(t *testing.T) {
-	cfg := seedRecencyVault(t, boundsEvent("outside", boundsClock.Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)))
+	cfg := seedRecencyVault(t, boundsEvent("calendar_event/outside", boundsClock.Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)))
 	pinBoundsClock(t)
 
 	result, err := mcpListMemory(testCtx(t), cfg, map[string]any{"source": "calendar", "event_since_hours": 1, "limit": 200})
@@ -125,7 +125,7 @@ func TestListReceiptStatesBoundsForAnEmptyWindow(t *testing.T) {
 // TestListWithoutEventWindowStatesNoBounds: a read that applied no window must
 // not gain keys. The bounds are present only when event_since_hours was.
 func TestListWithoutEventWindowStatesNoBounds(t *testing.T) {
-	cfg := seedRecencyVault(t, boundsEvent("inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)))
+	cfg := seedRecencyVault(t, boundsEvent("calendar_event/inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)))
 	pinBoundsClock(t)
 
 	result, err := mcpListMemory(testCtx(t), cfg, map[string]any{"source": "calendar"})
@@ -145,8 +145,8 @@ func TestListWithoutEventWindowStatesNoBounds(t *testing.T) {
 // measured against different bounds, because there is only one pair to state.
 func TestListCLIReceiptStatesOneWindowForEveryRow(t *testing.T) {
 	seedRecencyVault(t,
-		boundsEvent("on-the-bound", boundsClock.UTC().Format(time.RFC3339Nano)),
-		boundsEvent("inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)))
+		boundsEvent("calendar_event/on-the-bound", boundsClock.UTC().Format(time.RFC3339Nano)),
+		boundsEvent("calendar_event/inside", boundsClock.Add(-6*time.Hour).UTC().Format(time.RFC3339Nano)))
 	pinBoundsClock(t)
 
 	var receipt struct {

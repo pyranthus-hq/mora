@@ -20,6 +20,7 @@ import (
 
 var executable = os.Executable
 var runtimeGOOS = func() string { return "" }
+var isWSL = google.IsWSL
 var commandRunner = func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).CombinedOutput() }
 
 var commands = map[string]string{
@@ -55,7 +56,10 @@ func Configure(seams Seams) {
 var appRoot func(string) (string, bool)
 var success func(io.Writer, string, ...any)
 
-func RunAtLoad(job string) bool { return job != "pulse-daily" }
+// RunAtLoad reports whether launchd should also start the job when it is loaded
+// (at install and at login). Only idempotent refresh jobs qualify: pulse-daily
+// commits the daily watermark, and update-daily can replace Mora.app.
+func RunAtLoad(job string) bool { return job != "pulse-daily" && job != "update-daily" }
 
 // schedulePlistFor renders a job's launchd plist deterministically (no disk I/O)
 // so installSchedule and the tests share one builder. The bool is false for an
@@ -127,6 +131,59 @@ func PlistFor(cfg config.Config, job string) (string, bool) {
 `, label, PlistEscape(program), programArgs, runAtLoad, envBlock, LaunchdSchedule(job), PlistEscape(filepath.Join(cfg.StateDir, job+".out.log")), PlistEscape(filepath.Join(cfg.StateDir, job+".err.log")))
 	return plist, true
 }
+
+// writePlist writes the job's launchd plist and returns its label and path.
+func writePlist(cfg config.Config, job string) (label, path string, err error) {
+	home := cfg.HomeDir()
+	if home == "" {
+		return "", "", errors.New("cannot resolve a home directory for LaunchAgents")
+	}
+	label = "com.mora." + job
+	path = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	plist, _ := PlistFor(cfg, job)
+	return label, path, atomicio.Write(path, []byte(plist), 0o644)
+}
+
+// Suspend replaces the job's launchd plist with the current one and boots out
+// any loaded copy, without loading the new one: Install does that later. The
+// plist goes first, so a caller killed in between leaves the corrected file for
+// the next login. The loaded copy is booted out even if the write fails. An
+// error means that the old job may still be loaded or its old plist may still be
+// on disk. Only launchd keeps a stale loaded definition, so other platforms have
+// nothing to do.
+func Suspend(cfg config.Config, job string, seams Seams) error {
+	Configure(seams)
+	if _, ok := commands[job]; !ok {
+		return fmt.Errorf("unknown job %q", job)
+	}
+	if runtimeGOOS() != "darwin" {
+		return nil
+	}
+	_, _, writeErr := writePlist(cfg, job)
+	target := "gui/" + strconv.Itoa(os.Getuid()) + "/com.mora." + job
+	out, err := commandRunner("launchctl", "bootout", target)
+	if err == nil || nothingLoaded(err) {
+		return writeErr
+	}
+	return errors.Join(writeErr, fmt.Errorf("launchctl bootout %s failed, so the old job may still be running: %w: %s",
+		target, err, strings.TrimSpace(string(out))))
+}
+
+// nothingLoaded reports whether a launchctl bootout failure proves that no copy
+// of the job is loaded. Every other status, including 5 (I/O error) and 36 (the
+// job is still stopping), leaves that unknown. `launchctl error <code>` prints
+// the meaning of a code.
+func nothingLoaded(err error) bool {
+	switch err.Error() { // the text of exec.ExitError
+	case "exit status 3", // no such process: the job is not loaded
+		"exit status 113", // could not find the service: the job is not loaded
+		"exit status 112", // could not find the domain: no GUI session, as over SSH
+		"exit status 125": // the domain does not support the action: same cause
+		return true
+	}
+	return false
+}
+
 func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error {
 	Configure(seams)
 	cmdArgs, ok := commands[job]
@@ -143,15 +200,8 @@ func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error
 		return nil
 	}
 	if runtimeGOOS() == "darwin" {
-		home := cfg.HomeDir()
-		if home == "" {
-			return errors.New("cannot resolve a home directory for LaunchAgents")
-		}
-		dir := filepath.Join(home, "Library", "LaunchAgents")
-		label := "com.mora." + job
-		plist, _ := PlistFor(cfg, job)
-		plistPath := filepath.Join(dir, label+".plist")
-		if err := atomicio.Write(plistPath, []byte(plist), 0o644); err != nil {
+		label, plistPath, err := writePlist(cfg, job)
+		if err != nil {
 			return err
 		}
 		// Writing the plist does NOT load it: without an explicit bootstrap the
@@ -176,11 +226,12 @@ func Install(stdout io.Writer, cfg config.Config, job string, seams Seams) error
 	if cfgDir := os.Getenv("MORA_CONFIG_DIR"); cfgDir != "" {
 		cronEnv = "MORA_CONFIG_DIR=" + cfgDir + " "
 	}
-	if google.IsWSL() {
-		fmt.Fprintf(stdout, "WSL detected: no launchd. Add to crontab or run manually:\n  */60 * * * * %s%s %s\nOr just run `mora sync google` when you want fresh data.\n", cronEnv, exe, cmdArgs)
-		return nil
+	platform, alternative := "Linux: launchd unavailable.", "Or use a systemd user timer. "
+	if isWSL() {
+		platform, alternative = "WSL detected: no launchd.", ""
 	}
-	fmt.Fprintf(stdout, "Linux: launchd unavailable. cron line:\n  */60 * * * * %s%s %s\nOr a systemd user timer. Or run `mora sync google` manually.\n", cronEnv, exe, cmdArgs)
+	fmt.Fprintf(stdout, "%s Add this line to your crontab:\n  %s %s%s %s\n%sTo run it once by hand: `mora %s`\n",
+		platform, CronSchedule(job), cronEnv, exe, cmdArgs, alternative, cmdArgs)
 	return nil
 }
 func List(stdout io.Writer, cfg config.Config, seams Seams) error {
@@ -323,6 +374,29 @@ func PlistArgValues(args ...string) string {
 	return b.String()
 }
 func PlistEscape(value string) string { return html.EscapeString(value) }
+
+// CronSchedule is the crontab form of the cadence that LaunchdSchedule and
+// WindowsScheduleCadenceArgs render for the same job. Keep the three in step.
+func CronSchedule(job string) string {
+	switch job {
+	case "index-hourly", "ingest-hourly":
+		return "0 * * * *"
+	case "pulse-daily":
+		return "0 8 * * *"
+	case "doctor-pulse":
+		return "0 9 * * *"
+	case "backup-daily":
+		return "0 2 * * *"
+	case "git-daily":
+		return "0 3 * * *"
+	case "update-daily":
+		return "0 4 * * *"
+	case "lint-weekly":
+		return "0 9 * * 0"
+	default:
+		return "0 * * * *"
+	}
+}
 func LaunchdSchedule(job string) string {
 	switch job {
 	case "index-hourly", "ingest-hourly":

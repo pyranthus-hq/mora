@@ -96,7 +96,7 @@ func calendarEventsInRange(cfg Config, start, end time.Time, source string) ([]M
 	}
 	var rows []row
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil || m.DeletedAt != "" || !g.memoryVisible(m.ID) || memory.IsTentative(m) {
 			continue
 		}

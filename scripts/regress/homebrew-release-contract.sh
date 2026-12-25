@@ -13,7 +13,7 @@ arm64="mora_${version}_darwin_arm64_app.zip"
 assets=("$amd64" "$arm64" checksums-app.txt checksums-app.txt.cosign.sig checksums-app.txt.cosign.pem)
 
 printf 'amd64 app fixture\n' > "$work/fixtures/$amd64"
-printf 'arm64 app fixture\n' > "$work/fixtures/$arm64"
+python3 "$root/scripts/regress/make-pair-fixture.py" --version "$version" --out "$work/fixtures/$arm64"
 (cd "$work/fixtures" && shasum -a 256 "$amd64" "$arm64") > "$work/fixtures/checksums-app.txt"
 printf 'signature fixture\n' > "$work/fixtures/checksums-app.txt.cosign.sig"
 printf 'certificate fixture\n' > "$work/fixtures/checksums-app.txt.cosign.pem"

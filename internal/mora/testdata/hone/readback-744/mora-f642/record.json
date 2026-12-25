@@ -1,0 +1,71 @@
+{
+  "complete": true,
+  "run_id": "fixture-run",
+  "overall": "READY_FOR_HUMAN_REVIEW",
+  "adopted": false,
+  "manifest": {
+    "run_id": "fixture-run",
+    "baseline_sha": "4b91d7ab8e777ee87e90f8039c70caa6ae51ba4b",
+    "candidate_sha": "e5f9469993ed0a4cbc895487a3a0ef4789252f4a",
+    "baseline_tree": "ed1a4d2b7c5573710322b78ff028108b3e527d99",
+    "candidate_tree": "549c99f7be282b7cd2bc9b8885c6e31bb63ebf1e",
+    "eval_sha": "57f726525ed232cc8db5e15653f02833c48111b6",
+    "eval_tree": "f6d62c77b4a817935d5024643dd49280bfd523e5",
+    "suite_hash": "fab71c2bf4bf918e6d7b3805186df6be736b63d6897cf9e3971bdc7539f510ff",
+    "task_id": "critical-check",
+    "binary_version": "dev",
+    "binary_sha256": "14b9f64ec7d9963778eb6c26149ee7466ac4aa7ac3be133315028f8ce3801cbf"
+  },
+  "harnesses": {
+    "gate": {
+      "paired_tasks": 1,
+      "candidate_failures": 0,
+      "critical_failures": 0,
+      "regressions": 0,
+      "evidence_errors": 0
+    }
+  },
+  "observations": [
+    {
+      "task_id": "critical-check",
+      "arm": "baseline",
+      "status": "pass",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-p",
+        "(version 1)(deny default)(allow process*)(allow sysctl-read)(allow mach-lookup)(allow file-read*)(allow file-write* (subpath \"/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/scratch\"))(deny network*)",
+        "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12",
+        "-I",
+        "/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/exam/check.py"
+      ],
+      "stdout": "status=pass\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "task_id": "critical-check",
+      "arm": "candidate",
+      "status": "pass",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-p",
+        "(version 1)(deny default)(allow process*)(allow sysctl-read)(allow mach-lookup)(allow file-read*)(allow file-write* (subpath \"/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/scratch\"))(deny network*)",
+        "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12",
+        "-I",
+        "/Users/adit/.orca/bots/mora/campaigns/2026-12-11-mora-019/hone-cross-version.rg9ivdr1/passing-old/hone/fixture-run/exam/check.py"
+      ],
+      "stdout": "status=pass\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  ],
+  "artifacts": {
+    "baseline.json": "654c2fc23c6e9c2e9432d5f8607f8ab9cf08d4b94e43b3c9f1a5c82aa609c735",
+    "baseline/SKILL.md": "4fe2d445a1f7443ae316121a6c03fdaba94fde1097f1da4663ee6c13517670e6",
+    "candidate.json": "d2a735bfe2a05514eef9c5a70c5fa2a3545807bc867c4d7cbb1bef08453fe32f",
+    "candidate/SKILL.md": "d908b5e839086db85d5d56f9dfb13f3a5cd38ac6e789148770b745b6b59a1490",
+    "exam/check.py": "ba059616b990edb6b1a5d844a15ea8a7cffa8fa48da9986954af77060ce4cd5f",
+    "exam/evals/suite/gate/synthetic.json": "82b10361c38e73370f5095c0fef0575e927d61b0faf7894fa6e724c83e62853c"
+  },
+  "isolation_boundary": "darwin"
+}

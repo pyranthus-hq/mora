@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
 type Filter struct {
@@ -47,14 +49,18 @@ type Filter struct {
 	// Like every other predicate they run in the SQL WHERE clause of each arm.
 	Scopes          []string
 	NoProjectScopes bool
-	// Authorize marks Scopes and AuthoredOnly as an authorization boundary (an
-	// agent profile's grant) rather than a recall preference: every arm and
-	// every Go-side pass enforces them before ranking and before any limit.
-	// AuthoredOnly drops every connector row (any non-empty provider). It is a
-	// subset of what the profile's post-filter drops, so the post-filter stays
-	// the authority. Both are trusted values, never parsed from arguments.
-	Authorize    bool
+	// Authorize marks a profile grant; profiles exclude all provider rows.
+	Authorize           bool
+	ProfileAuthoredOnly bool
+	// AuthoredOnly and NoShares enforce trusted workspace isolation.
 	AuthoredOnly bool
+	NoShares     bool
+
+	// VaultDir is the root of the vault the searched index describes. It is
+	// trusted context for provenance, set from the config at each retrieval
+	// entry point, never a filter and never parsed from caller arguments.
+	VaultDir string
+
 	// Now is the reference instant SinceHours is computed against. It is
 	// captured ONCE per MCP call (mcp.go handlers) and threaded down, so a
 	// single call sees one consistent clock across every retrieval arm —
@@ -84,7 +90,7 @@ func (f Filter) ScopeAllowed(scope string) bool {
 	return len(f.Scopes) == 0 || slices.Contains(f.Scopes, scope)
 }
 func (f Filter) Active() bool {
-	return f.Source != "" || f.SinceHours > 0 || f.EventSinceHours > 0 || len(f.ExcludeDispositions) > 0 || f.Authorize
+	return f.Source != "" || f.SinceHours > 0 || f.EventSinceHours > 0 || len(f.ExcludeDispositions) > 0 || len(f.Scopes) > 0 || f.NoProjectScopes || f.AuthoredOnly || f.Authorize || f.NoShares
 }
 func (f Filter) Receipt() map[string]any {
 	out := map[string]any{}
@@ -131,7 +137,10 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 	if f.EventSinceHours > 0 {
 		cutoff := f.Now.Add(-time.Duration(f.EventSinceHours) * time.Hour)
 		parts = append(parts, `EXISTS (SELECT 1 FROM activity_stamps ast WHERE ast.memory_id=m.id AND ast.scope=m.scope AND (ast.event_at_unix > ? OR (ast.event_at_unix = ? AND ast.event_at_nanos >= ?)) AND (ast.event_at_unix < ? OR (ast.event_at_unix = ? AND ast.event_at_nanos <= ?)))`)
-		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond())
+		// An agent's note is never a source event. An index written before that
+		// rule may still hold a stamp for one, so the stamp alone is not enough.
+		parts = append(parts, ProvenanceSQL+" <> '"+memory.ProvenanceAuthored+"'")
+		args = append(args, cutoff.Unix(), cutoff.Unix(), cutoff.Nanosecond(), f.Now.Unix(), f.Now.Unix(), f.Now.Nanosecond(), f.VaultDir)
 	}
 	if len(f.ExcludedMemoryIDs) > 0 {
 		encoded, _ := json.Marshal(f.ExcludedMemoryIDs)
@@ -147,7 +156,12 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 		parts = append(parts, "substr(m.scope, 1, 8) <> 'project:'")
 	}
 	if f.AuthoredOnly {
-		parts = append(parts, "COALESCE(m.provider, '') = ''")
+		if f.ProfileAuthoredOnly {
+			parts = append(parts, "COALESCE(m.provider, '') = ''")
+		} else {
+			parts = append(parts, authoredOnlySQL)
+			args = append(args, f.VaultDir)
+		}
 	}
 	if len(parts) == 0 {
 		return "", nil

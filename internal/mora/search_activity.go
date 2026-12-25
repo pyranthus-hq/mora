@@ -24,7 +24,7 @@ func prepareDispositionFilter(cfg Config, f searchFilters) (searchFilters, error
 	}
 	all := make([]Memory, 0, len(files))
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil || m.DeletedAt != "" || !governance.memoryVisible(m.ID) {
 			continue
 		}
