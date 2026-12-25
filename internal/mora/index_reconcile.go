@@ -88,18 +88,64 @@ func scheduleAuthoredReconciliation(cfg Config) {
 // catch-up, so callers must leave their pending op in place and health remains
 // honestly dirty until that committed rebuild covers it.
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
+	for {
+		elected, inScope, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		if err != nil || !elected {
+			return err
+		}
+		// The lease is released. A writer whose own reconcile lost the election
+		// to this one, after this run's last rebuild had started, relies on this
+		// look: its marker is durable, its reconcile has already returned, and no
+		// other run is coming. Go again only for a marker the last rebuild could
+		// not have covered (one absent when it started), so a marker no rebuild
+		// can retire never makes this loop.
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return err
+		}
+		if !hasAuthoredMarkerOutside(ops, inScope) {
+			return nil
+		}
+	}
+}
+
+// authoredMarkerIDs returns the authored-write and pending-delete markers in ops:
+// the kinds whose rows a rebuild that raced them may have missed.
+func authoredMarkerIDs(ops []pendingOp) map[string]bool {
+	ids := map[string]bool{}
+	for _, op := range ops {
+		if op.Kind == opKindWrite || op.Kind == opKindDelete {
+			ids[op.OpID] = true
+		}
+	}
+	return ids
+}
+
+func hasAuthoredMarkerOutside(ops []pendingOp, seen map[string]bool) bool {
+	for id := range authoredMarkerIDs(ops) {
+		if !seen[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileAuthoredWritesOnce runs one election. It reports whether it won and,
+// if so, the authored markers present before its last rebuild started: the ones
+// that rebuild had the chance to cover.
+func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool, inScope map[string]bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(authoredReconcileLockPath(cfg)), 0o700); err != nil {
-		return err
+		return false, nil, err
 	}
 	path := authoredReconcileLockPath(cfg)
 	now := time.Now()
 	body, err := json.Marshal(loopLockBody{PID: os.Getpid(), AcquiredAt: now.UTC().Format(time.RFC3339)})
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	published, err := publishLockFile(path, body)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	if !published {
 		var reaped bool
@@ -114,17 +160,17 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 			reaped, rerr = reapStaleLockTTL(path, now, authoredReconcileTTL)
 		}
 		if rerr != nil {
-			return rerr
+			return false, nil, rerr
 		}
 		if reaped {
 			published, err = publishLockFile(path, body)
 			if err != nil {
-				return err
+				return false, nil, err
 			}
 		}
 	}
 	if !published {
-		return nil
+		return false, nil, nil
 	}
 	defer loopLockReleaser(path, body)()
 
@@ -133,7 +179,7 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	// shorter than the writer busy timeout and never runs while holding index.db.
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return true, nil, ctx.Err()
 	case <-time.After(75 * time.Millisecond):
 	}
 
@@ -141,28 +187,25 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	// times while there are still authored-write markers. Each pass is a normal
 	// atomic rebuild; on any failure markers remain and health stays dirty.
 	for pass := 0; pass < 3; pass++ {
+		before, err := listPendingOps(cfg)
+		if err != nil {
+			return true, nil, err
+		}
+		inScope = authoredMarkerIDs(before)
 		if _, err := rebuildIndex(ctx, cfg); err != nil {
-			return fmt.Errorf("reconciling authored write projections: %w", err)
+			return true, nil, fmt.Errorf("reconciling authored write projections: %w", err)
 		}
 		ops, err := listPendingOps(cfg)
 		if err != nil {
-			return err
+			return true, nil, err
 		}
 		// Authored writes and pending deletes mean a rebuild that raced them may
 		// have missed rows: go again.
-		hasWrite := false
-		for _, op := range ops {
-			if op.Kind == opKindWrite || op.Kind == opKindDelete {
-				hasWrite = true
-				break
-			}
-		}
-		if !hasWrite {
-			return nil
+		if len(authoredMarkerIDs(ops)) == 0 {
+			return true, inScope, nil
 		}
 	}
-	// A writer raced the final snapshot. Its durable marker remains and a later
-	// invocation will elect another pass; this is an honest self-clearing pending
-	// state, not a failed save and not an error a caller should retry.
-	return nil
+	// A writer raced the final snapshot. Its durable marker remains;
+	// reconcileAuthoredWrites looks again once this lease is released.
+	return true, inScope, nil
 }

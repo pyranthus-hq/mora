@@ -254,3 +254,49 @@ func TestReconcileReapsDeadOwnerLease(t *testing.T) {
 		t.Fatalf("a dead process's lease blocked the reconcile; pending markers: %v", left)
 	}
 }
+
+// TestAuthoredReconcileCoversAWriteWhoseOwnReconcileLostTheElection: a writer's
+// own reconcile returns at once when another holds the election, on the
+// promise that the holder covers the write. The holder used to stop after its
+// last pass without looking again, so a write that landed after that pass had
+// listed, and whose reconcile had lost to the holder, stayed pending until some
+// unrelated later write: the index read dirty with nothing left to clear it.
+// Here a write races every one of the holder's three passes; the last one is
+// the write nothing used to cover.
+func TestAuthoredReconcileCoversAWriteWhoseOwnReconcileLostTheElection(t *testing.T) {
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+
+	raced := 0
+	orig := listRebuildFiles
+	t.Cleanup(func() { listRebuildFiles = orig })
+	listRebuildFiles = func(c Config) ([]string, error) {
+		files, err := allMemoryFiles(c)
+		if err != nil {
+			return nil, err
+		}
+		if raced < 3 {
+			raced++
+			// A write lands after this pass listed: its file and marker take no
+			// DB lock. Its own reconcile then runs and loses the election.
+			if _, _, err := createMemory(ctx, c, coreBIdxmem("", "global", "insight", fmt.Sprintf("Raced %d", raced), "racedbody")); err != nil {
+				t.Errorf("raced write %d: %v", raced, err)
+			}
+			if err := reconcileAuthoredWrites(ctx, c); err != nil {
+				t.Errorf("raced write %d's own reconcile: %v", raced, err)
+			}
+		}
+		return files, nil
+	}
+
+	if err := reconcileAuthoredWrites(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	listRebuildFiles = orig
+	if raced != 3 {
+		t.Fatalf("precondition: want a write raced into each of 3 passes, got %d", raced)
+	}
+	if left := pendingIDs(t, cfg); len(left) != 0 {
+		t.Fatalf("a write whose own reconcile lost the election was never covered; pending markers: %v", left)
+	}
+}
