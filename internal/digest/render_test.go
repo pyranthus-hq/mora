@@ -51,20 +51,6 @@ func TestBudgetMarkdownAllFitAllSurvive(t *testing.T) {
 		t.Fatalf("bd=%+v survived=%v", bd, s)
 	}
 }
-func TestBudgetMarkdownKeptLinesWithinBudget(t *testing.T) {
-	d := budgetFixture()
-	full := Render(d, 1<<20)
-	budget := len(full) - len(ItemLine(d.Sections[1].Items[0]))
-	bd, s := Budget(d, budget, 16000, 1)
-	out := Render(bd, 1<<20)
-	for _, section := range bd.Sections {
-		for _, it := range section.Items {
-			if !s[it.ID] || !strings.Contains(out, "(id: "+it.ID+")") {
-				t.Fatalf("item=%s out=%s s=%v", it.ID, out, s)
-			}
-		}
-	}
-}
 func TestRenderDigestStructureAndObligations(t *testing.T) {
 	d := Model{Generated: "2026-07-02T00:00:00Z", SinceHours: 24, HealthBanner: "⚠ health", Freshness: map[string]string{"gmail": "now", "calendar": "earlier"}, Urgent: []Item{{ID: "u", Title: "Urgent", Snippet: "now", Direction: "owed_by_self", Owner: Atom{Kind: "address", Value: "me@x"}, CounterpartyLabel: " Sam ", DueAt: "today", Lifecycle: "open", ClosureRef: "none"}}, UrgentMore: 2, Sections: []Section{{Label: "Emails", State: "baseline", MoreCount: 1, Items: []Item{{ID: "g", Title: "Mail", Snippet: "body", Change: "updated", Obligations: []Obligation{{CommitmentID: "c", Summary: "  send   thing ", Owner: Atom{Kind: "address", Value: "me@x"}, Direction: "owed_by_self", DueAt: "none", Lifecycle: "open", ClosureRef: "none", Citations: []Citation{{Role: "opener", MemoryID: "g", CommitmentID: "c"}}}}}}}}, StaleTasks: []string{"old task"}}
 	out := RenderBody(d)

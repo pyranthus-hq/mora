@@ -27,35 +27,6 @@ func TestUsageLoggedToStateNotVault(t *testing.T) {
 	}
 }
 
-func TestUsageDisabledByDoNotTrack(t *testing.T) {
-	withTempHome(t)
-	t.Setenv("DO_NOT_TRACK", "1")
-	run(t, "init")
-	logUsage(mustConfig(t), usageEvent{Tool: "search_memory"})
-	if _, err := os.Stat(filepath.Join(mustConfig(t).StateDir, "usage", "events.jsonl")); err == nil {
-		t.Fatal("DO_NOT_TRACK=1 must disable usage logging")
-	}
-}
-
-func TestUsageDisabledByOffMarker(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-
-	cfg := mustConfig(t)
-	usageDir := filepath.Join(cfg.StateDir, "usage")
-	if err := os.MkdirAll(usageDir, 0o755); err != nil {
-		t.Fatalf("create usage dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(usageDir, "OFF"), []byte(""), 0o644); err != nil {
-		t.Fatalf("write OFF marker: %v", err)
-	}
-
-	logUsage(cfg, usageEvent{Tool: "search_memory"})
-	if _, err := os.Stat(filepath.Join(cfg.StateDir, "usage", "events.jsonl")); err == nil {
-		t.Fatal("usage/OFF marker must disable usage logging")
-	}
-}
-
 func TestUsageStripsQueryByDefault(t *testing.T) {
 	withTempHome(t)
 	run(t, "init")

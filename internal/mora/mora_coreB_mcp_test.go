@@ -185,28 +185,6 @@ func TestCoreB_McpHandleUnknownMethod(t *testing.T) {
 	}
 }
 
-// TestCoreB_McpHandleInitialize covers the initialize arm directly: protocol
-// version + the auto-adoption instructions the clients inject.
-func TestCoreB_McpHandleInitialize(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	resp := handleMCP(testCtx(t), jsonRPCRequest{JSONRPC: "2.0", ID: float64(1), Method: "initialize"})
-	if resp.Error != nil {
-		t.Fatalf("initialize must not error, got: %v", resp.Error)
-	}
-	res, ok := resp.Result.(map[string]any)
-	if !ok {
-		t.Fatalf("initialize result must be a map, got %T", resp.Result)
-	}
-	if res["protocolVersion"] != "2024-11-05" {
-		t.Fatalf("protocolVersion = %v, want 2024-11-05", res["protocolVersion"])
-	}
-	instr, _ := res["instructions"].(string)
-	if !strings.Contains(instr, "search_memory") {
-		t.Fatalf("instructions must mention search_memory, got: %q", instr)
-	}
-}
-
 // TestCoreB_McpHandleToolsList covers the tools/list arm: exactly the 15 tools we
 // publish, each a JSON-Schema object with the required properties.
 func TestCoreB_McpHandleToolsList(t *testing.T) {

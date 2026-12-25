@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -29,32 +28,6 @@ func TestShouldNotify_NonDarwin_False(t *testing.T) {
 		if ShouldNotify(goos) {
 			t.Errorf("ShouldNotify(%q) = true, want false (non-darwin no-op)", goos)
 		}
-	}
-}
-
-// --- Task 1: injectable runner seam ---
-
-func TestNotifyRunnerSeam_Injectable(t *testing.T) {
-	var got []string
-	var fake Runner = func(args ...string) error {
-		got = append(got, args...)
-		return nil
-	}
-	if err := fake("-e", "display notification \"x\""); err != nil {
-		t.Fatalf("fake runner returned error: %v", err)
-	}
-	if len(got) != 2 || got[0] != "-e" || !strings.Contains(got[1], "display notification") {
-		t.Fatalf("fake runner did not capture args, got %#v", got)
-	}
-}
-
-func TestNotifyGate_ProductionRunnerConstructible(t *testing.T) {
-	// The production runner is a Runner value (mirrors oauth.go openBrowser:
-	// exec.Command(...).Start()). We construct it but never invoke it here — invoking
-	// would spawn a real osascript. We only assert the seam exists and is non-nil.
-	var run Runner = OSAScriptRunner
-	if run == nil {
-		t.Fatal("OSAScriptRunner is nil; production runner seam missing")
 	}
 }
 
@@ -202,25 +175,6 @@ func TestNotifyBrief_RunnerError_Swallowed(t *testing.T) {
 	// Best-effort (D13-1, T-13-06): a failing/absent osascript must NEVER fail the brief.
 	if err := Brief("briefs/x-brief.md", nil, rr.run, "darwin"); err != nil {
 		t.Fatalf("Brief swallowed-error path returned %v, want nil", err)
-	}
-}
-
-func TestNotifyBrief_WritesZeroBytes(t *testing.T) {
-	t.Setenv("MORA_NO_NOTIFY", "")
-	// Byte-clean invariant (T-13-07): Brief must not write to any stream.
-	// We capture os.Stdout/os.Stderr around the call and assert nothing was emitted.
-	// The signature takes no io.Writer by design; this guards the side-effect-only
-	// contract against an accidental fmt.Print sneaking in.
-	rr := &recordingRunner{}
-	var buf bytes.Buffer
-	// Brief takes no Writer; if a future change added one, this would catch a leak.
-	// Here we simply assert the function compiles to a no-Writer signature and that
-	// the recording runner — not any buffer — is the sole sink.
-	if err := Brief("briefs/x-brief.md", nil, rr.run, "darwin"); err != nil {
-		t.Fatalf("Brief returned error: %v", err)
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("Brief wrote %d bytes to a buffer it should never touch", buf.Len())
 	}
 }
 

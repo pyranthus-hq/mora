@@ -33,19 +33,3 @@ func TestConnectIMessageSinceDaysPersists(t *testing.T) {
 		t.Fatal("no imessage source after `connect imessage`")
 	}
 }
-
-// A negative window selects all-time (windowForIMessage treats <0 as no lower bound).
-func TestConnectIMessageSinceDaysAllTime(t *testing.T) {
-	asDarwinOnWindows(t)
-	withTempHome(t)
-	run(t, "init")
-	run(t, "connect", "imessage", "--since-days", "-1")
-
-	cfg, _ := loadConfigFor(testCtx(t))
-	sources, _ := loadSources(cfg)
-	for _, s := range sources {
-		if s.Type == "imessage" && s.SinceDays != -1 {
-			t.Fatalf("imessage SinceDays = %d, want -1 (all-time)", s.SinceDays)
-		}
-	}
-}

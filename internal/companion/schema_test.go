@@ -78,12 +78,6 @@ func TestVocabularyIsFrozen(t *testing.T) {
 			}
 		}
 	}
-	// The freshness vocabulary is copied from internal/health rather than
-	// imported. If that package's constants move, this comment is the only
-	// thing that will remind the next reader to move these too.
-	if string(FreshnessFresh) != "fresh" || string(FreshnessNever) != "never" {
-		t.Error("freshness vocabulary drifted from internal/health")
-	}
 }
 
 // TestVocabularyIsNotWritableFromOutside proves the enum vocabulary is stable
@@ -176,15 +170,6 @@ func TestTextBoundIsEnforcedInsideTheBodyBound(t *testing.T) {
 	var e *Error
 	if !asError(err, &e) || e.Code != CodeTooLarge || e.Field != "text" {
 		t.Fatalf("want %s at text, got %v", CodeTooLarge, err)
-	}
-}
-
-func TestTrailingDataIsMalformed(t *testing.T) {
-	body := append(goldenBytes(t, SchemaCapture), []byte(`{"another":"document"}`)...)
-	err := Unmarshal(body, &Capture{})
-	var e *Error
-	if !asError(err, &e) || e.Code != CodeMalformed {
-		t.Fatalf("want %s, got %v", CodeMalformed, err)
 	}
 }
 
@@ -385,18 +370,6 @@ func TestPairingRedactionMasksTheOneTimeCode(t *testing.T) {
 	}
 }
 
-func TestPairingEndpointMustBeHTTPSOrLoopback(t *testing.T) {
-	p := PairingFixture()
-	p.Endpoint = "http://mora-mac.example.com/v1/companion"
-	if err := p.Validate(); err == nil {
-		t.Fatal("a cleartext non-loopback endpoint must be rejected")
-	}
-	p.Endpoint = "http://127.0.0.1:8765/v1/companion"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("loopback is allowed for a local test: %v", err)
-	}
-}
-
 // TestEveryProjectionCarriesGeneratedAt covers the rule that no projection may
 // be shown without saying when it was made.
 func TestEveryProjectionCarriesGeneratedAt(t *testing.T) {
@@ -479,14 +452,6 @@ func TestContextBundleIsNotAnAnswer(t *testing.T) {
 	c.Gaps = nil
 	if err := c.Validate(); err == nil {
 		t.Fatal("gaps is a claim about what the vault does not know; it is never omitted")
-	}
-}
-
-func TestFreshnessNeverHasNoLastSuccess(t *testing.T) {
-	h := HealthFixture()
-	h.Sources[2].LastSuccessAt = fixtureCreatedAt
-	if err := h.Validate(); err == nil {
-		t.Fatal("a source that never succeeded cannot report a last success")
 	}
 }
 

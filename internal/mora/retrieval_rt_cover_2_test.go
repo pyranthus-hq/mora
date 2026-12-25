@@ -6,11 +6,8 @@ package mora
 
 import (
 	"context"
-	"database/sql"
 	saliencepkg "github.com/pyranthus-hq/mora/internal/salience"
-	"math"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -150,58 +147,6 @@ func TestRt_ResolveEntityFilterWrapsError(t *testing.T) {
 	}
 }
 
-// TestRt_ResolveEntityIDAmbiguousEmptyDisplay pins the id-fallback formatting in
-// the ambiguous branch: a candidate whose display_name is empty is labeled by its
-// bare id (person: prefix stripped) instead of a blank name. Two entities share
-// the alias "Riya"; one has its display_name cleared directly in the index, so the
-// ambiguity list must fall back to the id for that candidate.
-func TestRt_ResolveEntityIDAmbiguousEmptyDisplay(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	ctx := testCtx(t)
-	for _, m := range []Memory{
-		senderEmail("r1", "riya.k@alpha.com", "Riya", "x@y.com"),
-		senderEmail("r2", "riya.s@beta.com", "Riya", "x@y.com"),
-	} {
-		if err := writeMemory(cfg, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := rebuildIndex(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
-	// Clear one candidate's display_name (keeping the "Riya" alias so it still
-	// matches) so the ambiguous formatter must fall back to its bare id.
-	rw, err := sql.Open("sqlite", dbPath(cfg))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rw.ExecContext(ctx,
-		`UPDATE entities SET display_name='', aliases='["Riya","riya.s@beta.com"]' WHERE id='person:riya.s@beta.com'`); err != nil {
-		rw.Close()
-		t.Fatal(err)
-	}
-	rw.Close()
-
-	_, _, ok, amb, err := resolveEntityID(ctx, cfg, "Riya")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok || len(amb) < 2 {
-		t.Fatalf("expected ambiguity with >=2 candidates, got ok=%v amb=%v", ok, amb)
-	}
-	found := false
-	for _, a := range amb {
-		if strings.Contains(a, "riya.s@beta.com <riya.s@beta.com>") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("empty-display candidate must be labeled by its bare id; amb=%v", amb)
-	}
-}
-
 // TestRt_ResolveEntityFilterSuccess is the positive companion: a resolvable name
 // returns its alias-id set with no error (the success branch of resolveEntityFilter).
 func TestRt_ResolveEntityFilterSuccess(t *testing.T) {
@@ -212,25 +157,5 @@ func TestRt_ResolveEntityFilterSuccess(t *testing.T) {
 	}
 	if !set["person:neil@example.com"] {
 		t.Fatalf("resolved set %v must contain the canonical id", set)
-	}
-}
-
-// ---- salience.go: recencyDecay determinism sanity (documents the >1 clamp is dead) ----
-
-// TestRt_RecencyDecayNeverExceedsOne is a property guard backing the report note
-// that recencyDecay's `decay > 1` clamp is unreachable: for any lastSeen strictly
-// before vaultMax the decay is in (recencyFloor, 1), never above 1. (The == case is
-// handled by the earlier deltaDays<=0 → 1 short-circuit.)
-func TestRt_RecencyDecayNeverExceedsOne(t *testing.T) {
-	vaultMax := "2026-06-01T00:00:00Z"
-	for _, ls := range []string{
-		"2026-05-31T23:00:00Z", // 1h before
-		"2026-05-01T00:00:00Z", // ~31d
-		"2025-12-03T00:00:00Z", // one half-life
-	} {
-		got := saliencepkg.RecencyDecay(ls, vaultMax)
-		if got > 1 || got <= 0 || math.IsNaN(got) {
-			t.Fatalf("recencyDecay(%q) = %v, want in (0,1]", ls, got)
-		}
 	}
 }

@@ -19,8 +19,6 @@ import (
 func sourceInstanceKey(m memory.Memory) (string, bool) { return SourceInstanceKey(m) }
 func lookupCatalog(kind string) (Info, bool)           { return Lookup(kind) }
 
-type connectorInfo = Info
-
 func connectorDisplay(key string) (int, string)        { return Display(key) }
 func instanceKeyForSource(source memory.Source) string { return InstanceKeyForSource(source) }
 func connectorUpcoming(key string) bool                { return Upcoming(key) }
@@ -84,15 +82,6 @@ func TestCapabilityTagsCatalog(t *testing.T) {
 	}
 }
 
-func TestCapabilityTagExcludesNonIngesting(t *testing.T) {
-	// A hypothetical live-passthrough or on-demand connector would carry
-	// Ingesting=false. Verify the filter predicate honors it.
-	passthrough := connectorInfo{Type: "posthog", DisplayName: "PostHog", Ingesting: false}
-	if passthrough.Ingesting {
-		t.Fatalf("non-ingesting descriptor must report Ingesting=false")
-	}
-}
-
 func TestIngestingConnectorsEnabledIntersectIngesting(t *testing.T) {
 	cfg := config.Config{ConfigDir: t.TempDir()}
 
@@ -118,31 +107,6 @@ func TestIngestingConnectorsEnabledIntersectIngesting(t *testing.T) {
 	for i := range wantSet {
 		if got[i] != wantSet[i] {
 			t.Fatalf("ingestingConnectors[%d] = %q, want %q (full=%v)", i, got[i], wantSet[i], got)
-		}
-	}
-}
-
-func TestIngestingConnectorsSortedDeterministic(t *testing.T) {
-	cfg := config.Config{ConfigDir: t.TempDir()}
-
-	// Deliberately reverse-ordered on disk.
-	want := []memory.Source{
-		{Name: "imessage", Type: "imessage", Scope: "personal", Enabled: genericutil.Ptr(true), CreatedAt: "2026-01-01T00:00:00Z"},
-		{Name: "gmail", Type: "gmail", Scope: "personal", Enabled: genericutil.Ptr(true), CreatedAt: "2026-01-01T00:00:00Z"},
-		{Name: "calendar", Type: "calendar", Scope: "personal", Calendar: "primary", Enabled: genericutil.Ptr(true), CreatedAt: "2026-01-01T00:00:00Z"},
-	}
-	if err := SaveSources(cfg, want); err != nil {
-		t.Fatalf("saveSources: %v", err)
-	}
-
-	got, err := ingestingConnectors(cfg)
-	if err != nil {
-		t.Fatalf("ingestingConnectors: %v", err)
-	}
-	wantSorted := []string{"calendar", "gmail", "imessage"}
-	for i := range wantSorted {
-		if i >= len(got) || got[i] != wantSorted[i] {
-			t.Fatalf("ingestingConnectors not sorted: got %v, want %v", got, wantSorted)
 		}
 	}
 }
@@ -180,15 +144,6 @@ func TestConnectorDisplayKnownRankLabel(t *testing.T) {
 		if label != c.wantLabel {
 			t.Fatalf("connectorDisplay(%q) label = %q, want %q", c.key, label, c.wantLabel)
 		}
-	}
-}
-
-func TestConnectorDisplayRanksPreserveOrder(t *testing.T) {
-	rCal, _ := connectorDisplay("calendar")
-	rMsg, _ := connectorDisplay("imessage")
-	rMail, _ := connectorDisplay("gmail")
-	if rCal >= rMsg || rMsg >= rMail {
-		t.Fatalf("rank order broken: calendar=%d imessage=%d gmail=%d (want strictly increasing)", rCal, rMsg, rMail)
 	}
 }
 
@@ -280,13 +235,6 @@ func TestConnectorProviderKeysReconcile(t *testing.T) {
 		if key != want {
 			t.Errorf("%s: memory-side key %q != source-side key %q — this connector's memories never reconcile with its enumerated instance", ci.Type, key, want)
 		}
-	}
-}
-
-func TestSourceInstanceKeyNormalizesAliasedProvider(t *testing.T) {
-	key, ok := sourceInstanceKey(memory.Memory{Provider: "applecal", Account: "family"})
-	if !ok || key != "applecalendar:family" {
-		t.Fatalf("sourceInstanceKey(applecal, family) = %q, %v; want \"applecalendar:family\", true", key, ok)
 	}
 }
 

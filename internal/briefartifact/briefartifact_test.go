@@ -27,14 +27,6 @@ func TestPathCanonicalizesToUTC(t *testing.T) {
 	}
 }
 
-func TestPathLivesUnderVault(t *testing.T) {
-	vault := filepath.Join(t.TempDir(), "vault")
-	got := Path(vault, fixedNow)
-	if filepath.Dir(got) != filepath.Join(vault, "briefs") {
-		t.Fatalf("path outside vault: %q", got)
-	}
-}
-
 func TestWriteReturnsPathAndReplacesSameDay(t *testing.T) {
 	vault := filepath.Join(t.TempDir(), "vault")
 	path, err := Write(vault, fixedNow, []byte("first"))

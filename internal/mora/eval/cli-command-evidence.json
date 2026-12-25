@@ -484,7 +484,7 @@
         "json": {"status": "not_supported", "reason": "usage controls and report are text-only."},
         "state": {"status": "test", "tests": ["TestCoreA_CmdUsageAndReport", "TestUsageLoggedToStateNotVault"]},
         "error": {"status": "test", "tests": ["TestCoreA_UsageReportSkipsMalformedLines"]},
-        "refusal": {"status": "test", "tests": ["TestUsageDisabledByDoNotTrack", "TestUsageDisabledByOffMarker"], "reason": "DO_NOT_TRACK and the off marker refuse all usage writes."}
+        "refusal": {"status": "test", "tests": ["TestCoreB_UtilLogUsageDisabledDoNotTrack", "TestCoreB_UtilLogUsageDisabledOffMarker"], "reason": "DO_NOT_TRACK and the off marker refuse all usage writes."}
       }
     },
     {
@@ -505,7 +505,7 @@
         "success": {"status": "test", "tests": ["TestMCPInitializeServesInstructions", "TestCoreB_McpServeSkipsNotificationAndMalformed", "TestMCPWritePolicyProposeStagesThenOwnerApproves", "TestMCPProposalShowFullContentReadOnly", "TestMCPProposalShowEffectiveDefaults"]},
         "json": {"status": "test", "tests": ["TestMCPToolsCallReturnsCallToolResult", "TestMCPProposalShowFullContentReadOnly"], "reason": "MCP serve is a JSON-RPC pipe; proposal show emits a versioned CLI receipt."},
         "state": {"status": "test", "tests": ["TestCoreB_McpCallWriteMemoryHappy", "TestCoreB_McpCallDeleteMemoryHappy", "TestMCPWritePolicyProposeStagesThenOwnerApproves"], "reason": "Tool calls may mutate Mora state; propose mode stages writes for explicit local approval."},
-        "error": {"status": "test", "tests": ["TestCoreB_McpServeScannerError", "TestServeMCPOverHardCapErrorsLoudly", "TestMCPProposalShowRejectsInvalidOrMissingInput"]},
+        "error": {"status": "test", "tests": ["TestCoreB_McpServeScannerError", "TestCoreB_McpServeOverCapLine", "TestMCPProposalShowRejectsInvalidOrMissingInput"]},
         "refusal": {"status": "test", "tests": ["TestCoreB_McpCallDeleteMemoryMissingID", "TestMCPWritePolicyReadonlyRefusesMutationsBeforeLookup", "TestMCPWritePolicyProposeNeverStagesDelete", "TestMCPProposalShowRefusesUnsafeFiles", "TestMCPProposalShowMasksCredentialPatterns"]}
       }
     },

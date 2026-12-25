@@ -22,18 +22,3 @@ func TestServeMCPHandlesOversizedRequestLine(t *testing.T) {
 		t.Fatalf("no response for the oversized request; stdout=%q", out.String())
 	}
 }
-
-// And a line beyond the new hard cap must fail LOUDLY (actionable error), not
-// silently — honesty rule.
-func TestServeMCPOverHardCapErrorsLoudly(t *testing.T) {
-	pad := strings.Repeat("a", mcpMaxRequestBytes+1024)
-	line := `{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"_pad":"` + pad + `"}}` + "\n"
-	var out bytes.Buffer
-	err := serveMCP(context.Background(), &out, strings.NewReader(line))
-	if err == nil {
-		t.Fatal("expected an error for a request beyond the hard cap")
-	}
-	if !strings.Contains(err.Error(), "exceeded") {
-		t.Fatalf("error should say the request exceeded the cap, got: %v", err)
-	}
-}

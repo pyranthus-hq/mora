@@ -123,9 +123,6 @@ func TestLifecycleEvidenceOrderingReturnsOriginalIndex(t *testing.T) {
 }
 
 func TestLifecycleCompatibilityHelpers(t *testing.T) {
-	for _, text := range []string{"deadline moved to monday", "this is cancelled", "got the reviewer list", "we uploaded the reviewer list", "nothing changed"} {
-		Transition(text)
-	}
 	if !StrictlyAfter("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z") || StrictlyAfter("bad", "2026-01-02T00:00:00Z") {
 		t.Fatal("strict ordering")
 	}
@@ -153,8 +150,6 @@ func TestLifecycleCompatibilityHelpers(t *testing.T) {
 	if DedupCandidate(a, b) {
 		t.Fatal("weak candidate")
 	}
-	cases := [][2]Item{{a, b}}
-	_ = cases
 	b = a
 	b.OpenedBy.OccurredAt = "2026-07-21T00:00:00Z"
 	if !EvidenceLess(a, b) {
@@ -222,9 +217,6 @@ func TestApplyLifecycleProjectionBranches(t *testing.T) {
 	if ambiguous[0].Gap == "" || ambiguous[1].Gap == "" {
 		t.Fatalf("ambiguous=%+v", ambiguous)
 	}
-	ordered := []Evidence{{MemoryID: "z", Text: "b", OccurredAt: "2026-07-20T12:00:00Z"}, {MemoryID: "z", Text: "b", OccurredAt: "2026-07-20T11:00:00Z"}, {MemoryID: "a", Text: "c", OccurredAt: "2026-07-20T11:00:00Z"}, {MemoryID: "a", Text: "a", OccurredAt: "2026-07-20T11:00:00Z"}}
-	_ = ApplyLifecycle(nil, ordered)
-
 }
 
 func TestCounterpartyLinkedRejectsConflictingStableAtoms(t *testing.T) {

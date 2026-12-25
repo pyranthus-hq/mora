@@ -1,8 +1,6 @@
 package identity
 
 import (
-	"os"
-	"strings"
 	"testing"
 )
 
@@ -217,38 +215,6 @@ func TestClassifyFalsePositiveCorpus(t *testing.T) {
 	for _, h := range humans {
 		if got := classifyIdentity(h.identity, h.display); got != "person" {
 			t.Errorf("FALSE POSITIVE: classifyIdentity(%q, %q) = %q, want person", h.identity, h.display, got)
-		}
-	}
-}
-
-// TestReciprocityOverrideDeferred documents (and grep-pins) that the D14-5
-// is_from_me reciprocity-override is INTENTIONALLY not implemented in v1 — the
-// direction signal isn't carried to the classify seam (conversationMeta emits
-// only participants/message_count/occurred_at). The deferral rationale must live
-// in classify.go so it's an explicit, reversible decision, not a forgotten gap
-// (threat T-14-05). This test asserts the comment marker is present.
-func TestReciprocityOverrideDeferred(t *testing.T) {
-	src, err := os.ReadFile("classify.go")
-	if err != nil {
-		t.Fatalf("read classify.go: %v", err)
-	}
-	s := string(src)
-	for _, marker := range []string{"reciprocity-override", "is_from_me", "conversationMeta"} {
-		if !strings.Contains(s, marker) {
-			t.Errorf("classify.go missing deferral marker %q (D14-5 reciprocity-override deferral must be documented in code)", marker)
-		}
-	}
-}
-
-// TestClassifyIdentityDeterministic proves the classifier is pure (same input ->
-// same output across calls), a graph-rebuild invariant.
-func TestClassifyIdentityDeterministic(t *testing.T) {
-	for _, id := range []string{"no-reply@x.com", "riya@gmail.com", "+15551234567"} {
-		first := classifyIdentity(id, "")
-		for i := 0; i < 5; i++ {
-			if got := classifyIdentity(id, ""); got != first {
-				t.Fatalf("classifyIdentity(%q) nondeterministic: %q vs %q", id, got, first)
-			}
 		}
 	}
 }

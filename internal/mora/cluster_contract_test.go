@@ -118,7 +118,7 @@ import (
 //	      fallback collapsed a 200-thread same-sender fixture, all sharing one
 //	      CreatedAt, into a single giant cluster — see
 //	      TestClusterContractNoOccurredAtNoFallback and
-//	      TestClusterContractAntiHubRefusalCap below.); AND
+//	      TestClusterContractRefusalCapBoundary5vs6 below.); AND
 //	  (b) their participant-identity sets intersect, where a memory's identity
 //	      set is the lowercased, trimmed union of Meta["from"], Meta["to"],
 //	      Meta["cc"], Meta["attendees"], Meta["organizer"], and the "handle" of
@@ -145,8 +145,7 @@ import (
 // records stays an independent hit; none of them cluster with each other at
 // all. This is precision-first: a hub pattern (e.g. one sender fanning out to
 // many distinct recipients, all sharing an instant) is a sign the anchor is
-// too weak to safely collapse, not evidence of one real-world event (see
-// TestClusterContractAntiHubRefusalCap). A refused candidate's records are
+// too weak to safely collapse, not evidence of one real-world event. A refused candidate's records are
 // excluded from clustering for the REST of that query's walk — refusal is
 // final, not a smaller retry: none of them get a second chance to cluster
 // with each other, or with anything else, once refused (see
@@ -914,60 +913,6 @@ func TestClusterContractWindowBoundary(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-//  9. REGRESSION PIN — the refusal cap. 8 memories share one sender to 8
-//     distinct recipients, all at the SAME occurred_at (a classic hub/fan-out
-//     pattern — a broadcast, not one real-world event). 8 > the 5-member cap,
-//     so the candidate cluster must be refused whole: NO clustering at all,
-//     all 8 remain independent top-level hits. This is the distilled
-//     seedBudgetFixture pathology (mora_mcp_budget_test.go's 200-same-sender
-//     fixture) at a size (8) just past the cap, so the refusal itself — not
-//     merely "no CreatedAt fallback" — is exercised (occurred_at is set
-//     explicitly here, so Rule 2 would otherwise happily link all 8). PASS
-//     today (nothing implemented, so nothing over-clusters); the guard is
-//     against a FUTURE implementation that clusters the hub with no cap.
-//
-// ---------------------------------------------------------------------------
-func TestClusterContractAntiHubRefusalCap(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-
-	const occurredAt = "2026-06-25T12:00:00Z"
-	for i := 0; i < 8; i++ {
-		id := fmt.Sprintf("hub/thread-%02d", i)
-		if err := writeMemory(cfg, Memory{
-			ID: id, Scope: "personal", Type: "email",
-			Title:     fmt.Sprintf("Hub Fanout Regression %02d", i),
-			Source:    "gmail",
-			CreatedAt: occurredAt,
-			Meta: map[string]any{
-				"occurred_at": occurredAt,
-				"from":        []string{"zara@example.com"},
-				"to":          []string{fmt.Sprintf("member%02d@example.com", i)},
-			},
-			Text: "Hub fanout regression body text for the anti-hub refusal cap contract.",
-		}); err != nil {
-			t.Fatalf("seed %s: %v", id, err)
-		}
-	}
-
-	ctx := testCtx(t)
-	if _, err := rebuildIndex(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	res := mcpResult(t, budgetCall("search_memory", `{"query":"Hub Fanout Regression","limit":10}`))
-	rows := resultRows(t, res)
-	if len(rows) != 8 {
-		t.Fatalf("refusal cap: candidate cluster of 8 (> 5-member cap) must refuse whole, "+
-			"leaving 8 independent hits, got %d: %v", len(rows), rows)
-	}
-	if envelopeContainsKey(t, res, "corroborating") {
-		t.Fatal("refusal cap: a refused over-cap candidate must carry no corroborating key at all")
-	}
-}
-
-// ---------------------------------------------------------------------------
 //  10. REGRESSION PIN — no CreatedAt fallback, ever. Two memories share full
 //     person-identity overlap and CreatedAt values close together, but
 //     NEITHER carries meta.occurred_at. Rule 2 must never link them: an
@@ -1389,8 +1334,8 @@ func TestClusterContractContextMemoryBudgetUnderCeiling(t *testing.T) {
 //  16. P2 HARDENING — refusal-cap boundary. Exactly 5 total members (head +
 //     4 corroborating) is AT the clusterMaxMembers cap, not over it, and must
 //     commit; exactly 6 (head + 5) exceeds it and must refuse whole. Distilled
-//     from the same hub/fan-out pathology as TestClusterContractAntiHubRefusalCap
-//     (which tests well past the cap, at 8), pinned here at the exact boundary.
+//     from the hub/fan-out pathology (one sender, many recipients, one instant),
+//     pinned here at the exact boundary.
 //     GREEN today: cluster.go's clusterMaxMembers=5 check (`len(candidates)+1 >
 //     clusterMaxMembers`) already gets the boundary right.
 //

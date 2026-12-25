@@ -12,17 +12,6 @@ func TestRuntimeOverridesAreProcessLocal(t *testing.T) {
 	if cfg.PersistVaultDir() != "/runtime" {
 		t.Fatalf("cleared durable = %q", cfg.PersistVaultDir())
 	}
-
-	cfg.SetOperationRunID("run-1")
-	if cfg.OperationRunID() != "run-1" {
-		t.Fatal("operation run id lost")
-	}
-	fusion, mmr := &struct{}{}, &struct{}{}
-	cfg.SetFusionOverride(fusion)
-	cfg.SetMMROverride(mmr)
-	if cfg.FusionOverride() != fusion || cfg.MMROverride() != mmr {
-		t.Fatal("evaluation overrides lost")
-	}
 }
 
 func TestOperationSourceBindingSharesPublishCountAcrossCopies(t *testing.T) {

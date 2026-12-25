@@ -118,7 +118,8 @@ func TestClaimExclusiveDurableFallbackConcurrentSingleWinner(t *testing.T) {
 		for i := range temps {
 			temps[i] = filepath.Join(dir, fmt.Sprintf("temp-%d", i))
 			bodies[i] = bytes.Repeat([]byte{byte('A' + i)}, 4096)
-			if err := WriteDurable(temps[i], bodies[i], 0600); err != nil {
+			// The staged temp needs no sync here: the race under test is the claim.
+			if err := os.WriteFile(temps[i], bodies[i], 0600); err != nil {
 				t.Fatal(err)
 			}
 		}

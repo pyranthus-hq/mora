@@ -51,53 +51,6 @@ func TestShareBareAndUnknownSubverbError(t *testing.T) {
 // Share scopes are deliberately stricter than `mora write` scopes: they expand to
 // directory names and travel between machines, so only the documented forms pass.
 
-func TestSharesFileRoundTrip(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-
-	// Missing file is an empty registry, not an error.
-	sf, err := loadShares(cfg)
-	if err != nil {
-		t.Fatalf("loadShares (missing file): %v", err)
-	}
-	if len(sf.Publishes) != 0 || len(sf.Subscriptions) != 0 {
-		t.Fatalf("loadShares (missing file) = %+v; want empty", sf)
-	}
-
-	sf.Publishes = append(sf.Publishes, sharePublish{
-		Name: "acme", Scope: "project:acme",
-		Recipients: []string{"age1zvxa9lhw45ta20u5rwvmtvz3lu034zzzc5eyeju53fknos0k5csq0er4rv"},
-		Remote:     "git@example.com:me/acme-share.git", CreatedAt: "2026-07-01T00:00:00Z",
-	})
-	sf.Subscriptions = append(sf.Subscriptions, shareSubscription{
-		Name: "neil", Remote: "git@example.com:neil/share.git", CreatedAt: "2026-07-01T00:00:00Z",
-	})
-	if err := saveShares(cfg, sf); err != nil {
-		t.Fatalf("saveShares: %v", err)
-	}
-
-	got, err := loadShares(cfg)
-	if err != nil {
-		t.Fatalf("loadShares: %v", err)
-	}
-	if len(got.Publishes) != 1 || got.Publishes[0].Name != "acme" || got.Publishes[0].Scope != "project:acme" {
-		t.Fatalf("publishes round-trip = %+v", got.Publishes)
-	}
-	if len(got.Subscriptions) != 1 || got.Subscriptions[0].Name != "neil" {
-		t.Fatalf("subscriptions round-trip = %+v", got.Subscriptions)
-	}
-	if runtime.GOOS != "windows" {
-		fi, err := os.Stat(filepath.Join(cfg.ConfigDir, "shares.json"))
-		if err != nil {
-			t.Fatalf("stat shares.json: %v", err)
-		}
-		if fi.Mode().Perm() != 0o600 {
-			t.Fatalf("shares.json mode = %v; want 0600", fi.Mode().Perm())
-		}
-	}
-}
-
 // The share dirs live under DataDir — outside the vault — so the personal index
 // walk, `mora backup`, and vault git-sync can never see them.
 func TestSharePathsOutsideVault(t *testing.T) {

@@ -20,7 +20,6 @@ func TestMapItemBasics(t *testing.T) {
 	}
 
 	m := MapItem(it, "personal", 1000)
-	assertMappedMemoryShape(t, m)
 
 	if m.StableID != StableID(it.Kind, it.ProviderID) {
 		t.Fatalf("stable id: %s", m.StableID)
@@ -183,30 +182,6 @@ func TestMapItemTombstone(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, m.DeletedAt); err != nil {
 		t.Fatalf("DeletedAt must be RFC3339: %q: %v", m.DeletedAt, err)
 	}
-}
-
-func assertMappedMemoryShape(t *testing.T, m MappedMemory) {
-	t.Helper()
-	_ = []string{
-		m.StableID,
-		m.Scope,
-		m.Type,
-		m.Title,
-		m.Body,
-		m.Source,
-		m.CreatedAt,
-		m.Provider,
-		m.ProviderID,
-		m.ContentHash,
-		m.LastSynced,
-		m.DeletedAt,
-	}
-	_ = []int{m.OriginalSize, m.IngestedSize}
-	_ = []bool{m.Truncated}
-	_ = []Attachment{}
-	_ = m.Tags
-	_ = m.Attachments
-	_ = m.Meta
 }
 
 // TestMapItemTruncationNeverSplitsARune checks every byte offset inside 2-, 3-

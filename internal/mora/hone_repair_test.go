@@ -63,7 +63,6 @@ func TestHoneRepairChildEnvironment(t *testing.T) {
 	if env["PATH"] != os.Getenv("PATH") {
 		t.Fatal("prerequisite toolchain lost")
 	}
-	TestCLIRegistryMatchesProductionDispatch(t)
 	var help strings.Builder
 	if err := cmdHone(context.Background(), []string{"--help"}, &help, &help); err != nil {
 		t.Fatal(err)
