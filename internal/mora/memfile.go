@@ -96,6 +96,12 @@ func findMemoryRawWithReader(cfg Config, id string, read func(string) (Memory, e
 	if err != nil {
 		return Memory{}, err
 	}
+	return findMemoryInFiles(files, id, read)
+}
+
+// findMemoryInFiles is the lookup over a file list the caller already has, so a
+// caller with many ids lists the vault once.
+func findMemoryInFiles(files []string, id string, read func(string) (Memory, error)) (Memory, error) {
 	// Google memories store an ID like "gmail_thread/abc" but are filed under the
 	// SafeFilename form "gmail_thread_abc.md", so match both shapes. On Windows
 	// the on-disk name is the osSafeBase form (reserved chars mapped + a hash
