@@ -95,27 +95,26 @@ func calendarEventsInRange(cfg Config, start, end time.Time, source string) ([]M
 		start  time.Time
 	}
 	var rows []row
-	for _, path := range files {
-		m, err := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, err error) {
 		if err != nil || m.DeletedAt != "" || !g.memoryVisible(m.ID) || memory.IsTentative(m) {
-			continue
+			return
 		}
 		if source == "calendar" && m.Provider != "calendar" {
-			continue
+			return
 		}
 		if source == "applecalendar" && m.Provider != "applecal" {
-			continue
+			return
 		}
 		stamp, ok := eventStartOf(m)
 		if !ok {
-			continue
+			return
 		}
 		at, ok := rfc3339Instant(stamp)
 		if !ok || at.Before(start) || !at.Before(end) {
-			continue
+			return
 		}
 		rows = append(rows, row{m, at})
-	}
+	})
 	sort.Slice(rows, func(i, j int) bool {
 		if !rows[i].start.Equal(rows[j].start) {
 			return rows[i].start.Before(rows[j].start)
