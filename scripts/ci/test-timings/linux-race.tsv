@@ -1,5 +1,7 @@
 # Per-test seconds for scripts/ci/gotest_shard.py: internal/mora, go test -race,
 # 4-core Linux, one serial process (local baseline 2026-11-21).
+# 20 rows added 2026-12-25 from CI run 51843140279 (race shards, 4 worker
+# processes): tests that had no recorded time, among them TestHoneIndependentAcceptanceGate.
 TestA1AutomatedSendersClassifiedService	0.190
 TestA1GetEntityServiceConsistency	0.170
 TestA1RecipientLabelDoesNotMisclassify	0.120
@@ -991,6 +993,11 @@ TestGateNamedVsAll	0.070
 TestGazetteerBodyMentionEdge	0.130
 TestGazetteerEmailInBodyNoEdge	0.120
 TestGazetteerNoDuplicateForParticipant	0.120
+TestGeneralHoneArtifactsAndReadback	10.500
+TestGeneralHoneInputBounds	1.100
+TestGeneralHoneOriginalDemoVerdicts	116.600
+TestGeneralHonePairedVerdicts	16.400
+TestGeneralHoneSkillsAndHarnesses	23.200
 TestGenericLoopbackAPIRefusesADeviceToken	0.060
 TestGetEntityDossierShape	0.160
 TestGetEntityHonorsMaxTokens	0.400
@@ -1187,6 +1194,20 @@ TestHoldPatternsKnownGaps	0.010
 TestHoldPatternsMustHold	0.040
 TestHoldPatternsMustPass	0.180
 TestHoldPatternsSeeThroughBenignInvisibles	0.010
+TestHoneContainmentAndIsolation	110.400
+TestHoneExitContract	90.800
+TestHoneImportReplayPreservesHistory	103.500
+TestHoneIndependentAcceptanceGate	129.500
+TestHoneNeverAdopts	8.400
+TestHoneReadback744GenuineArchive	7.100
+TestHoneReadback744Governance	51.300
+TestHoneReadback744HarnessContract	27.200
+TestHoneReadback744LegacyResultCompatibility	49.100
+TestHoneReadback744Outcomes	10.400
+TestHoneRunPassAndShowIdentity	8.900
+TestHoneShowArtifactChecksumsStable	45.000
+TestHoneSyntheticHarnessControl	135.200
+TestHoneWorksWithoutDrona	46.800
 TestHookClientFlagRejectsUnknownClient	0.000
 TestHookInstallFreshSettings	0.000
 TestHookInstallGlobalThreeHooksIdempotent	0.000
@@ -1771,6 +1792,7 @@ TestRebuildIsAtomicWhenGraphWriteFails	0.200
 TestRebuildListsVaultInsideWriteLock	0.110
 TestRebuildMaterializesStructuralEdges	0.120
 TestRebuildMaterializesStructuralEntities	0.230
+TestRebuildNeverMixesModelVersionsUnderOneDigest	4.200
 TestRebuildPersistsSalienceMicros	0.180
 TestRebuildReplacesUnstemmedFTSTables	0.230
 TestRebuildSalienceColumnIsAdditive	0.130
