@@ -241,7 +241,7 @@ func indexMutateOnce(ctx context.Context, cfg Config, allowEmpty bool, fallback 
 	// O(vault) hash walk (that is the whole point of skipping the full rebuild), so
 	// the manifest is ABSENT until the next full rebuild — doctor then reads
 	// "unverified", never a false CRITICAL after every `mora write`.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM index_meta WHERE key LIKE 'vault_manifest_%'`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM index_meta WHERE key LIKE 'vault_manifest_%' AND key<>?`, vectorTextsKey); err != nil {
 		return err
 	}
 
@@ -260,6 +260,9 @@ func indexMutateOnce(ctx context.Context, cfg Config, allowEmpty bool, fallback 
 // never tombstones, so this is defensive.
 func stageUpsert(ctx context.Context, cfg Config, tx *sql.Tx, m Memory) error {
 	if err := deleteMemoryRows(ctx, tx, m.ID); err != nil {
+		return err
+	}
+	if err := markVectorTextChanged(ctx, tx, m.ID); err != nil {
 		return err
 	}
 	if m.DeletedAt == "" {

@@ -593,7 +593,14 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		count++
 	}
 
+	var kept map[string]bool // memories whose stored semantic vector is still theirs
 	if keepUnchanged {
+		// Read before the text rows below move to the new text.
+		if embedderIsSemantic(emb) {
+			if kept, err = vectorsStillValid(ctx, tx, emb, live); err != nil {
+				return count, err
+			}
+		}
 		if err := refreshTextRows(ctx, tx, live, insertRow); err != nil {
 			return count, err
 		}
@@ -628,12 +635,16 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 			return count, err
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM mem_vectors`); err != nil {
+		missing, err := dropOtherVectors(ctx, tx, kept, live)
+		if err != nil {
 			return count, err
 		}
-		if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), live); err != nil {
+		if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), missing); err != nil {
 			return count, err
 		}
+	}
+	if err := stampVectorTexts(ctx, tx, emb); err != nil {
+		return count, err
 	}
 
 	// Commitments are derived over the exact same whole-vault snapshot as the graph
