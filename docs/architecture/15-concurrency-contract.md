@@ -207,6 +207,11 @@ transaction**:
   Mora’s graph compile + `graphstore.Write(tx, result)`, `writeVectors`) so a mid-rebuild failure rolls back to the prior
   committed index rather than leaving a half-empty one.
 
+The reconcile after a write and the refresh after a sync use the same transaction
+and the same listing under the lock. They only skip text and vector rows that
+already hold the wanted values (`policyRefresh`, see the data model page), so the
+rules in this section hold for them too.
+
 Interaction with the write path: a full rebuild can never drop a committed
 on-disk memory (it re-lists the vault from disk under the lock), and a write's
 `indexUpsert` either lands before the rebuild's listing (included) or is blocked
