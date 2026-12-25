@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # No `edited`: a title or body edit does not change the code, so it must not
+  # re-run (and cancel) the whole suite. The one check that reads the PR body,
+  # readable-golden-reason, lives in pr-body.yml and does run on edits.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -11,7 +14,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A new commit supersedes a PR's in-progress run. Main's runs are never
+  # cancelled: each is the full-suite record for its commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # A property test with a random seed reports a different failure every run and
@@ -127,28 +132,50 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-  # The full race + cover suite, split in three so no job waits ~8 min on
-  # internal/mora alone. `run` and `skip` take the SAME pattern, so they are
-  # exact complements: every internal/mora test runs in exactly one of them.
-  # `^Test[A-F]` held about half of internal/mora's test time on 2026-11-09;
-  # move the letter if one half grows. `rest` is every other package, and its
-  # guard fails if the three shards stop covering exactly `go list ./...`.
-  # `needs: test` keeps the stage order above: nothing here runs until the
-  # exam ground truth is proven intact.
+  # The full race + cover suite. internal/mora (~2,300 tests, almost all serial
+  # because t.Setenv/t.Chdir forbid t.Parallel) used to run on ONE core per job.
+  # scripts/ci/gotest_shard.py compiles its test binary once and runs one worker
+  # PROCESS per core, each on a disjoint slice of `-test.list`, balanced by the
+  # per-test times in scripts/ci/test-timings/. Every shard computes the same
+  # plan from the checked-out commit, proves it is an exact partition of the
+  # listed tests, and proves every test it was assigned reported a result.
+  # --exclusive tests assert that a fixed SQLite busy_timeout absorbs every
+  # collision; they assume a machine of their own (as under `go test`), so they
+  # run alone, one at a time, after the parallel phase.
+  # `rest` is every other package (`go test` already runs packages in
+  # parallel); its guard fails if the shards stop covering `go list ./...`.
+  # No `needs:`: these start with everything else. Every job is still required,
+  # so a broken exam ground truth (the `test` job) still blocks the merge.
   test-race:
-    needs: test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [run, skip, rest]
+        shard: ["0", "1", rest]
+    env:
+      # setup-go keeps ONE cache per go.sum, saved by whichever job finishes
+      # first, so race-instrumented packages were never in it and every shard
+      # recompiled them (56-82 s). This job keeps its own build cache instead:
+      # main saves it, PRs restore main's newest. The internal/mora shards
+      # build the same binary, so they share one; `rest` builds the others.
+      # (Job-level env cannot read the runner context, hence the literal OS.)
+      RACE_CACHE: go-race-Linux-${{ matrix.shard == 'rest' && 'rest' || 'mora' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          cache: false
+      - name: Restore race build cache (seeded by main)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ env.RACE_CACHE }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ env.RACE_CACHE }}-${{ hashFiles('go.sum') }}-
+            ${{ env.RACE_CACHE }}-
       - name: go test (race + cover)
         # The race detector needs CGO. Enable it ONLY for the test run —
         # every build/release step stays CGO_ENABLED=0 (the product's thesis).
@@ -162,7 +189,12 @@ jobs:
         run: |
           mora=github.com/pyranthus-hq/mora/internal/mora
           if [ "$SHARD" != rest ]; then
-            go test -race -vet=off -count=1 -timeout=20m -covermode=atomic -"$SHARD" '^Test[A-F]' ./internal/mora
+            python3 scripts/ci/gotest_shard.py --pkg ./internal/mora \
+              --shard "$SHARD" --shards 2 --timeout 20m \
+              --build-flag=-race --build-flag=-covermode=atomic \
+              --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy)' \
+              --seed scripts/ci/test-timings/linux-race.tsv \
+              --record "test-timings/linux-race-$SHARD.tsv"
             exit
           fi
           all=$(go list ./...)
@@ -172,6 +204,25 @@ jobs:
             echo "::error::CI test shards do not cover exactly 'go list ./...'"; exit 1
           fi
           go test -race -vet=off -count=1 -timeout=20m -covermode=atomic "${rest[@]}"
+      - name: Record per-test times from main
+        # Main's full run keeps the times that rebalance the shards:
+        # scripts/ci/refresh-test-timings.sh <run-id> rewrites the seed from them.
+        if: always() && github.event_name == 'push' && matrix.shard != 'rest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-timings-linux-race-${{ matrix.shard }}
+          path: test-timings/
+          if-no-files-found: error
+      - name: Save race build cache (main only)
+        # One writer per cache: the first internal/mora shard and `rest`. A
+        # failed test still leaves a valid build cache, so save unless cancelled.
+        if: ${{ !cancelled() && matrix.shard != 'skip' && matrix.shard != '1' }}  # SCRATCH ONLY: also save on this PR so later runs can measure a warm cache
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ env.RACE_CACHE }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # Windows portability gate (#56 Phase 2 exit criterion): the FULL `go test ./...`
   # now runs on a real windows-latest runner (the `test-windows` shards below),
@@ -184,6 +235,15 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
+      - name: Put temp on the runner's local disk
+        # t.TempDir() and go's build temp default to C:, the runner's
+        # network-attached OS disk, where every FlushFileBuffers is slow.
+        # RUNNER_TEMP is on D:, the VM's local disk. Measured on the atomicio
+        # repeat step: 257 s on C:, 94 s on D:, tests unchanged.
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Native Windows review build and self-test
         shell: powershell
@@ -210,32 +270,61 @@ jobs:
           CGO_ENABLED: "0"
         run: go test -vet=off -count=3 -timeout=20m ./internal/mora -run 'TestConcurrencyContractStress|TestConcurrentRebuildsDoNotCorrupt'
       - name: Repeat atomicio fallback regression tests
+        # Unchanged test, five sequential passes as before; -v prints each
+        # test's duration. IO-bound: each pass of the single-winner race tests
+        # makes ~3,200 durable creates, i.e. ~3,200 FlushFileBuffers.
         env:
           CGO_ENABLED: "0"
-        run: go test -vet=off -count=5 -timeout=10m ./internal/atomicio/
+        run: go test -vet=off -v -count=5 -timeout=10m ./internal/atomicio/
 
   # The FULL Windows `go test ./...`, split in three the same way as the Linux
-  # `test-race` job: `run` and `skip` share one pattern, so every internal/mora
-  # test runs in exactly one of them; `rest` is every other package, guarded.
+  # `test-race` job: internal/mora in two per-core, time-balanced shards that
+  # prove their own coverage; `rest` is every other package, guarded.
   test-windows:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [run, skip, rest]
+        shard: ["0", "1", rest]
     steps:
+      - name: Put temp on the runner's local disk
+        # t.TempDir() and go's build temp default to C:, the runner's
+        # network-attached OS disk, where every FlushFileBuffers is slow.
+        # RUNNER_TEMP is on D:, the VM's local disk. Measured on the atomicio
+        # repeat step: 257 s on C:, 94 s on D:, tests unchanged.
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: go test internal/mora (${{ matrix.shard }})
+      - name: go test internal/mora (shard ${{ matrix.shard }})
         if: matrix.shard != 'rest'
         env:
           CGO_ENABLED: "0"
+          SHARD: ${{ matrix.shard }}
         # The `build-windows` job runs native Windows vet.
-        run: go test -vet=off -count=1 -timeout=20m -${{ matrix.shard }} '^Test[A-F]' ./internal/mora
+        shell: bash
+        run: |
+          # Falls back to the Linux weights until Windows times are committed;
+          # relative test cost is what balances, and it carries across.
+          python scripts/ci/gotest_shard.py --pkg ./internal/mora \
+            --shard "$SHARD" --shards 2 --timeout 20m \
+            --exclusive '(TestConcurrencyContractStress|TestNoUserVisibleSQLITEBUSY|TestShareIndexNoSQLITEBUSYAcrossProcesses|TestRetryWhileIndexBusy)' \
+            --seed scripts/ci/test-timings/windows.tsv \
+            --seed scripts/ci/test-timings/linux-race.tsv \
+            --record "test-timings/windows-$SHARD.tsv"
+      - name: Record per-test times from main
+        if: always() && github.event_name == 'push' && matrix.shard != 'rest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-timings-windows-${{ matrix.shard }}
+          path: test-timings/
+          if-no-files-found: error
       - name: go test (every other package)
         if: matrix.shard == 'rest'
         env:
@@ -250,37 +339,6 @@ jobs:
             Write-Output "::error::CI test shards do not cover exactly 'go list ./...'"; exit 1
           }
           go test -vet=off -count=1 -timeout=20m @rest
-
-  readable-golden-reason:
-    # This is deliberately data-only: it inspects changed paths and the PR body,
-    # never checks out or executes text supplied by a contributor.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Require reason for readable or contract golden changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git diff --name-only FETCH_HEAD HEAD > "$RUNNER_TEMP/changed-files.txt"
-          export CHANGED_FILES="$RUNNER_TEMP/changed-files.txt"
-          python3 - <<'PY'
-          import os, re, sys
-          changed = open(os.environ["CHANGED_FILES"], encoding="utf-8").read().splitlines()
-          golden_changed = any(path.startswith((
-              "internal/readable/testdata/", "internal/mora/testdata/contracts/"))
-              for path in changed)
-          if not golden_changed:
-              raise SystemExit(0)
-          body = os.environ.get("PR_BODY", "")
-          if not re.search(r"(?mi)^Golden change reason:\s*\S.+$", body):
-              print("::error::A readable or contract golden changed; add a non-empty 'Golden change reason:' line to the PR body.")
-              sys.exit(1)
-          PY
 
   lint:
     runs-on: ubuntu-latest
