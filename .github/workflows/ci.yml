@@ -192,7 +192,7 @@ jobs:
       - name: Save race build cache (main only)
         # One writer per cache: the first internal/mora shard and `rest`. A
         # failed test still leaves a valid build cache, so save unless cancelled.
-        if: ${{ !cancelled() && github.event_name == 'push' && matrix.shard != 'skip' && matrix.shard != '1' }}
+        if: ${{ !cancelled() && matrix.shard != 'skip' && matrix.shard != '1' }}  # SCRATCH ONLY: also save on this PR so later runs can measure a warm cache
         uses: actions/cache/save@v4
         with:
           path: |
