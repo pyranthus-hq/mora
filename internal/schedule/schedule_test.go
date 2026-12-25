@@ -84,7 +84,3 @@ func TestCoreB_UtilLaunchdSchedule(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// extractDocxText — happy path + tab/br/cr + error branches.
-// ---------------------------------------------------------------------------

@@ -18,16 +18,16 @@ import (
 )
 
 // contract_errors_test.go pins CON-07: a malformed connector response must be
-// distinguishable from unavailable, unauthorized, stale, and empty. The literal
-// statement of that requirement is the pairwise-distinctness assertion in
-// TestContractConnectorErrorClasses.
+// distinguishable from unavailable, unauthorized, stale, and empty.
+// TestContractConnectorErrorClasses pins each code to its own error_class.
+// TestErrorCodeRegistryMatchesSource (error_registry_test.go) fails when two
+// codes claim the same error_class.
 
 // TestContractConnectorErrorClasses is CON-07. Each of the five discriminations
-// resolves to its own registered code, and no two of them collide.
+// resolves to its own registered code and error_class.
 //
-// MUTATION: point any two rows below at the same code, or make
-// connectorCodeForCause return one code for two different causes. The pairwise
-// check must fail and name the pair.
+// MUTATION: make connectorCodeForCause return one code for two different
+// causes. The row whose code is wrong must fail.
 func TestContractConnectorErrorClasses(t *testing.T) {
 	withTempHome(t)
 	registry := loadErrorCodeRegistry(t)
@@ -98,8 +98,8 @@ func TestContractConnectorErrorClasses(t *testing.T) {
 			discrimination: connectorClassEmpty,
 			// No live producer in this phase by design: emitting `empty` on a
 			// per-source receipt is Phase 2 (ISO-02) work. The code is defined and
-			// registered here so Phase 2 has something to emit, and so the
-			// pairwise check below already covers it.
+			// registered here so Phase 2 has something to emit, and so
+			// TestErrorCodeRegistryMatchesSource already covers it.
 			produce:  nil,
 			wantCode: errCodeConnectorEmpty,
 		},

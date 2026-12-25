@@ -1302,9 +1302,10 @@ func TestServerHealthIsNeverRefusedForBusyness(t *testing.T) {
 	}
 }
 
-// TestServerReleasesTheBudgetOnEveryExit pins the release path// TestServerReleasesTheBudgetOnEveryExit pins the release path for the two ways
-// a handler can leave early. A budget that leaks on the error path is a server
-// that answers 503 forever after its first failure.
+// TestServerReleasesTheBudgetOnEveryExit pins the release path// TestServerReleasesTheBudgetOnEveryExit pins the release path when the kernel
+// call fails. A budget that leaks on the error path is a server that answers 503
+// forever after its first failure. The other early exit, a malformed body, never
+// takes the budget; TestServerDecodesContextStrictly covers it.
 func TestServerReleasesTheBudgetOnEveryExit(t *testing.T) {
 	srv, reader, _, token, _ := testServer(t)
 	handler := srv.Handler()

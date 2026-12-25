@@ -154,7 +154,7 @@ func TestMc_OsascriptRunner(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// embed_ollama.go — Dim, Embed error arm, probe error arms
+// embed_ollama.go — Embed error arm, probe error arms
 // ---------------------------------------------------------------------------
 
 // TestMc_OllamaEmbedDecodeError: a daemon that answers /api/embeddings with a

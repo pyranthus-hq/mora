@@ -31,8 +31,6 @@ func TestShouldNotify_NonDarwin_False(t *testing.T) {
 	}
 }
 
-// --- Task 1: injectable runner seam ---
-
 // --- Task 2: Brief — gated, escaped, best-effort, byte-clean ---
 
 // recordingRunner captures every invocation's argv for assertions.

@@ -12,7 +12,6 @@ import (
 //   - pulse --since-hours (SC#2: explicit ad-hoc window, NEVER advances)
 //   - pulse --advance (D-02/SC#4: default-off; the ONLY committing path)
 //   - installSchedule pulse-daily (durable wrapper, no RunAtLoad)
-//   - sourceFreshness (key off SyncStatus.Source; include never-synced — SC#3 gap)
 
 // briefSnapshotExists reports whether a watermark file was committed for an
 // instance — the preview-safety probe (no snapshot ⇒ nothing advanced).

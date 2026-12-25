@@ -332,7 +332,7 @@ A footgun baked into the fixture comment (`mora_mcp_budget_test.go:141-150`): th
 
 ### Live numbers
 
-To measure a real vault, use the stdio binary directly: `printf '<jsonrpc line>' | mora mcp serve | wc -c` (`mora_mcp_budget_test.go:311-317`).
+To measure a real vault, use the stdio binary directly: `printf '<jsonrpc line>' | mora mcp serve | wc -c`.
 
 ---
 

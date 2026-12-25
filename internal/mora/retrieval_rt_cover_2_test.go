@@ -159,5 +159,3 @@ func TestRt_ResolveEntityFilterSuccess(t *testing.T) {
 		t.Fatalf("resolved set %v must contain the canonical id", set)
 	}
 }
-
-// ---- salience.go: recencyDecay determinism sanity (documents the >1 clamp is dead) ----
