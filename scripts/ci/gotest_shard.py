@@ -45,6 +45,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -95,11 +96,39 @@ def lpt(names: list[str], weight: dict[str, float], bins: int) -> list[list[str]
     return [sorted(b) for b in out]
 
 
+def go_duration_seconds(s: str) -> float:
+    """Seconds in a Go duration such as 20m, 1h30m or 90s; 0 means no limit."""
+    if s.strip() in ("0", ""):
+        return 0.0
+    parts = re.findall(r"(\d+(?:\.\d+)?)(h|ms|m|s)", s)
+    if not parts or "".join(n + u for n, u in parts) != s.strip():
+        raise SystemExit(f"--timeout {s!r} is not a Go duration such as 20m")
+    scale = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    return sum(float(n) * scale[u] for n, u in parts)
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop one worker: test2json and the test binary it started, nothing else."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the worker's own process group
+        except ProcessLookupError:
+            pass
+
+
 class Worker(threading.Thread):
-    def __init__(self, idx, binary, pkg_dir, names, timeout, extra, env):
+    def __init__(self, idx, binary, pkg_dir, names, timeout, extra, env, limit_s=0.0):
         super().__init__(daemon=True)
         self.idx, self.binary, self.pkg_dir = idx, binary, pkg_dir
         self.names, self.timeout, self.extra, self.env = names, timeout, extra, env
+        # The outer limit. -test.timeout only starts once the tests start, so a
+        # binary that hangs in init() would otherwise hold the job until the CI
+        # job limit. 0 = no outer limit.
+        self.limit_s = limit_s
+        self.timed_out = False
         self.results: dict[str, str] = {}  # top-level test -> pass|fail|skip
         self.elapsed: dict[str, float] = {}
         self.output: dict[str, list[str]] = {}
@@ -113,9 +142,22 @@ class Worker(threading.Thread):
                "-test.v=test2json", "-test.run", pattern,
                "-test.timeout", self.timeout, *self.extra]
         start = time.monotonic()
+        # Each worker gets its own process group, so the outer limit can stop
+        # this worker's whole tree (go -> test2json -> test binary) and no other.
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                 else {"start_new_session": True})
         proc = subprocess.Popen(cmd, cwd=self.pkg_dir, env=self.env, text=True,
                                 encoding="utf-8", errors="replace",
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **group)
+
+        def expire():
+            self.timed_out = True
+            kill_tree(proc)
+
+        watchdog = threading.Timer(self.limit_s, expire) if self.limit_s > 0 else None
+        if watchdog:
+            watchdog.daemon = True
+            watchdog.start()
         for line in proc.stdout:
             try:
                 ev = json.loads(line)
@@ -135,6 +177,8 @@ class Worker(threading.Thread):
                 self.results[test] = action
                 self.elapsed[test] = float(ev.get("Elapsed", 0.0))
         self.rc = proc.wait()
+        if watchdog:
+            watchdog.cancel()
         self.wall = time.monotonic() - start
 
 
@@ -149,6 +193,9 @@ def main() -> int:
     ap.add_argument("--test-flag", action="append", default=[],
                     help="extra flag for the test binary, e.g. --test-flag=-test.shuffle=on")
     ap.add_argument("--timeout", default="20m")
+    ap.add_argument("--grace", default="90s",
+                    help="outer limit per worker = --timeout + this; stops a worker "
+                         "whose binary hangs before -test.timeout starts")
     ap.add_argument("--seed", action="append", default=[],
                     help="committed timings TSV; the first that exists is used")
     ap.add_argument("--record", help="write this shard's per-test durations here")
@@ -162,6 +209,8 @@ def main() -> int:
         raise SystemExit(f"--shard {a.shard} out of range for --shards {a.shards}")
 
     workers = a.workers or os.cpu_count() or 1
+    timeout_s = go_duration_seconds(a.timeout)
+    limit_s = timeout_s + go_duration_seconds(a.grace) if timeout_s else 0.0
     pkg_dir = Path(a.pkg).resolve()
     work = Path(tempfile.mkdtemp(prefix="gotest-shard-"))
     exe = ".exe" if os.name == "nt" else ""
@@ -171,8 +220,14 @@ def main() -> int:
     run(["go", "test", "-c", "-vet=off", *a.build_flag, "-o", str(binary), a.pkg])
     build_s = time.monotonic() - t0
 
-    listed = run([str(binary), "-test.list", "."], cwd=pkg_dir,
-                 capture_output=True).stdout.split()
+    grace_s = go_duration_seconds(a.grace)
+    try:
+        listed = run([str(binary), "-test.list", "."], cwd=pkg_dir,
+                     capture_output=True, timeout=grace_s or None).stdout.split()
+    except subprocess.TimeoutExpired:
+        log(f"::error::the test binary did not list its tests within {a.grace} "
+            f"(--grace); it may hang before the tests start")
+        return 1
     # `go test` runs Test*, Example* and Fuzz* seed corpora; never benchmarks.
     names = sorted(n for n in listed if not n.startswith("Benchmark"))
     if not names:
@@ -234,7 +289,7 @@ def main() -> int:
             covdirs.append(str(cov))
             env["GOCOVERDIR"] = str(cov)
             extra.append(f"-test.gocoverdir={cov}")
-        threads.append(Worker(i, binary, pkg_dir, s, a.timeout, extra, env))
+        threads.append(Worker(i, binary, pkg_dir, s, a.timeout, extra, env, limit_s))
     t1 = time.monotonic()
     par = threads[:len(slices)]
     for w in par:
@@ -264,6 +319,12 @@ def main() -> int:
                 sys.stdout.write("".join(w.output.get(n, [])))
         if w.rc != 0 and not any(w.results.get(n) == "fail" for n in w.names):
             bad_exit.append(w)
+    timed_out = [w for w in threads if w.timed_out]
+    for w in timed_out:
+        log(f"\n::error::worker {w.idx} was still running {limit_s:.0f}s after it started "
+            f"(--timeout {a.timeout} + --grace {a.grace}); its test binary never finished, "
+            f"for example a hang before the tests start. Stopped that worker only.")
+        sys.stdout.write("".join(w.stray[-200:]))
     for w in bad_exit:
         # Exit status without a failing test: panic, timeout, or a race report
         # after the last test. Show what the process said outside any test.
@@ -277,6 +338,13 @@ def main() -> int:
     for w in threads:
         log(f"worker {w.idx}: {len(w.names)} tests, exit {w.rc}, {w.wall:.1f}s")
     slow = sorted(elapsed.items(), key=lambda kv: -kv[1])[:5]
+    unrecorded = sorted(((elapsed[n], n) for n in mine if n not in timings and n in elapsed),
+                        reverse=True)[:10]
+    if unrecorded:
+        # Tests the committed timings lack get the median weight; print what they
+        # really took so the timings file can be corrected.
+        log("slowest without a recorded time: "
+            + ", ".join(f"{n} {t:.1f}s" for t, n in unrecorded))
     log("slowest: " + ", ".join(f"{n} {s:.1f}s" for n, s in slow))
     log(f"shard {a.shard}: build {build_s:.1f}s, run {run_s:.1f}s, "
         f"{len(failed)} failed, {len(missing)} without a result")
@@ -303,7 +371,7 @@ def main() -> int:
         log(f"::error::{len(missing)} assigned test(s) never reported a result: "
             f"{' '.join(missing[:50])}")
         rc = 1
-    if bad_exit:
+    if bad_exit or timed_out:
         rc = 1
     if rc == 0:
         log(f"ok  {a.pkg} shard {a.shard}/{a.shards}: {len(mine)} tests")
