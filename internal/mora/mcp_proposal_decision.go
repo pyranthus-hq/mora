@@ -50,7 +50,15 @@ func readMCPProposalDecision(cfg Config, id string) (*mcpProposalDecision, error
 	if !st.Mode().IsRegular() || st.Size() > 8192 {
 		return nil, errors.New("invalid MCP proposal decision record; refusing another decision")
 	}
-	body, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	body, err := readReviewSnapshot(file, st, 8192)
+	if errors.Is(err, errReviewSnapshotTooLarge) {
+		return nil, errors.New("invalid MCP proposal decision record; refusing another decision")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +255,7 @@ func lookupPublishedMemory(cfg Config, id string, want *Memory) (Memory, bool, e
 			return Memory{}, false, err
 		}
 		if _, err := os.Lstat(path); err == nil {
-			m, perr := parseMemory(path)
+			m, perr := parseVaultMemory(cfg, path)
 			if perr != nil {
 				return Memory{}, false, fmt.Errorf("memory file %s exists but cannot be read: %w", path, perr)
 			}
@@ -261,7 +269,7 @@ func lookupPublishedMemory(cfg Config, id string, want *Memory) (Memory, bool, e
 		return Memory{}, false, err
 	}
 	for _, path := range files {
-		m, perr := parseMemory(path)
+		m, perr := parseVaultMemory(cfg, path)
 		if perr != nil {
 			if strings.Contains(filepath.Base(path), id) {
 				return Memory{}, false, fmt.Errorf("memory file %s cannot be read: %w", path, perr)
@@ -324,6 +332,9 @@ func recoverMCPWriteProposal(cfg Config, id string, retry, closeIt bool, stdout 
 			return fmt.Errorf("nothing to recover: proposal %s has no decision record", id)
 		}
 		_, statErr := os.Lstat(path)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("cannot check pending proposal %s: %w", id, statErr)
+		}
 		hasFile := statErr == nil
 		finish := func(st string) error {
 			if hasFile {

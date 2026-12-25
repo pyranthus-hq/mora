@@ -9,9 +9,10 @@ changes the signed Mora.app or the core CLI. No AI calls, analytics or new crede
 ```sh
 CGO_ENABLED=0 go test ./cmd/mora-tentacles
 CGO_ENABLED=0 go build -o /tmp/mora-tentacles ./cmd/mora-tentacles
+CGO_ENABLED=0 go build -o /tmp/mora ./cmd/mora
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/mora-tentacles-linux ./cmd/mora-tentacles
 ./apps/mora-menubar/test.sh
-./apps/mora-menubar/build.sh /tmp/mora-tentacles
+./apps/mora-menubar/build.sh /tmp/mora-tentacles /tmp/mora
 ```
 
 Install the Linux helper at `~/.local/bin/mora-tentacles` on an explicitly selected

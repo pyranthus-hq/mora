@@ -65,11 +65,11 @@ func migrateLegacyInstanceFile(cfg Config, mm memory.MappedMemory) {
 	}
 	// The canonical file must itself prove it is the suffixed form of this
 	// record before anything is retired on its authority.
-	if canon, err := parseMemory(canonicalPath); err != nil || canon.ID != mm.StableID {
+	if canon, err := parseVaultMemory(cfg, canonicalPath); err != nil || canon.ID != mm.StableID {
 		warnLegacyInstance("canonical file failed identity check; leaving legacy in place", legacyPath, canonicalPath, err)
 		return
 	}
-	parsed, err := parseMemory(legacyPath)
+	parsed, err := parseVaultMemory(cfg, legacyPath)
 	if err != nil {
 		warnLegacyInstance("unparseable; leaving in place", legacyPath, canonicalPath, err)
 		return

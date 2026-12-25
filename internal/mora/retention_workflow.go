@@ -145,7 +145,7 @@ func buildRetentionReport(cfg Config, now time.Time, olderThanDays, recoveryDays
 	cutoff := now.Add(-time.Duration(olderThanDays) * 24 * time.Hour)
 	var candidates []retentionCandidate
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil || m.DeletedAt != "" {
 			continue
 		}
@@ -387,7 +387,7 @@ func validateRetentionReport(cfg Config, report retentionReport) ([]string, erro
 			return nil, fmt.Errorf("candidate %q changed since report; generate a new preview", candidate.ID)
 		}
 		if candidate.Decision.Action == "compact" {
-			m, err := parseMemoryBytes(path, raw)
+			m, err := parseVaultMemoryBytes(cfg, path, raw)
 			if err != nil {
 				return nil, fmt.Errorf("compact candidate %q: %w", candidate.ID, err)
 			}
@@ -482,7 +482,7 @@ func executeRetentionReport(ctx context.Context, cfg Config, reportID string, no
 			continue
 		}
 		path, _ := retentionCandidatePath(cfg, candidate)
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil {
 			return retentionExecutionReceipt{}, err
 		}
@@ -569,7 +569,7 @@ func verifyRetentionIntegrity(ctx context.Context, cfg Config) (retentionIntegri
 	}
 	vaultIDs := map[string]bool{}
 	for _, path := range files {
-		m, err := parseMemory(path)
+		m, err := parseVaultMemory(cfg, path)
 		if err != nil {
 			relative, relErr := filepath.Rel(cfg.VaultDir, path)
 			if relErr != nil {

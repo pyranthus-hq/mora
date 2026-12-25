@@ -239,13 +239,18 @@ func openIndexRO(ctx context.Context, cfg Config) (*sql.DB, error) {
 // once is why the read-only guarantee is three lines rather than a survey of
 // every read path — and why a repair path added later is covered by default
 // instead of by remembering.
-func rebuildIndex(ctx context.Context, cfg Config) (int, error) {
+//
+// used is an optional trailing out-parameter that receives the embedder the
+// rebuild indexed with. A caller that queries the fresh vectors next needs it: an
+// embedder resolved before the rebuild can carry an older model digest that
+// matches no row. It is meaningful only when the returned error is nil.
+func rebuildIndex(ctx context.Context, cfg Config, used ...*Embedder) (int, error) {
 	if readOnlyCall(ctx) {
 		return 0, ErrReadOnlyRepairNeeded
 	}
-	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce)
+	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce, used...)
 }
-func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy) (count int, err error) {
+func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy, used ...*Embedder) (count int, err error) {
 	activity, err := beginOperation(cfg, operationKindIndexRebuild, "preparing", cfg.OperationClock())
 	if err != nil {
 		return 0, fmt.Errorf("starting index rebuild activity: %w", err)
@@ -303,6 +308,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	emb, err := chooseEmbedderFor(cfg)
 	if err != nil {
 		return 0, err
+	}
+	for _, u := range used {
+		*u = emb
 	}
 	// _txlock=immediate acquires the write lock at BeginTx instead of lazily
 	// upgrading a deferred read lock mid-transaction — two concurrent rebuilds
@@ -513,7 +521,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		}
 		sum := sha256.Sum256(b)
 		manifestLines = append(manifestLines, manifestLine(cfg, path, sum))
-		m, err := parseMemoryBytes(path, b)
+		m, err := parseVaultMemoryBytes(cfg, path, b)
 		if err != nil {
 			continue
 		}
@@ -577,10 +585,12 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// `embedder = "ollama"` opt-in indexes semantic vectors the query path will match,
 	// and a mid-rebuild daemon death now surfaces as a real error from Embed (rolling
 	// this whole tx back) instead of committing zero vectors.
+	// The guard does the same when one of its digest checks sees that the model
+	// changed mid-rebuild.
 	if err := progress.Update("vectors", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
 	}
-	if err := writeVectors(ctx, tx, emb, live); err != nil {
+	if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), live); err != nil {
 		return count, err
 	}
 

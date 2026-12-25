@@ -15,10 +15,10 @@ func TestActivityListWindowAndExplicitUnknown(t *testing.T) {
 		return Memory{ID: id, Scope: "global", Type: "event", Title: id, Text: "fixture", Provider: provider, Source: provider, CreatedAt: at, LastSynced: synced, Meta: map[string]any{"occurred_at": at}}
 	}
 	cfg := seedRecencyVault(t,
-		fixture("old-reimport", "calendar", "2025-09-09T11:00:00Z", "2026-09-10T12:00:00Z"),
-		fixture("new-event", "calendar", "2026-09-10T11:00:00Z", "2026-09-01T12:00:00Z"),
-		fixture("future", "calendar", "2026-09-11T11:00:00Z", "2026-09-10T12:00:00Z"),
-		fixture("other-source", "gmail", "2026-09-10T12:00:00Z", "2026-09-10T12:00:00Z"))
+		fixture("calendar_event/old-reimport", "calendar", "2025-09-09T11:00:00Z", "2026-09-10T12:00:00Z"),
+		fixture("calendar_event/new-event", "calendar", "2026-09-10T11:00:00Z", "2026-09-01T12:00:00Z"),
+		fixture("calendar_event/future", "calendar", "2026-09-11T11:00:00Z", "2026-09-10T12:00:00Z"),
+		fixture("gmail_thread/other-source", "gmail", "2026-09-10T12:00:00Z", "2026-09-10T12:00:00Z"))
 	f, err := parseSearchFilters(map[string]any{"source": "calendar"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestActivityListWindowAndExplicitUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].ID != "new-event" || rows[0].EventAt != "2026-09-10T11:00:00Z" {
+	if len(rows) != 1 || rows[0].ID != "calendar_event/new-event" || rows[0].EventAt != "2026-09-10T11:00:00Z" {
 		t.Fatalf("unexpected rows: %+v", rows)
 	}
 	raw, _ := json.Marshal(rows[0])
@@ -43,7 +43,7 @@ func TestActivityListWindowAndExplicitUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if legacy[0].ID == "new-event" {
+	if legacy[0].ID == "calendar_event/new-event" {
 		t.Fatal("default write-time order changed")
 	}
 	raw, _ = json.Marshal(legacy[0])
@@ -57,7 +57,7 @@ func TestActivityListWindowAndExplicitUnknown(t *testing.T) {
 
 func TestActivityMCPListCanonicalAliasAndReceipts(t *testing.T) {
 	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
-	cfg := seedRecencyVault(t, Memory{ID: "event", Scope: "global", Type: "event", Title: "event", Text: "fixture", Provider: "calendar", Source: "calendar", CreatedAt: "2026-09-10T11:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}})
+	cfg := seedRecencyVault(t, Memory{ID: "calendar_event/event", Scope: "global", Type: "event", Title: "event", Text: "fixture", Provider: "calendar", Source: "calendar", CreatedAt: "2026-09-10T11:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}})
 	old := briefClock
 	briefClock = func() time.Time { return now }
 	t.Cleanup(func() { briefClock = old })
@@ -178,7 +178,7 @@ func TestActivityCLIAndMCPEventContract(t *testing.T) {
 
 func TestActivityAppleCalendarStoredProviderAndPublicSelector(t *testing.T) {
 	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
-	cfg := seedRecencyVault(t, Memory{ID: "apple-event", Scope: "global", Type: "event", Title: "calendar fixture", Text: "fixture", Provider: "applecal", Source: "applecalendar", CreatedAt: "2026-09-10T11:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}})
+	cfg := seedRecencyVault(t, Memory{ID: "applecal_event/apple-event", Scope: "global", Type: "event", Title: "calendar fixture", Text: "fixture", Provider: "applecal", Source: "applecalendar", CreatedAt: "2026-09-10T11:00:00Z", Meta: map[string]any{"occurred_at": "2026-09-10T11:00:00Z"}})
 	old := briefClock
 	briefClock = func() time.Time { return now }
 	t.Cleanup(func() { briefClock = old })
@@ -188,7 +188,7 @@ func TestActivityAppleCalendarStoredProviderAndPublicSelector(t *testing.T) {
 			t.Fatal(err)
 		}
 		rows := result.(map[string]any)["memories"].([]Memory)
-		if len(rows) != 1 || rows[0].ID != "apple-event" {
+		if len(rows) != 1 || rows[0].ID != "applecal_event/apple-event" {
 			t.Fatalf("selector %s lost Apple Calendar event: %+v", selector, rows)
 		}
 	}
