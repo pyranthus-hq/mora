@@ -16,11 +16,12 @@ permissions:
   contents: read
 
 concurrency:
-  # A new commit (or a new base) supersedes a PR's in-progress run. Each push
-  # to main gets its own group, keyed by commit, so a main run is never
-  # cancelled or dropped while waiting: each is the full-suite record for its
-  # commit.
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  # A new commit supersedes a PR's in-progress run. Each push to main gets its
+  # own group, keyed by commit, so a main run is never cancelled or dropped
+  # while waiting: each is the full-suite record for its commit. The run that
+  # ci-base-change.yml calls (event action `edited`) has a group of its own, so
+  # it does not cancel the PR's normal run, whose checks have other names.
+  group: ci-${{ github.event_name == 'push' && github.sha || (github.event.action == 'edited' && format('base-change-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
