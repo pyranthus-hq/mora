@@ -88,14 +88,3 @@ func TestIMessageAttachmentRetry(t *testing.T) {
 		t.Fatalf("attachment writer called for non-PDF: %d", calls)
 	}
 }
-
-// AC-002.2: run the existing direct-caller contracts without changing their assertions.
-func TestIMessageAttachmentRetryExistingContracts(t *testing.T) {
-	withTempHome(t)
-	t.Run("PDF", TestWriteAttachmentMemories)
-	t.Run("Suppression", TestGovernance_AttachmentInheritsParentSuppression)
-	t.Run("Cascade", TestGovernance_ForgetCascadesToDerivedAttachmentAndBlocksReingest)
-	t.Run("Race", TestGovernance_ParentForgetAfterAttachmentPrecheckBlocksDerivedWrite)
-	t.Run("TitleFallback", TestMc_WriteAttachmentMemoriesTitleFallback)
-	t.Run("WriteError", TestMc_WriteAttachmentMemoriesWriteError)
-}

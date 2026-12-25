@@ -330,9 +330,9 @@ A footgun baked into the fixture comment (`mora_mcp_budget_test.go:141-150`): th
 
 `TestMCPSearchDefaultLimitIsEight` (`mora_mcp_budget_test.go:189-211`) proves the no-arg `search_memory` default is `mcpSearchDefaultLimit` (bumped 5→8) **and** that every returned body is snippet-capped at `searchSnippetLen` runes (+ ellipsis) with `Truncated=true`. This is what holds the 8000-token line — snippeting, not the old limit of 5. `kFTS` in the T2 eval reads the same constant, so the two harnesses agree on the production cutoff by construction.
 
-### `TestMCPBudgetLive`
+### Live numbers
 
-`TestMCPBudgetLive` (`mora_mcp_budget_test.go:318-324`) measures the same contracts against a real vault via `MORA_BUDGET_LIVE=/path`, but is **double-skipped** today: it needs read-only config repointing that isn't wired yet. The documented fast path for live numbers is the stdio binary directly: `printf '<jsonrpc line>' | mora mcp serve | wc -c` (`mora_mcp_budget_test.go:311-317`).
+To measure a real vault, use the stdio binary directly: `printf '<jsonrpc line>' | mora mcp serve | wc -c` (`mora_mcp_budget_test.go:311-317`).
 
 ---
 
@@ -365,7 +365,7 @@ Get live numbers with `MORA_EMBEDDER=ollama MORA_EVAL_LIVE=1 go test ./internal/
 
 - **Per-surface, never cross-surface, attribution.** A surface's `foundByAnyArm` includes only the arms feeding *that* surface — the static keyword surface uses FTS∨Segment. Hybrid uses FTS∨Vec∨Graph∨Segment (`eval_test.go`). WHY: a static-surface miss recovered only by vector or graph reading as HIT on `search_memory` is "wrong-surface false confidence," the spec's primary failure mode.
 
-- **`existsInMemoriesTable` must never swallow a DB error into `false`.** It returns `(false, nil)` only for `sql.ErrNoRows`. Any other error propagates (`eval_metrics.go:109-120`). WHY: a swallowed infra fault would misclassify *every* gold doc as COVERAGE and misroute the entire diagnosis to the connector. `TestExistsInMemoriesTable` (`eval_test.go:541-559`) pins both real outcomes.
+- **`existsInMemoriesTable` must never swallow a DB error into `false`.** It returns `(false, nil)` only for `sql.ErrNoRows`. Any other error propagates (`eval_metrics.go:109-120`). WHY: a swallowed infra fault would misclassify *every* gold doc as COVERAGE and misroute the entire diagnosis to the connector. `TestMc_ExistsInMemoriesTable` pins present, absent and database-error outcomes.
 
 - **`tracePoolDepth` (200) must exceed production pool (`limit*5`, min 50).** `eval_test.go:184`, `hybrid.go:101-104`. WHY: a gold doc an arm found beyond the production pool would otherwise be invisible to the trace and misread as RETRIEVAL (blaming the embedder) instead of FUSION. The fused production result is still computed at the production pool, so byte-identity with `hybridSearch` holds (`hybrid.go:77-87`).
 
@@ -412,5 +412,4 @@ credentials, account labels, or local paths.
 
 ## Open questions / unverified
 
-- **`TestMCPBudgetLive` is dead code today.** It unconditionally `t.Skip`s pending read-only config repointing (`mora_mcp_budget_test.go:323`). The documented live path is the `mora mcp serve | wc -c` shell one-liner instead. The Go parity path is unverified at runtime.
 - **Whether the still-RED tools have been fixed since the recorded baselines.** This doc reports the `wantRED` rows and `redBaseline` values as committed in `budgetCases()` (`mora_mcp_budget_test.go:240-260`); I did not run the gate to confirm the live token counts still match those baselines. If a fix landed, `assertBudget` would already be failing CI with the `FIXED` fatal — so green CI implies they're still RED, but I did not execute the test to verify.

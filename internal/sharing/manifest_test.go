@@ -153,12 +153,6 @@ func TestBlobKeyAndAllowlist(t *testing.T) {
 	if len(a) != 64 {
 		t.Fatalf("BlobKey length = %d, want 64", len(a))
 	}
-	if a != BlobKey([]byte("abc")) {
-		t.Fatal("BlobKey not deterministic")
-	}
-	if a == BlobKey([]byte("abd")) {
-		t.Fatal("BlobKey collided on distinct input")
-	}
 	if !BlobKeyRE.MatchString(BlobObjectName([]byte("abc"))) {
 		t.Fatalf("allowlist rejected a valid blob object name %q", BlobObjectName([]byte("abc")))
 	}

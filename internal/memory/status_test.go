@@ -43,7 +43,7 @@ func TestLoadStatusMissingIsEmpty(t *testing.T) {
 	if got == nil {
 		t.Fatal("missing file should return a non-nil empty status")
 	}
-	if got.Checkpoint != "" || got.ItemCount != 0 {
+	if !reflect.DeepEqual(*got, SyncStatus{}) {
 		t.Fatalf("expected empty status, got %+v", got)
 	}
 }

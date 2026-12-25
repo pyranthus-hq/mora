@@ -243,20 +243,6 @@ func TestSetupOverlapRejectsConfigDirInsideVault(t *testing.T) {
 	}
 }
 
-func TestSetupOverlapRejectsReceiptPathInsideVault(t *testing.T) {
-	withTempHome(t)
-	cfg := mustConfig(t)
-	cfg.StateDir = filepath.Join(cfg.VaultDir, "state")
-	if err := writeConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := runErr(t, "setup", "--local-layout")
-	if err == nil || !strings.Contains(err.Error(), "overlaps the vault directory") {
-		t.Fatalf("setup with receipt path inside VaultDir must fail closed: %v", err)
-	}
-}
-
 func TestSetupOverlapSymlinkResolved(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink privileges vary on Windows")

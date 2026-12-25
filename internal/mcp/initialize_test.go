@@ -25,8 +25,3 @@ func TestInitializeResultFailsClosedWhenConfigUnavailable(t *testing.T) {
 		}
 	}
 }
-func TestInitializeProtocolConstants(t *testing.T) {
-	if ProtocolVersion != "2024-11-05" || ServerName != "mora" {
-		t.Fatalf("protocol=%q server=%q", ProtocolVersion, ServerName)
-	}
-}

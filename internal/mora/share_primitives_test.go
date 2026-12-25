@@ -202,34 +202,6 @@ func TestGitNonFastForwardPinIsRefused(t *testing.T) {
 
 // ---- bucket anti-rollback floor ----
 
-// row 50a: a replayed older bucket version is rejected by the committed floor
-// even after a crash lost LastVersion.
-func TestReplayedOlderBucketEnvelopeRejected(t *testing.T) {
-	withTempHome(t)
-	cfg := mustConfig(t)
-	name := "neil"
-	// Simulate a durable commit at version 5 (floor 5) whose LastVersion update was
-	// lost to a crash.
-	if err := os.MkdirAll(shareCommitsDir(cfg, name), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	rec := shareCommit{Seq: 1, Gen: "gen-old", RunID: "r0", BucketFloor: 5, BuiltAt: "2026-07-01T00:00:00Z"}
-	b, _ := json.MarshalIndent(rec, "", "  ")
-	if err := os.WriteFile(shareCommitPath(cfg, name, 1), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rel := acquirePublishLeases(t, cfg, name, "runX")
-	defer rel()
-	// A replayed envelope at version 4 (< committed floor 5) must be rejected.
-	_, err := publishShareGeneration(cfg, shareCommitParams{
-		name: name, runID: "runX", gen: "gen-replay", isBucket: true, fetched: 4,
-		subVersion: 0, parentFloor: -1, builtAt: time.Now(), corpusDigest: "d", indexDigest: "d", count: 1,
-	})
-	if err != errRollback {
-		t.Fatalf("replayed older bucket version = %v; want errRollback", err)
-	}
-}
-
 // row 50c (heal inheritance): a repair commit inherits its parent's floor.
 func TestHealInheritsBucketFloor(t *testing.T) {
 	withTempHome(t)

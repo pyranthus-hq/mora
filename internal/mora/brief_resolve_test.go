@@ -387,14 +387,6 @@ func TestResolveBriefDeterministic(t *testing.T) {
 	}
 }
 
-// TestBriefFallbackWindowHoursConst pins the fixed, deterministic fallback
-// window (24h) — the watermark-independent look-back used ONLY on an empty delta.
-func TestBriefFallbackWindowHoursConst(t *testing.T) {
-	if briefFallbackWindowHours != 24 {
-		t.Fatalf("briefFallbackWindowHours = %d, want 24 (fixed deterministic fallback)", briefFallbackWindowHours)
-	}
-}
-
 // TestBriefGoZeroEgress is the zero-egress / read-only guard (D16-2,
 // T-16-01/T-16-02). It parses brief.go's AST — NOT its raw text — so the
 // pre-existing watermark-store DOC COMMENTS (which legitimately use words like

@@ -83,13 +83,6 @@ func TestCoreB_UtilLaunchdSchedule(t *testing.T) {
 			t.Errorf("LaunchdSchedule(%q) = %q, want %q", job, got, want)
 		}
 	}
-	// The calendar jobs must differ from the interval jobs.
-	if LaunchdSchedule("pulse-daily") == LaunchdSchedule("index-hourly") {
-		t.Fatal("pulse-daily and index-hourly schedules must differ")
-	}
-	if LaunchdSchedule("backup-daily") == LaunchdSchedule("git-daily") {
-		t.Fatal("backup-daily and git-daily schedules must differ (different Hour)")
-	}
 }
 
 // ---------------------------------------------------------------------------

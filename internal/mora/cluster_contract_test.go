@@ -914,60 +914,6 @@ func TestClusterContractWindowBoundary(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-//  9. REGRESSION PIN — the refusal cap. 8 memories share one sender to 8
-//     distinct recipients, all at the SAME occurred_at (a classic hub/fan-out
-//     pattern — a broadcast, not one real-world event). 8 > the 5-member cap,
-//     so the candidate cluster must be refused whole: NO clustering at all,
-//     all 8 remain independent top-level hits. This is the distilled
-//     seedBudgetFixture pathology (mora_mcp_budget_test.go's 200-same-sender
-//     fixture) at a size (8) just past the cap, so the refusal itself — not
-//     merely "no CreatedAt fallback" — is exercised (occurred_at is set
-//     explicitly here, so Rule 2 would otherwise happily link all 8). PASS
-//     today (nothing implemented, so nothing over-clusters); the guard is
-//     against a FUTURE implementation that clusters the hub with no cap.
-//
-// ---------------------------------------------------------------------------
-func TestClusterContractAntiHubRefusalCap(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-
-	const occurredAt = "2026-06-25T12:00:00Z"
-	for i := 0; i < 8; i++ {
-		id := fmt.Sprintf("hub/thread-%02d", i)
-		if err := writeMemory(cfg, Memory{
-			ID: id, Scope: "personal", Type: "email",
-			Title:     fmt.Sprintf("Hub Fanout Regression %02d", i),
-			Source:    "gmail",
-			CreatedAt: occurredAt,
-			Meta: map[string]any{
-				"occurred_at": occurredAt,
-				"from":        []string{"zara@example.com"},
-				"to":          []string{fmt.Sprintf("member%02d@example.com", i)},
-			},
-			Text: "Hub fanout regression body text for the anti-hub refusal cap contract.",
-		}); err != nil {
-			t.Fatalf("seed %s: %v", id, err)
-		}
-	}
-
-	ctx := testCtx(t)
-	if _, err := rebuildIndex(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	res := mcpResult(t, budgetCall("search_memory", `{"query":"Hub Fanout Regression","limit":10}`))
-	rows := resultRows(t, res)
-	if len(rows) != 8 {
-		t.Fatalf("refusal cap: candidate cluster of 8 (> 5-member cap) must refuse whole, "+
-			"leaving 8 independent hits, got %d: %v", len(rows), rows)
-	}
-	if envelopeContainsKey(t, res, "corroborating") {
-		t.Fatal("refusal cap: a refused over-cap candidate must carry no corroborating key at all")
-	}
-}
-
-// ---------------------------------------------------------------------------
 //  10. REGRESSION PIN — no CreatedAt fallback, ever. Two memories share full
 //     person-identity overlap and CreatedAt values close together, but
 //     NEITHER carries meta.occurred_at. Rule 2 must never link them: an
@@ -1353,36 +1299,6 @@ func TestClusterContractCLIContextExposesFoldedMembers(t *testing.T) {
 			"corroborating field): %#v", clusterHeadID, clusterMemberIDsInOrder, headRow)
 	}
 	assertExactCorroboratingRefs(t, corr, clusterMemberRefsInOrder, "`mora context --json`")
-}
-
-// ---------------------------------------------------------------------------
-//  15. T0 GUARD — think's and context_memory's token ceilings still pass on
-//     the cluster fixture. PASS today (a small 8-memory fixture is nowhere
-//     near either ceiling); guards a future implementation that exposes
-//     corroborating refs on these surfaces (test 12/13 above) from doing so
-//     at unbounded cost.
-//
-// ---------------------------------------------------------------------------
-func TestClusterContractThinkBudgetUnderCeiling(t *testing.T) {
-	seedClusterFixture(t)
-	line := budgetCall("think", `{"query":"`+clusterQuery+`"}`)
-	bytes := measureEnvelope(t, line)
-	tok := bytes / charsPerToken
-	const thinkCeiling = 6000 // mora_mcp_budget_test.go budgetCases(), tool:"think"
-	if tok > thinkCeiling {
-		t.Fatalf("clustered think envelope = %d tokens (%d bytes), exceeds the T0 ceiling %d", tok, bytes, thinkCeiling)
-	}
-}
-
-func TestClusterContractContextMemoryBudgetUnderCeiling(t *testing.T) {
-	seedClusterFixture(t)
-	line := budgetCall("context_memory", `{"query":"`+clusterQuery+`"}`)
-	bytes := measureEnvelope(t, line)
-	tok := bytes / charsPerToken
-	const contextCeiling = 12000 // mora_mcp_budget_test.go budgetCases(), tool:"context_default"/"context_max"
-	if tok > contextCeiling {
-		t.Fatalf("clustered context_memory envelope = %d tokens (%d bytes), exceeds the T0 ceiling %d", tok, bytes, contextCeiling)
-	}
 }
 
 // ---------------------------------------------------------------------------

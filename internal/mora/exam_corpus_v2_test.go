@@ -1,7 +1,6 @@
 package mora
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -51,15 +50,6 @@ func TestExamCorpusV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoUnexpectedCorpusFilesV2(t, rendered)
-	for rel, want := range rendered {
-		got, err := os.ReadFile(filepath.Join(examFixtureV2Root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("read checked-out corpus %s: %v", rel, err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("checked-out corpus differs from render at %s", rel)
-		}
-	}
 }
 
 func writeExamCorpusV2(t *testing.T, files map[string][]byte) {

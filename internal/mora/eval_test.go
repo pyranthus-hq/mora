@@ -652,29 +652,6 @@ func TestClassifyBucket(t *testing.T) {
 	}
 }
 
-// TestExistsInMemoriesTable verifies the COVERAGE probe distinguishes a present
-// row from an absent one (false,nil) — so a genuine DB error surfaces instead of
-// masquerading as COVERAGE.
-func TestExistsInMemoriesTable(t *testing.T) {
-	t.Setenv("MORA_EMBEDDER", "")
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	ctx := testCtx(t)
-	seedEvalFixture(t, cfg)
-	if _, err := rebuildIndex(ctx, cfg); err != nil {
-		t.Fatalf("rebuildIndex: %v", err)
-	}
-	db := openRO(t, cfg)
-	defer db.Close()
-	if ok, err := existsInMemoriesTable(ctx, db, "synth/oauth-exact"); err != nil || !ok {
-		t.Errorf("exists(synth/oauth-exact) = (%v, %v), want (true, nil)", ok, err)
-	}
-	if ok, err := existsInMemoriesTable(ctx, db, "synth/never-ingested"); err != nil || ok {
-		t.Errorf("exists(synth/never-ingested) = (%v, %v), want (false, nil)", ok, err)
-	}
-}
-
 // TestEvalSearchMemorySegmentFusionAttributionUsesEmittedRanking is the
 // evaluator-side contract for issue #243's static search surface. The parent
 // FTS arm alone buries the Gmail thread just beyond search_memory's emitted

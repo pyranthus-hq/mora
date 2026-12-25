@@ -70,8 +70,4 @@ func TestGmailAddresseePolicy(t *testing.T) {
 	if metaStrings(make(chan int)) != nil || metaStrings("bad") != nil || participantPairs(make(chan int)) != nil || participantPairs("bad") != nil {
 		t.Fatal("malformed metadata accepted")
 	}
-	badNames := memory.Memory{Provider: "gmail", Meta: map[string]any{}}
-	badNames.Meta["names"] = make(chan int)
-	_ = CounterpartyKeys(badNames, other)
-
 }

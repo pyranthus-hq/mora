@@ -60,7 +60,8 @@ func TestResourceReadRefusesLinkedRevision(t *testing.T) {
 
 func TestResourceLargeEscapedManifestRoundTrip(t *testing.T) {
 	root, source := t.TempDir(), t.TempDir()
-	for i := 0; i < 900; i++ {
+	// 150 escaped names pass the old 128 KiB read cap, which is checked below.
+	for i := 0; i < 150; i++ {
 		name := fmt.Sprintf("%04d-%s.md", i, strings.Repeat("&", 190))
 		if err := os.WriteFile(filepath.Join(source, name), []byte("evidence"), 0600); err != nil {
 			t.Fatal(err)

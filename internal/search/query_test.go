@@ -37,6 +37,7 @@ func TestFtsQueryORSemantics(t *testing.T) {
 		// Edge hyphens are stripped (FTS5 '-' is a NOT/column operator); the
 		// inner word survives, quoted — safe, no "fts5: syntax error near -".
 		{"edge_hyphen_trimmed", "--help", `"help"`},
+		{"internal_hyphen_kept", "foo-bar", `"foo-bar"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -44,18 +45,6 @@ func TestFtsQueryORSemantics(t *testing.T) {
 				t.Fatalf("FTSQuery(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
-	}
-}
-
-// The real-world bug: a multi-word natural-language query that includes words
-// the memory does NOT contain must still surface the memory (OR), where the old
-// space-join (implicit AND) returned nothing.
-func TestFtsQueryStripsEdgeHyphens(t *testing.T) {
-	if got := FTSQuery("--help"); got != `"help"` {
-		t.Fatalf("FTSQuery(%q) should trim edge dashes to a safe quoted term, got %q", "--help", got)
-	}
-	if got := FTSQuery("foo-bar"); got != `"foo-bar"` {
-		t.Fatalf("FTSQuery should preserve internal hyphens inside the quoted token, got %q", got)
 	}
 }
 

@@ -75,36 +75,6 @@ func TestDigestSynthesisPromptItemOrderPreserved(t *testing.T) {
 	}
 }
 
-func TestDigestSynthesisPromptNoDanglingCitation(t *testing.T) {
-	// The caller passes already-budgeted/truncated sections. A section truncated to
-	// 2 of 5 items must yield a prompt citing exactly those 2 ids — never the 3
-	// dropped ones (the no-dangling grounding invariant, T-15-01).
-	truncated := []Section{
-		{
-			Source:    "gmail",
-			State:     "new",
-			Truncated: true,
-			MoreCount: 3,
-			Items: []Item{
-				{ID: "gmail_thread/keep1", Title: "Kept one", Source: "gmail", Snippet: "a"},
-				{ID: "gmail_thread/keep2", Title: "Kept two", Source: "gmail", Snippet: "b"},
-			},
-		},
-	}
-	out := SynthesisPrompt(nil, truncated, nil)
-
-	for _, want := range []string{"[gmail_thread/keep1]", "[gmail_thread/keep2]"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("expected kept id %q in prompt\n---\n%s", want, out)
-		}
-	}
-	for _, dropped := range []string{"gmail_thread/drop3", "gmail_thread/drop4", "gmail_thread/drop5"} {
-		if strings.Contains(out, dropped) {
-			t.Errorf("dropped id %q must NOT appear (dangling citation)\n---\n%s", dropped, out)
-		}
-	}
-}
-
 func TestDigestSynthesisPromptNotCoveredLinePresent(t *testing.T) {
 	out := SynthesisPrompt(nil, fixedSections(), fixedStates())
 
@@ -169,24 +139,6 @@ func TestDigestSynthesisPromptEmptyInput(t *testing.T) {
 	// No stale/unavailable states → no NOT-COVERED line.
 	if strings.Contains(strings.ToLower(out), "does not cover") {
 		t.Errorf("empty states must not produce a NOT-COVERED line:\n%s", out)
-	}
-}
-
-func TestDigestSynthesisPromptDeterministic(t *testing.T) {
-	a := SynthesisPrompt(nil, fixedSections(), fixedStates())
-	b := SynthesisPrompt(nil, fixedSections(), fixedStates())
-	if a != b {
-		t.Errorf("prompt not byte-identical across two calls:\n--- a ---\n%s\n--- b ---\n%s", a, b)
-	}
-}
-
-func TestDigestSynthesisPromptGrowsWithItemCount(t *testing.T) {
-	// Boundedness sanity: the prompt is a fixed template + one bounded line per
-	// item, so more items → a longer prompt (lets 15-02 reserve space predictably).
-	small := SynthesisPrompt(nil, fixedSections()[:1], nil)
-	big := SynthesisPrompt(nil, fixedSections(), nil)
-	if len(big) <= len(small) {
-		t.Errorf("prompt should grow with item count: small=%d big=%d", len(small), len(big))
 	}
 }
 

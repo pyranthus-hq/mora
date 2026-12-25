@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -277,6 +278,12 @@ func TestReservationSameKeyDifferentCaptureIsAConflict(t *testing.T) {
 // device's receipt by guessing its idempotency key. A receipt names a memory, so
 // a cross-device lookup would be a read oracle over somebody else's writes.
 func TestReservationIsScopedPerDevice(t *testing.T) {
+	// The last call waits for the full reservationWait. The bubble's fake clock
+	// reaches that limit without a real ten-second wait.
+	synctest.Test(t, testReservationIsScopedPerDevice)
+}
+
+func testReservationIsScopedPerDevice(t *testing.T) {
 	store, _, _ := testStore(t)
 	const other = "dev_20260903_120000_99999999"
 
@@ -309,6 +316,9 @@ func TestReservationIsScopedPerDevice(t *testing.T) {
 	replay, third, err := store.Reserve(sameCapture)
 	if err == nil && third == nil && bytes.Equal(replay, body) {
 		t.Fatalf("device %s read device %s's stored response", other, testStoreDevice)
+	}
+	if !errors.Is(err, ErrCaptureInFlight) {
+		t.Fatalf("a duplicate of an open claim returned %v, want ErrCaptureInFlight after the wait limit", err)
 	}
 }
 

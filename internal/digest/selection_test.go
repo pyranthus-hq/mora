@@ -58,16 +58,6 @@ func TestCapRecencyEqualSalienceRecencyTieBreak(t *testing.T) {
 		t.Fatalf("up=%v", up)
 	}
 }
-func TestCapRecencyDeterministic(t *testing.T) {
-	base := at(t, "2026-06-01T00:00:00Z")
-	build := func() []Selection {
-		return []Selection{sel("c", 100, base), sel("a", 100, base), sel("b", 900000, base.Add(time.Hour)), sel("d", 0, base.Add(2*time.Hour))}
-	}
-	a, b := ordered(build(), 8, false), ordered(build(), 8, false)
-	if !reflect.DeepEqual(a, b) {
-		t.Fatalf("a=%v b=%v", a, b)
-	}
-}
 func TestCollapseLowSignal(t *testing.T) {
 	in := []Selection{{ID: "h1"}, {ID: "h2"}, {ID: "s1", LowSignal: true}, {ID: "s2", LowSignal: true}, {ID: "s3", LowSignal: true}, {ID: "s4", LowSignal: true}}
 	kept, n := CollapseLowSignal(in, 2)

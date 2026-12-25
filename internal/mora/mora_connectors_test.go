@@ -59,34 +59,6 @@ func asDarwinOnWindows(t *testing.T) {
 // Model-layer tests — GREEN after Plan 01-01 Task 2.
 // ---------------------------------------------------------------------------
 
-// TestIsEnabled is the function-level table test for the nil-sentinel helper
-// and the genericutil.Ptr(bool) constructor (D-10/D-12 centralized nil-handling).
-func TestIsEnabled(t *testing.T) {
-	cases := []struct {
-		name string
-		in   *bool
-		want bool
-	}{
-		{"nil grandfather-unset", nil, false},
-		{"explicit false", genericutil.Ptr(false), false},
-		{"explicit true", genericutil.Ptr(true), true},
-	}
-	for _, tc := range cases {
-		subRun(t, tc.name, func(t *testing.T) {
-			s := Source{Name: "x", Type: "gmail", Enabled: tc.in}
-			if got := s.IsEnabled(); got != tc.want {
-				t.Fatalf("IsEnabled() with Enabled=%v = %v, want %v", tc.in, got, tc.want)
-			}
-		})
-	}
-
-	// ptr must return a pointer to a distinct copy each call.
-	a, b := genericutil.Ptr(true), genericutil.Ptr(false)
-	if a == b || *a != true || *b != false {
-		t.Fatalf("genericutil.Ptr() returned unexpected pointers: *a=%v *b=%v same=%v", *a, *b, a == b)
-	}
-}
-
 // TestGrandfatherMigration plants a hand-crafted legacy sources.json (a JSON
 // array with NO `enabled` keys), then asserts loadSources normalizes the
 // missing key to enabled (D-12 grandfather: absence = prior explicit consent).

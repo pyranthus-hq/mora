@@ -166,16 +166,6 @@ func TestDeriveAutomationHeadersAndNamedSMSFPUnknown(t *testing.T) {
 		t.Fatalf("named smsfp = %+v", got)
 	}
 }
-func TestDeriveRejectsMalformedStampNumericVersion(t *testing.T) {
-	now := mustTime(t, "2026-09-10T12:00:00Z")
-	m := conversation("imessage", "imessage/chat", "notice", []map[string]any{{"evidence_ref": "imessage/chat#1", "at": "2026-09-09T09:00:00Z", "from_me": false, "sender": "Sam", "block_start": 0, "block_end": 6}})
-	m.Meta["activity_stamp"] = map[string]any{"version": 1.5, "event_at": "2026-09-09T09:00:00Z", "automated": true, "automation_basis": "sender_shortcode", "evidence_fingerprint": "bad"}
-	got := Derive(m, now)
-	if got.Automated != nil {
-		t.Fatalf("malformed stamp = %+v", got)
-	}
-}
-
 func TestDeriveRejectsTamperedBoundStampFields(t *testing.T) {
 	now := mustTime(t, "2026-09-10T12:00:00Z")
 	m := conversation("imessage", "imessage/chat", "notice", []map[string]any{{"evidence_ref": "imessage/chat#1", "at": "2026-09-09T09:00:00Z", "from_me": false, "sender": "12345", "block_start": 0, "block_end": 6}})

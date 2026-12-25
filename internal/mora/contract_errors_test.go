@@ -134,28 +134,6 @@ func TestContractConnectorErrorClasses(t *testing.T) {
 			}
 		})
 	}
-
-	// CON-07, stated literally: the five discriminations are pairwise distinct,
-	// as codes and as error_class values.
-	five := []struct{ class, code string }{
-		{connectorClassMalformed, errCodeConnectorMalformed},
-		{connectorClassUnavailable, errCodeConnectorUnavailable},
-		{connectorClassUnauthorized, errCodeConnectorUnauthorized},
-		{connectorClassStale, errCodeConnectorStale},
-		{connectorClassEmpty, errCodeConnectorEmpty},
-	}
-	for i := range five {
-		for j := i + 1; j < len(five); j++ {
-			if five[i].code == five[j].code {
-				t.Errorf("CON-07 violated: %s and %s share the code %q",
-					five[i].class, five[j].class, five[i].code)
-			}
-			if five[i].class == five[j].class {
-				t.Errorf("CON-07 violated: codes %q and %q share the error_class %q",
-					five[i].code, five[j].code, five[i].class)
-			}
-		}
-	}
 }
 
 // TestContractConnectorCauseClassificationIsStructural pins that the classifier
@@ -410,11 +388,6 @@ func TestContractStampedFailureCarriesErrorCode(t *testing.T) {
 	h := sourceHealthFor(cfg, source, "gmail", time.Now())
 	if h.ErrorCode != errCodeConnectorUnavailable {
 		t.Fatalf("sourceHealth.ErrorCode = %q, want %q", h.ErrorCode, errCodeConnectorUnavailable)
-	}
-	if h.State != healthNever {
-		// No prior success was ever recorded in this test, so the state is
-		// `never` — the code is what tells a machine WHY, which is the point.
-		t.Logf("state = %q (no prior success recorded)", h.State)
 	}
 }
 

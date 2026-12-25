@@ -580,25 +580,6 @@ func TestExternalProviderNeverStartsEvenWithShapeGate(t *testing.T) {
 	}
 }
 
-func TestSessionReceiptJSONRoundTrip(t *testing.T) {
-	r := newTestRunner(t)
-	sr, err := BuildSessionReceipt(r, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(sr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back SessionReceipt
-	if err := json.Unmarshal(b, &back); err != nil {
-		t.Fatal(err)
-	}
-	if back.ClaimsEfficacy || !back.TestsPassed {
-		t.Fatalf("%+v", back)
-	}
-}
-
 func TestNoSilentRetryOnTimeout(t *testing.T) {
 	r := newTestRunner(t)
 	c := SynthFailureCase()

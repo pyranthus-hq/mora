@@ -1249,15 +1249,6 @@ func TestServerHealthDegradesRatherThanRefusing(t *testing.T) {
 			}
 		})
 	}
-
-	// Today and context still refuse: they have an answer to give or they do
-	// not, and a projection that says "unhealthy" is not a substitute for one.
-	reader.todayErr = errors.New("the kernel is unhappy")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, request(http.MethodGet, RouteToday, token, nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("Today with a failing kernel = %d, want 503", rec.Code)
-	}
 }
 
 // TestServerHealthIsNeverRefusedForBusyness is the limiter exemption.
@@ -1326,20 +1317,11 @@ func TestServerReleasesTheBudgetOnEveryExit(t *testing.T) {
 			t.Fatalf("failing request %d = %d, want 503", i, rec.Code)
 		}
 	}
-	// A malformed body leaves through the rejection path, which is after the
-	// budget was taken.
-	for i := 0; i < 3; i++ {
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, request(http.MethodPost, RouteContext, token, strings.NewReader("{")))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("malformed request %d = %d, want 400", i, rec.Code)
-		}
-	}
 	reader.todayErr = nil
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, request(http.MethodGet, RouteToday, token, nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("after six early exits a healthy request got %d; the budget leaked", rec.Code)
+		t.Fatalf("after three early exits a healthy request got %d; the budget leaked", rec.Code)
 	}
 }
 

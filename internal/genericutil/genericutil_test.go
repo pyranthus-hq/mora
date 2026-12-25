@@ -7,15 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-func TestPtr(t *testing.T) {
-	if got := Ptr(true); got == nil || *got != true {
-		t.Fatalf("Ptr(true) = %v, want pointer to true", got)
-	}
-	if got := Ptr(false); got == nil || *got != false {
-		t.Fatalf("Ptr(false) = %v, want pointer to false", got)
-	}
-}
-
 func TestIsInteractive(t *testing.T) {
 	// A non-*os.File reader is never interactive.
 	if IsInteractive(strings.NewReader("")) {

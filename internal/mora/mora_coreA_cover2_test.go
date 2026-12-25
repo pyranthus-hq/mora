@@ -884,15 +884,3 @@ func TestCoreA_PrintThinkGaps(t *testing.T) {
 		}
 	}
 }
-
-func TestCoreA_BriefDigestFallbackWindow(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	// An empty vault surfaces zero delta items, forcing the fallback-window rebuild.
-	d, err := briefDigest(cfg, time.Now(), 0)
-	if err != nil {
-		t.Fatalf("briefDigest: %v", err)
-	}
-	_ = d // the point is the fallback path executed without error
-}
