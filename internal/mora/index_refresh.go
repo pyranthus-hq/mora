@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/pyranthus-hq/mora/internal/genericutil"
 )
@@ -35,6 +36,16 @@ func indexRowsReusable(ctx context.Context, tx *sql.Tx) bool {
 		rows.Close()
 	}
 	return true
+}
+
+// fullRebuildDueIn asks fullRebuildDue about the time stored in the index. A
+// value that cannot be read counts as missing.
+func fullRebuildDueIn(ctx context.Context, tx *sql.Tx, now time.Time) bool {
+	var at string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key=?`, metaFullRebuildAt).Scan(&at); err != nil {
+		return true
+	}
+	return fullRebuildDue(map[string]string{metaFullRebuildAt: at}, now)
 }
 
 type textRow struct {

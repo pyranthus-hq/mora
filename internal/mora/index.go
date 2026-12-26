@@ -254,7 +254,8 @@ func rebuildIndex(ctx context.Context, cfg Config, used ...*Embedder) (int, erro
 // refreshIndex is rebuildIndex for the callers that run after every save and
 // every sync. It reads and derives the whole vault just the same, but it writes
 // only the text, message and vector rows that differ from what is stored. When
-// it cannot compare safely it rebuilds in full. An explicit `mora index
+// it cannot compare safely, or the last full rebuild is over a day old, it
+// rebuilds in full. An explicit `mora index
 // rebuild`, a repair and a migration always rebuild in full.
 func refreshIndex(ctx context.Context, cfg Config) (int, error) {
 	if readOnlyCall(ctx) {
@@ -389,7 +390,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	_ = tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key='vault_id'`).Scan(&indexID)
 
 	// Decided before any statement below touches the schema.
-	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx)
+	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
 	if !keepUnchanged {
 		if err := dropFTSTables(ctx, tx); err != nil {
 			return 0, err
@@ -686,6 +687,11 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		indexManifestAlgo, manifestDigestOf(manifestLines),
 		fmt.Sprintf("%d", len(files)), fmt.Sprintf("%d", len(files)-parsedCount)); err != nil {
 		return count, err
+	}
+	if !keepUnchanged {
+		if err := stampFullRebuild(ctx, tx, stampNow); err != nil {
+			return count, err
+		}
 	}
 
 	// Bind index metadata: memory_count + vault_dir are always written; vault_id

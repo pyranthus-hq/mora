@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // indexContents reads every derived row, in a fixed order. It leaves out the
@@ -173,6 +174,76 @@ func TestRefreshIndexRepairsStrayRows(t *testing.T) {
 			t.Fatalf("after %s: %v", stray, err)
 		}
 		requireSameIndex(t, stray, indexContents(t, cfg), want)
+	}
+}
+
+// A refresh cannot see that the words indexed for a row are not the words of its
+// stored text. A full rebuild, once a day, puts that right.
+func TestRefreshIndexRebuildsInFullOnceADay(t *testing.T) {
+	ctx := context.Background()
+	cfg := seedRefreshVault(t)
+	refreshFixtureFile(t, cfg, "f0", "gmail_thread/0", "budget", false)
+	refreshFixtureFile(t, cfg, "f1", "gmail_thread/1", "lunch", false)
+	now := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	clock := indexClock
+	t.Cleanup(func() { indexClock = clock })
+	indexClock = func() time.Time { return now }
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := indexContents(t, cfg)
+	exec := func(query string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", rwIndexDSN(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finds := func(word string) (n int) {
+		t.Helper()
+		db, err := sql.Open("sqlite", roIndexDSN(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.QueryRow(`SELECT count(*) FROM memories_fts WHERE memories_fts MATCH ?`, word).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, step := range []struct {
+		name   string
+		do     func()
+		healed bool
+	}{
+		{"under a day", func() { now = now.Add(23 * time.Hour) }, false},
+		// The refresh above moved the other stamps; this one must not move.
+		{"over a day since the full rebuild", func() { now = now.Add(2 * time.Hour) }, true},
+		{"no time", func() { exec(`DELETE FROM index_meta WHERE key='full_rebuild_at'`) }, true},
+		{"an unreadable time", func() { exec(`UPDATE index_meta SET value='soon' WHERE key='full_rebuild_at'`) }, true},
+		{"an empty value", func() { exec(`UPDATE index_meta SET value=NULL WHERE key='full_rebuild_at'`) }, true},
+		{"a time in the future", func() { now = now.Add(-time.Hour) }, true},
+	} {
+		// Index the note under another word, then put its stored text back.
+		exec(`UPDATE memories_fts SET text='garden' WHERE id='gmail_thread/0'`)
+		exec(`UPDATE memories_fts_content SET c5=(SELECT text FROM memories WHERE id='gmail_thread/0') WHERE c0='gmail_thread/0'`)
+		if finds("garden") != 1 || finds("budget") != 0 {
+			t.Fatal("the fixture does not damage the index")
+		}
+		step.do()
+		if _, err := refreshIndex(ctx, cfg); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if healed := finds("garden") == 0 && finds("budget") == 1; healed != step.healed {
+			t.Fatalf("%s: healed %t, want %t", step.name, healed, step.healed)
+		}
+		if step.healed {
+			requireSameIndex(t, step.name, indexContents(t, cfg), want)
+		}
 	}
 }
 
