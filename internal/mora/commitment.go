@@ -9,6 +9,7 @@ import (
 	"fmt"
 	commitmentpkg "github.com/pyranthus-hq/mora/internal/commitment"
 	"github.com/pyranthus-hq/mora/internal/commitmentclassify"
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	meetingpkg "github.com/pyranthus-hq/mora/internal/meeting"
 	"os"
 	"sort"
@@ -135,16 +136,20 @@ func commitmentCounterparty(m Memory, cfg Config) (govAtom, bool) {
 // anaphoric acceptance with corroborating object overlap.
 
 func classifyCommitments(m Memory, cfg Config) []Commitment {
+	return classifyCommitmentsFor(m, selfEmails(cfg))
+}
+
+func classifyCommitmentsFor(m Memory, self map[string]bool) []Commitment {
 	// Two-lane gate (#295): an informational-lane WhatsApp memory may inform the
 	// brief but can NEVER create a commitment/task. Fails closed on missing lane
 	// metadata.
 	if isWhatsAppInformationalMemory(m) {
 		return nil
 	}
-	return commitmentclassify.Classify(m, commitmentclassify.Options{SelfEmails: selfEmails(cfg), ServiceOnly: memoryIsServiceOnly(m)})
+	return commitmentclassify.Classify(m, commitmentclassify.Options{SelfEmails: self, ServiceOnly: memoryIsServiceOnly(m)})
 }
 
-func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvidence {
+func commitmentEvidenceFromMemories(mems []Memory, self map[string]bool) []commitmentEvidence {
 	eligible := make([]Memory, 0, len(mems))
 	for _, m := range mems {
 		// Two-lane gate (#295): informational-lane WhatsApp memories never feed
@@ -153,7 +158,7 @@ func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvide
 			eligible = append(eligible, m)
 		}
 	}
-	projected := commitmentpkg.EvidenceFromMemories(eligible, selfEmails(cfg))
+	projected := commitmentpkg.EvidenceFromMemories(eligible, self)
 	out := make([]commitmentEvidence, len(projected))
 	for i, e := range projected {
 		out[i] = commitmentEvidence{MemoryID: e.MemoryID, MessageRef: e.MessageRef, BlockRef: e.BlockRef, Text: e.Text, OccurredAt: e.OccurredAt, Party: commitmentPartyRole(e.Party), Authored: e.Authored, Citation: e.Citation, Source: e.Source, CounterpartyKeys: e.CounterpartyKeys}
@@ -196,10 +201,13 @@ func materializeCommitments(mems []Memory, cfg Config, now time.Time) []Commitme
 		}
 	}
 	var commitments []Commitment
-	for _, m := range authority {
-		commitments = append(commitments, classifyCommitments(m, cfg)...)
+	self := selfEmails(cfg) // reads the sources file, so once for the whole vault
+	found := make([][]Commitment, len(authority))
+	genericutil.ParallelEach(len(authority), func(i int) { found[i] = classifyCommitmentsFor(authority[i], self) })
+	for _, some := range found {
+		commitments = append(commitments, some...)
 	}
-	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, cfg))
+	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, self))
 	commitments = deduplicateCommitments(commitments)
 	if commitmentSnapshotUncertain(cfg, now) {
 		for i := range commitments {
