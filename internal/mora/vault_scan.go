@@ -30,18 +30,17 @@ func eachVaultMemory(cfg Config, files []string, fn func(m Memory, err error)) {
 	}
 	heads := make(map[string]correctionHead, len(files))
 	slots := make([]parsed, min(len(files), vaultScanChunk))
-	sizes := make([]int64, len(slots))
+	// The size limit can cut a window short, so the stamps are taken once for
+	// all files and not again for each window. An early stamp is still safe: a
+	// later write gives the file another stamp.
+	stamps := make([]fileStamp, len(files))
+	genericutil.ParallelEach(len(files), func(i int) { stamps[i] = stampFile(files[i]) })
 	for start := 0; start < len(files); {
 		chunk := files[start:min(start+vaultScanChunk, len(files))]
-		genericutil.ParallelEach(len(chunk), func(i int) {
-			sizes[i] = 0
-			if info, err := os.Stat(chunk[i]); err == nil {
-				sizes[i] = info.Size()
-			}
-		})
+		stamps := stamps[start:]
 		held := int64(0)
 		for i := range chunk {
-			held += sizes[i]
+			held += stamps[i].size
 			if i > 0 && held > vaultScanBytes {
 				chunk = chunk[:i]
 				break
@@ -49,9 +48,8 @@ func eachVaultMemory(cfg Config, files []string, fn func(m Memory, err error)) {
 		}
 		start += len(chunk)
 		genericutil.ParallelEach(len(chunk), func(i int) {
-			stamp := stampFile(chunk[i])
 			m, err := parseVaultMemory(cfg, chunk[i])
-			slots[i] = parsed{m: m, head: newCorrectionHead(m, err, stamp), err: err}
+			slots[i] = parsed{m: m, head: newCorrectionHead(m, err, stamps[i]), err: err}
 		})
 		for i := range chunk {
 			fn(slots[i].m, slots[i].err)
@@ -85,6 +83,11 @@ func newCorrectionHead(m Memory, err error, stamp fileStamp) correctionHead {
 	if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
 		stamp = fileStamp{}
 	}
+	// The parser warns about a damaged meta line. Only a new read warns again,
+	// so a long-running process must read such a file on every call.
+	if m.MetaCorrupt {
+		stamp = fileStamp{}
+	}
 	if err != nil || m.DeletedAt != "" {
 		return correctionHead{stamp: stamp, skip: true}
 	}
@@ -114,6 +117,10 @@ func correctionRecords(cfg Config) ([]Memory, error) {
 		known = *p
 	}
 	heads := make([]correctionHead, len(files))
+	// A correction is needed in full in any case, so a freshly read one is kept
+	// and not read twice. So is a file with a damaged meta line, which would
+	// give its warning twice.
+	kept := make([]*Memory, len(files))
 	genericutil.ParallelEach(len(files), func(i int) {
 		stamp := stampFile(files[i])
 		if h, ok := known[files[i]]; ok && stamp.valid && h.stamp == stamp {
@@ -122,15 +129,23 @@ func correctionRecords(cfg Config) ([]Memory, error) {
 		}
 		m, err := parseVaultMemory(cfg, files[i])
 		heads[i] = newCorrectionHead(m, err, stamp)
+		if heads[i].correction || m.MetaCorrupt {
+			kept[i] = &m
+		}
 	})
 	if testHookCorrectionScan != nil {
 		testHookCorrectionScan()
 	}
-	// The scan kept no text, so the records are read again here, and a file may
-	// have changed since. Only this second read counts: when it differs from the
-	// head, the head is replaced and the targets are chosen again. Each file is
-	// loaded at most once, so the loop ends.
+	// The other records are read again here, and a file may have changed since.
+	// Only this second read counts: when it differs from the head, the head is
+	// replaced and the targets are chosen again. Each file is loaded at most
+	// once, so the loop ends.
 	loaded := make(map[int]Memory)
+	for i, m := range kept {
+		if m != nil {
+			loaded[i] = *m
+		}
+	}
 	var targets map[disposition.Key]bool
 	for changed := true; changed; {
 		changed = false
@@ -140,14 +155,23 @@ func correctionRecords(cfg Config) ([]Memory, error) {
 				targets[disposition.Key{Scope: h.key.Scope, ID: h.target}] = true
 			}
 		}
+		var wanted []int
 		for i, h := range heads {
-			if _, done := loaded[i]; done || h.skip || (!h.correction && !targets[h.key]) {
-				continue
+			if _, done := loaded[i]; !done && !h.skip && (h.correction || targets[h.key]) {
+				wanted = append(wanted, i)
 			}
+		}
+		records := make([]Memory, len(wanted))
+		now := make([]correctionHead, len(wanted))
+		genericutil.ParallelEach(len(wanted), func(n int) {
+			i := wanted[n]
 			m, err := parseVaultMemory(cfg, files[i])
-			loaded[i] = m
-			if now := newCorrectionHead(m, err, h.stamp); now != h {
-				heads[i], changed = now, true
+			records[n], now[n] = m, newCorrectionHead(m, err, heads[i].stamp)
+		})
+		for n, i := range wanted {
+			loaded[i] = records[n]
+			if now[n] != heads[i] {
+				heads[i], changed = now[n], true
 			}
 		}
 	}
@@ -181,16 +205,26 @@ type fileStamp struct {
 // stamp; a file that has settled for this long cannot be in that state.
 const fileStampSettle = 2 * time.Second
 
+// vaultLstat is the one place that stats a vault file; tests count its calls.
+var vaultLstat = os.Lstat
+
 // stampFile must run before the read it describes, so that a write during the
-// read leaves a stamp that no longer matches.
+// read leaves a stamp that no longer matches. Without a usable stamp it still
+// gives the size, which bounds the text held in memory.
 func stampFile(path string) fileStamp {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	info, err := vaultLstat(path)
+	if err != nil {
 		return fileStamp{}
+	}
+	if !info.Mode().IsRegular() {
+		if info, err = os.Stat(path); err != nil { // the file behind a link
+			return fileStamp{}
+		}
+		return fileStamp{size: info.Size()}
 	}
 	s, ok := platformFileStamp(info)
 	if !ok {
-		return fileStamp{}
+		return fileStamp{size: info.Size()}
 	}
 	settled := time.Now().Add(-fileStampSettle).UnixNano()
 	s.valid = s.mtime < settled && s.ctime < settled

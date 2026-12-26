@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,17 +109,32 @@ func TestCorrectionRecordsSeeEveryKindOfEdit(t *testing.T) {
 		}
 	}
 
-	// Same size and the old modification time: only the change time differs.
-	info, err := os.Stat(fix)
+	// Same size and the old modification time: only the change time differs. The
+	// note becomes a correction, because a file that was one already is read in
+	// full on every call.
+	hidden := scanNote(t, cfg, "hidden", "e", "personal", "commitment", `{"target":"b"}`, "hidden")
+	settle(t)
+	if got := scanIDs(t, cfg); got != "c=fix,a=one" {
+		t.Fatalf("before the hidden edit: %s", got)
+	}
+	info, err := os.Stat(hidden)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"b","disposition":"done"}`, "fix")
-	if err := os.Chtimes(fix, info.ModTime(), info.ModTime()); err != nil {
+	scanNote(t, cfg, "hidden", "e", "personal", "correction", `{"target":"b"}`, "hidden")
+	if err := os.Chtimes(hidden, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if got := scanIDs(t, cfg); got != "c=fix,b=other" {
+	settle(t) // or the read would come from the young stamp and not from the change time
+	if got := scanIDs(t, cfg); got != "c=fix,e=hidden,b=other,a=one" {
 		t.Fatalf("after an edit that hides itself: %s", got)
+	}
+	if err := os.Remove(hidden); err != nil {
+		t.Fatal(err)
+	}
+	scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"b","disposition":"done"}`, "fix")
+	if got := scanIDs(t, cfg); got != "c=fix,b=other" {
+		t.Fatalf("after an edit: %s", got)
 	}
 
 	// Two edits in quick succession, inside the settle window.
@@ -146,13 +162,15 @@ func TestCorrectionRecordsUseOneVersionOfACorrection(t *testing.T) {
 	scanNote(t, cfg, "one", "a", "personal", "note", "", "one")
 	scanNote(t, cfg, "two", "b", "personal", "note", "", "two")
 	scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"a","disposition":"not-context"}`, "fix")
+	scanNote(t, cfg, "zed", "d", "personal", "note", "", "zed")
+	settle(t)
+	scanIDs(t, cfg) // now the heads are known, and the next call loads every record after its scan
 	t.Cleanup(func() { testHookCorrectionScan = nil })
 	testHookCorrectionScan = func() {
 		scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"b","disposition":"not-context"}`, "fix")
 		// The new target became a correction itself, so its target counts too.
 		scanNote(t, cfg, "two", "b", "personal", "correction", `{"target":"d","disposition":"done"}`, "two")
 	}
-	scanNote(t, cfg, "zed", "d", "personal", "note", "", "zed")
 	if got := scanIDs(t, cfg); got != "c=fix,b=two,d=zed" {
 		t.Fatalf("got %s", got)
 	}
@@ -183,6 +201,50 @@ func TestEachVaultMemoryHoldsLittleText(t *testing.T) {
 	})
 	if want := "id0:false id1:true id2:true id3:true"; strings.Join(got, " ") != want {
 		t.Fatalf("got %v, want %s", got, want)
+	}
+}
+
+// The size limit cuts a window of large files after a few of them. The files
+// after the cut must not be asked for their size again and again.
+func TestEachVaultMemoryStatsEachFileOnce(t *testing.T) {
+	cfg := seedScanVault(t)
+	const n = 24
+	for i := range n {
+		path := scanNote(t, cfg, fmt.Sprintf("n%02d", i), fmt.Sprintf("id%02d", i), "personal", "note", "", "x")
+		if err := os.Truncate(path, vaultScanBytes/2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := allMemoryFiles(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats atomic.Int32
+	t.Cleanup(func() { vaultLstat = os.Lstat })
+	vaultLstat = func(path string) (os.FileInfo, error) {
+		stats.Add(1)
+		return os.Lstat(path)
+	}
+	eachVaultMemory(cfg, files, func(Memory, error) {})
+	if got := stats.Load(); got != n {
+		t.Fatalf("%d stats for %d files", got, n)
+	}
+}
+
+// Main warns about a damaged meta line each time it reads the vault. A
+// long-running process must go on doing so, not only on its first call.
+func TestCorrectionRecordsWarnAboutCorruptMetaOnEveryCall(t *testing.T) {
+	cfg := seedScanVault(t)
+	scanNote(t, cfg, "note", "a", "personal", "note", `{"x":`, "note")
+	scanNote(t, cfg, "fix", "b", "personal", "correction", `{"target":`, "fix")
+	settle(t)
+	for call := range 3 {
+		out := captureStderr(t, func() { scanIDs(t, cfg) })
+		for _, name := range []string{"note.md", "fix.md"} {
+			if got := strings.Count(out, name+": meta frontmatter is corrupt"); got != 1 {
+				t.Fatalf("call %d: %d warnings about %s: %q", call, got, name, out)
+			}
+		}
 	}
 }
 

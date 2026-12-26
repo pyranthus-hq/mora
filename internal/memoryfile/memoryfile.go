@@ -149,6 +149,7 @@ func ParseBytes(path string, b []byte) (Document, error) {
 				// write) loses the memory's entire structured identity from the graph,
 				// so surface it instead of swallowing the error.
 				fmt.Fprintf(os.Stderr, "warn: %s: meta frontmatter is corrupt and was ignored: %v\n", path, jerr)
+				m.MetaCorrupt = true
 			} else if len(meta) > 0 {
 				m.Meta = meta
 			}
