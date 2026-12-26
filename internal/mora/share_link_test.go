@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/pyranthus-hq/mora/internal/atomicio"
 )
@@ -119,6 +120,96 @@ func TestShareGenerationFailsWhenOneNoteCannotBeSynced(t *testing.T) {
 	bodies := make([]string, 90)
 	if _, _, err := buildShareGenerationBounded(context.Background(), cfg, "acme", "gen-one", "", linkTestEntries(t, bodies...), nil, nil); err == nil {
 		t.Fatal("a failed sync must fail the build")
+	}
+}
+
+// A folder that is a link leads out of the share. Nothing may be linked from
+// there, even when the files hold the right bytes.
+func TestShareGenerationLinksNothingFromALinkedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links are not used on Windows")
+	}
+	for name, folder := range map[string]func(cfg Config) string{
+		"corpus":     func(cfg Config) string { return shareGenCorpusDir(cfg, "acme", "gen-one") },
+		"generation": func(cfg Config) string { return shareGenDir(cfg, "acme", "gen-one") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			cfg := seedLinkConfig(t)
+			entries := linkTestEntries(t, "alpha", "beta")
+			if _, _, err := buildShareGenerationBounded(ctx, cfg, "acme", "gen-one", "", entries, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(t.TempDir(), "outside")
+			if err := os.Rename(folder(cfg), outside); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, folder(cfg)); err != nil {
+				t.Fatal(err)
+			}
+			old := shareGenCorpusDir(cfg, "acme", "gen-one")
+			if _, _, err := buildShareGenerationBounded(ctx, cfg, "acme", "gen-two", old, entries, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				file := e.mem.ID + ".md"
+				if sameInode(t, filepath.Join(old, file), filepath.Join(shareGenCorpusDir(cfg, "acme", "gen-two"), file)) {
+					t.Fatalf("%s is shared with a folder outside the share", file)
+				}
+			}
+		})
+	}
+}
+
+// Two generations can share a note's file, so an edit by hand in the old one
+// reaches the new one. Reads must refuse the changed corpus, and the next pull
+// must write that note again, also when the publisher sent nothing new.
+func TestSharePullRepairsANoteEditedInTheOldGeneration(t *testing.T) {
+	kept := fixtureMemory("mem_20260601_000000_aaaaaaaa", "Keep", "kept")
+	other := fixtureMemory("mem_20260601_000001_bbbbbbbb", "Edit", "before")
+	for name, publish := range map[string]bool{"nothing new": false, "a new version": true} {
+		t.Run(name, func(t *testing.T) {
+			cfg, id, remote := subscribeGitShare(t, []Memory{kept, other})
+			old := mustHead(t, cfg, "neil")
+			second := other
+			second.Text = "after"
+			commitShareRemote(t, remote, id.Recipient(), []Memory{kept, second})
+			pullNeil(t, cfg)
+			head := mustHead(t, cfg, "neil")
+			path := func(gen string) string { return filepath.Join(shareGenCorpusDir(cfg, "neil", gen), kept.ID+".md") }
+			if runtime.GOOS != "windows" && !sameInode(t, path(old.Gen), path(head.Gen)) {
+				t.Fatal("the fixture needs a shared file")
+			}
+			want, err := os.ReadFile(path(head.Gen))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path(old.Gen), bytes.Replace(want, []byte("kept"), []byte("evil"), 1), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" {
+				if h := shareHealthOne(cfg, "neil", time.Now()); h.State == healthFresh {
+					t.Fatalf("health must see the edit: %+v", h)
+				}
+				if m, ok := findSharedMemory(cfg, kept.ID); ok {
+					t.Fatalf("a changed corpus is still served: %q", m.Text)
+				}
+			}
+			if publish {
+				second.Text = "later"
+				commitShareRemote(t, remote, id.Recipient(), []Memory{kept, second})
+			}
+			pullNeil(t, cfg)
+			if h := shareHealthOne(cfg, "neil", time.Now()); h.State != healthFresh {
+				t.Fatalf("health after the next pull: %+v", h)
+			}
+			if got, err := os.ReadFile(path(mustHead(t, cfg, "neil").Gen)); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the note was not repaired: %q, %v", got, err)
+			}
+			if m, ok := findSharedMemory(cfg, second.ID); !ok || m.Text != second.Text {
+				t.Fatalf("other note: %q, %t", m.Text, ok)
+			}
+		})
 	}
 }
 

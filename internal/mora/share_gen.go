@@ -248,6 +248,17 @@ var testHookPreCommitClaim func()
 // seam.
 var shareCommitSyncDirFn = atomicio.SyncDir
 
+// realCorpusDir reports whether a generation's corpus and the generation itself
+// are folders, not links that lead to files outside the share.
+func realCorpusDir(corpusDir string) bool {
+	for _, dir := range []string{filepath.Dir(corpusDir), corpusDir} {
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
 // linkFrozenFile gives dst the published file src when src holds exactly body.
 // Published files never change in place, so two generations can share one. The
 // check reads dst, after the link, so it covers the very file that is kept. On
@@ -297,6 +308,9 @@ func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen, par
 	corpusDir := shareGenCorpusDir(cfg, name, gen)
 	if err := os.MkdirAll(corpusDir, 0o700); err != nil {
 		return "", "", err
+	}
+	if !realCorpusDir(parentCorpus) {
+		parentCorpus = "" // write every note
 	}
 	// Deterministic order so the "first corpus file" seam (T2) is stable.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].mem.ID < entries[j].mem.ID })
