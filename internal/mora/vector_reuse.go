@@ -3,6 +3,7 @@ package mora
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"strings"
 
 	"github.com/pyranthus-hq/mora/internal/genericutil"
@@ -12,7 +13,8 @@ import (
 // too slow to ask again about every memory. The index therefore records when the
 // two are known to agree: a rebuild or a refresh writes this index_meta row in
 // the transaction that writes the vectors, and an upsert, which changes text but
-// not vectors, adds the id of its memory to the row.
+// not vectors, adds the id of its memory to the row. Each id stands on its own
+// line in hexadecimal, because an id may itself hold a line break.
 //
 // The key starts with vault_manifest_ on purpose. A binary from before this file
 // clears every such key when it upserts, so its unrecorded text change also
@@ -35,14 +37,17 @@ func stampVectorTexts(ctx context.Context, tx *sql.Tx, emb Embedder) error {
 // markVectorTextChanged records that the text of id may no longer be the text of
 // its vector. It does nothing when the index makes no promise.
 func markVectorTextChanged(ctx context.Context, tx *sql.Tx, id string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE index_meta SET value = value || char(10) || ? WHERE key=?`, id, vectorTextsKey)
+	_, err := tx.ExecContext(ctx, `UPDATE index_meta SET value = value || char(10) || ? WHERE key=?`, hex.EncodeToString([]byte(id)), vectorTextsKey)
 	return err
 }
 
 // vectorsStillValid returns the ids in live whose stored vector was made by this
 // exact model from the title and text they have now. It returns none when there
-// is any doubt: no promise, a model without a digest (new weights can hide behind
-// the same name), or two files with one id.
+// is any doubt: no promise or an unreadable one, a model without a digest (new
+// weights can hide behind the same name), or two files with one id. A vector
+// must also be as long as most vectors of its model, so a cut one is not kept.
+// The dim column cannot tell: it holds the length Mora expects, and a model that
+// is not the default may give another.
 func vectorsStillValid(ctx context.Context, tx *sql.Tx, emb Embedder, live []Memory) (map[string]bool, error) {
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key=?`, vectorTextsKey).Scan(&stamp)
@@ -57,8 +62,12 @@ func vectorsStillValid(ctx context.Context, tx *sql.Tx, emb Embedder, live []Mem
 		return nil, nil
 	}
 	changed := make(map[string]bool, len(lines))
-	for _, id := range lines[1:] {
-		changed[id] = true
+	for _, line := range lines[1:] {
+		id, err := hex.DecodeString(line)
+		if err != nil {
+			return nil, nil
+		}
+		changed[string(id)] = true
 	}
 	want := make(map[string]*Memory, len(live))
 	for i := range live {
@@ -68,7 +77,9 @@ func vectorsStillValid(ctx context.Context, tx *sql.Tx, emb Embedder, live []Mem
 		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.id, COALESCE(m.title,''), COALESCE(m.text,'') FROM memories m
-		 JOIN mem_vectors v ON v.memory_id = m.id WHERE v.model = ? AND v.dim = ?`, emb.ModelID(), emb.Dim())
+		 JOIN mem_vectors v ON v.memory_id = m.id WHERE v.model = ? AND v.dim = ?
+		 AND length(v.vec) = (SELECT length(vec) FROM mem_vectors WHERE model = ? GROUP BY 1 ORDER BY count(*) DESC, 1 DESC LIMIT 1)`,
+		emb.ModelID(), emb.Dim(), emb.ModelID())
 	if err != nil {
 		return nil, err
 	}

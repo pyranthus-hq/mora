@@ -1,6 +1,7 @@
 package mora
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 // textOllama answers with a vector that depends on the text, and counts how
@@ -17,12 +20,14 @@ import (
 type textOllama struct {
 	digest string
 	asked  int
+	probes int // questions for the model's digest
 }
 
 func (o *textOllama) start(t *testing.T) {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		o.probes++
 		fmt.Fprintf(w, `{"models":[{"name":"nomic-embed-text:latest","digest":%q}]}`, o.digest)
 	})
 	mux.HandleFunc("/api/embeddings", func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +103,10 @@ func TestRefreshKeepsSemanticVectorsOnlyWhileTheirTextIsKnown(t *testing.T) {
 			execIndex(t, cfg, `DELETE FROM index_meta WHERE key LIKE 'vault_manifest_%'`)
 		}, n},
 		{"a vector is missing", func() { execIndex(t, cfg, `DELETE FROM mem_vectors WHERE memory_id='`+id(5)+`'`) }, 1},
+		{"a vector is cut short", func() {
+			execIndex(t, cfg, `UPDATE mem_vectors SET vec=substr(vec, 1, 8) WHERE memory_id='`+id(5)+`'`)
+		}, 1},
+		{"a vector is empty", func() { execIndex(t, cfg, `UPDATE mem_vectors SET vec=NULL WHERE memory_id='`+id(5)+`'`) }, 1},
 		{"other embed input", func() {
 			execIndex(t, cfg, `UPDATE index_meta SET value='title v0' WHERE key='`+vectorTextsKey+`'`)
 		}, n},
@@ -122,5 +131,76 @@ func TestRefreshKeepsSemanticVectorsOnlyWhileTheirTextIsKnown(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireSameIndex(t, step.name, got, indexContents(t, full))
+	}
+}
+
+// An id may hold a line break. Its changed text must still be recorded as one id.
+func TestRefreshEmbedsAChangedNoteWhoseIDHoldsALineBreak(t *testing.T) {
+	ctx := context.Background()
+	o := &textOllama{digest: "one"}
+	o.start(t)
+	cfg := seedRefreshVault(t)
+	path := filepath.Join(cfg.VaultDir, "sources", "gmail", "odd.md")
+	note := func(words string) Memory {
+		t.Helper()
+		refreshFixtureFile(t, cfg, "odd", "ID", words, false)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.Replace(b, []byte("id: ID\n"), []byte("id: \"odd\\nid\"\n"), 1), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m, err := parseVaultMemory(cfg, path)
+		if err != nil || m.ID != "odd\nid" {
+			t.Fatalf("id %q, %v", m.ID, err)
+		}
+		return m
+	}
+	note("before")
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := indexUpsert(ctx, cfg, note("after")); err != nil {
+		t.Fatal(err)
+	}
+	o.asked = 0
+	if _, err := refreshIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if o.asked != 1 {
+		t.Fatalf("embedded %d texts, want the changed one", o.asked)
+	}
+}
+
+// The model changes while a refresh runs that has nothing to embed, so nothing
+// asks for the model again. The refresh must record the model it started with,
+// and the next one must notice.
+func TestRefreshAfterTheModelChangedDuringAnEmptyOne(t *testing.T) {
+	ctx := context.Background()
+	o := &textOllama{digest: "one"}
+	o.start(t)
+	cfg := seedRefreshVault(t)
+	refreshFixtureFile(t, cfg, "f0", "gmail_thread/0", "budget", false)
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	clock := indexClock
+	t.Cleanup(func() { indexClock = clock })
+	o.probes = 0
+	indexClock = func() time.Time {
+		if o.probes > 0 { // the first refresh has looked at the model
+			o.digest = "two"
+		}
+		return clock()
+	}
+	for i, want := range []int{0, 1, 0} {
+		o.asked = 0
+		if _, err := refreshIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if o.asked != want {
+			t.Fatalf("refresh %d embedded %d texts, want %d", i, o.asked, want)
+		}
 	}
 }
