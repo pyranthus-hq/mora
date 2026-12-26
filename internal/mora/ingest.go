@@ -194,7 +194,7 @@ func runEnabledSourceBackfillWithStats(ctx context.Context, cfg Config, stdout i
 		sink.Phase("indexing")
 		rebuildCtx = context.WithoutCancel(ctx)
 	}
-	_, rebuildErr := rebuildIndex(rebuildCtx, cfg)
+	_, rebuildErr := refreshIndex(rebuildCtx, cfg)
 	aggregate, aggregateErr := aggregateSourceRuns(plans, outcomes, nil, rebuildErr)
 	if ctx.Err() != nil {
 		if connectProgressFrom(ctx) != nil && rebuildErr != nil {
@@ -419,7 +419,7 @@ type ingestRunReceipt struct {
 	sourceRunAggregate
 }
 
-var rebuildIngestIndexFn = func(ctx context.Context, cfg Config) (int, error) { return rebuildIndex(ctx, cfg) }
+var rebuildIngestIndexFn = func(ctx context.Context, cfg Config) (int, error) { return refreshIndex(ctx, cfg) }
 
 // progressWriter routes a command's running commentary away from stdout when
 // the caller asked for JSON, so a machine payload is never interleaved with
@@ -1183,7 +1183,7 @@ func cmdReingest(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			warnf(progress, "%s reingest incomplete (resumable): %v", outcome.Key, outcome.Err)
 		}
 	}
-	_, rebuildErr := rebuildIndex(ctx, cfg)
+	_, rebuildErr := refreshIndex(ctx, cfg)
 	aggregate, aggregateErr := aggregateSourceRuns(plans, outcomes, nil, rebuildErr)
 	if ctx.Err() != nil {
 		aggregateErr = ctx.Err()

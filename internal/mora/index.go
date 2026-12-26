@@ -250,6 +250,41 @@ func rebuildIndex(ctx context.Context, cfg Config, used ...*Embedder) (int, erro
 	}
 	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce, used...)
 }
+
+// refreshIndex is rebuildIndex for the callers that run after every save and
+// every sync. It reads and derives the whole vault just the same, but it writes
+// only the text, message and vector rows that differ from what is stored. When
+// it cannot compare safely, or the last full rebuild is over a day old, it
+// rebuilds in full. An explicit `mora index
+// rebuild`, a repair and a migration always rebuild in full.
+func refreshIndex(ctx context.Context, cfg Config) (int, error) {
+	if readOnlyCall(ctx) {
+		return 0, ErrReadOnlyRepairNeeded
+	}
+	count, err := rebuildIndexWithPolicy(ctx, cfg, policyRefresh)
+	if !errors.Is(err, errRowRefreshFailed) {
+		return count, err
+	}
+	// The stored rows could not be edited, most likely because a full-text index
+	// is damaged. The failed try is rolled back, and a full rebuild drops and
+	// fills those tables, so it needs nothing from them.
+	fmt.Fprintf(os.Stderr, "warn: %v; rebuilding the index in full\n", err)
+	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce)
+}
+
+// errRowRefreshFailed marks an error from the statements that only a refresh
+// runs, so that refreshIndex can tell it from an error a full rebuild would
+// meet too.
+var errRowRefreshFailed = errors.New("refreshing the stored index rows failed")
+
+// rowRefreshError marks err, unless a second try would fail for the same
+// reason: the caller gave up, or the embedder does not answer.
+func rowRefreshError(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil || errors.Is(err, errEmbedderUnavailable) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errRowRefreshFailed, err)
+}
 func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy, used ...*Embedder) (count int, err error) {
 	activity, err := beginOperation(cfg, operationKindIndexRebuild, "preparing", cfg.OperationClock())
 	if err != nil {
@@ -376,8 +411,12 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	indexID := ""
 	_ = tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key='vault_id'`).Scan(&indexID)
 
-	if err := dropStaleFTSTables(ctx, tx); err != nil {
-		return 0, err
+	// Decided before any statement below touches the schema.
+	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
+	if !keepUnchanged {
+		if err := dropFTSTables(ctx, tx); err != nil {
+			return 0, err
+		}
 	}
 
 	stmts := []string{
@@ -395,7 +434,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		// CREATE; an EXISTING pre-column db gets them from the additive ALTERs
 		// below (CREATE TABLE IF NOT EXISTS is a no-op once the table exists).
 		`CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT, type TEXT, title TEXT, tags TEXT, source TEXT, created_at TEXT, path TEXT, text TEXT, provider TEXT, account TEXT, created_at_unix INTEGER)`,
-		`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id, scope, title, tags, source, text, tokenize='porter unicode61')`,
+		memoriesFTSSchema,
 		// Entity graph (I1): rebuildable from the vault Markdown, never the only home of state.
 		// salience_micros (Phase 14): the frozen person-ranking sort key. A FRESH db gets it
 		// from this CREATE; an EXISTING pre-column db gets it from the additive ALTER below
@@ -433,12 +472,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		activityStampSchemaStmts[1],
 		activityStampSchemaStmts[2],
 		activityStampSchemaStmts[3],
-		`DELETE FROM memories`,
-		`DELETE FROM memories_fts`,
 		`DELETE FROM entities`,
 		`DELETE FROM edges`,
 		`DELETE FROM person_merges`,
-		`DELETE FROM mem_vectors`,
 		`DELETE FROM commitments`,
 		// Stamp the schema this binary writes (read paths refuse a mismatch).
 		// Inside the same tx as everything else: a rolled-back rebuild must not
@@ -449,7 +485,10 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// and cleared inside this SAME transaction as every other derived table
 	// (frozen interface #1).
 	stmts = append(stmts, gmailSegSchemaStmts...)
-	stmts = append(stmts, gmailSegDeleteStmts...)
+	if !keepUnchanged {
+		stmts = append(stmts, `DELETE FROM memories`, `DELETE FROM memories_fts`)
+		stmts = append(stmts, gmailSegDeleteStmts...)
+	}
 	for _, s := range stmts {
 		if _, err := tx.ExecContext(ctx, s); err != nil {
 			return 0, err
@@ -498,6 +537,21 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return 0, err
 	}
 	defer stampStmt.Close()
+	insertRow := func(m Memory) error {
+		// #241: provider canonicalized (providerToType) and CreatedAt parsed to
+		// Unix seconds ONCE here, at write time — the arms compare against
+		// these precomputed columns, never a live file or a lexical string.
+		if _, err := memStmt.ExecContext(ctx,
+			m.ID, m.Scope, m.Type, m.Title, strings.Join(m.Tags, ","), m.Source, m.CreatedAt, m.Path, m.Text,
+			providerToType(m.Provider), m.Account, createdAtUnix(m.CreatedAt)); err != nil {
+			return err
+		}
+		if _, err := ftsStmt.ExecContext(ctx,
+			m.ID, m.Scope, m.Title, strings.Join(m.Tags, ","), m.Source, m.Text); err != nil {
+			return err
+		}
+		return nil
+	}
 	count = 0
 	var parsed []Memory // ALL memories (incl. tombstones) — feeds the graph
 	var live []Memory   // non-tombstoned only — the searchable corpus + vectors
@@ -544,29 +598,31 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		if m.DeletedAt != "" {
 			continue
 		}
-		// #241: provider canonicalized (providerToType) and CreatedAt parsed to
-		// Unix seconds ONCE here, at write time — the arms compare against
-		// these precomputed columns, never a live file or a lexical string.
-		if _, err := memStmt.ExecContext(ctx,
-			m.ID, m.Scope, m.Type, m.Title, strings.Join(m.Tags, ","), m.Source, m.CreatedAt, path, m.Text,
-			providerToType(m.Provider), m.Account, createdAtUnix(m.CreatedAt)); err != nil {
-			return count, err
-		}
-		if _, err := ftsStmt.ExecContext(ctx,
-			m.ID, m.Scope, m.Title, strings.Join(m.Tags, ","), m.Source, m.Text); err != nil {
-			return count, err
-		}
-		// Issue #243 — derive this memory's evidence-segment projection (or
-		// its fail-closed diagnostic) in the SAME transaction, over the SAME
-		// live corpus memories/memories_fts just indexed.
-		if err := writeGmailSegments(ctx, gsegStmts, m); err != nil {
-			return count, err
+		if !keepUnchanged {
+			if err := insertRow(m); err != nil {
+				return count, err
+			}
+			// Issue #243 — derive this memory's evidence-segment projection (or
+			// its fail-closed diagnostic) in the SAME transaction, over the SAME
+			// live corpus memories/memories_fts just indexed.
+			if err := writeGmailSegments(ctx, gsegStmts, m); err != nil {
+				return count, err
+			}
 		}
 		if err := writeActivityStamp(ctx, stampStmt, m); err != nil {
 			return count, err
 		}
 		live = append(live, m)
 		count++
+	}
+
+	if keepUnchanged {
+		if err := refreshTextRows(ctx, tx, live, insertRow); err != nil {
+			return count, rowRefreshError(ctx, err)
+		}
+		if err := gsegStmts.Refresh(ctx, tx, live); err != nil {
+			return count, rowRefreshError(ctx, err)
+		}
 	}
 
 	// Materialize the entity graph from the just-indexed memories, in the SAME
@@ -590,8 +646,17 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := progress.Update("vectors", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
 	}
-	if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), live); err != nil {
-		return count, err
+	if keepUnchanged && !embedderIsSemantic(emb) {
+		if err := refreshVectors(ctx, tx, emb, live); err != nil {
+			return count, rowRefreshError(ctx, err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM mem_vectors`); err != nil {
+			return count, err
+		}
+		if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), live); err != nil {
+			return count, err
+		}
 	}
 
 	// Commitments are derived over the exact same whole-vault snapshot as the graph
@@ -634,6 +699,11 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		fmt.Sprintf("%d", len(files)), fmt.Sprintf("%d", len(files)-parsedCount)); err != nil {
 		return count, err
 	}
+	if !keepUnchanged {
+		if err := stampFullRebuild(ctx, tx, stampNow); err != nil {
+			return count, err
+		}
+	}
 
 	// Bind index metadata: memory_count + vault_dir are always written; vault_id
 	// only when a marker is present (so legacy vaults without a marker get no row).
@@ -650,7 +720,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return count, err
 	}
 	decision := assessRebuild(oldCount, count, marker.VaultID, markerPresent, indexID)
-	if policy == policyEnforce && (decision == decBlockEmpty || decision == decBlockIdentity) {
+	if policy != policyAllow && (decision == decBlockEmpty || decision == decBlockIdentity) {
 		if werr := writeBlockRecord(cfg, decision, cfg.VaultDir, oldCount, count); werr != nil {
 			_ = werr // best-effort; do not mask the block error
 		}
@@ -692,6 +762,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return count, err
 	}
 	if err := tx.Commit(); err != nil {
+		if keepUnchanged { // FTS5 writes its last words here
+			err = rowRefreshError(ctx, err)
+		}
 		return count, err
 	}
 	committed = true
@@ -802,26 +875,18 @@ func writeVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory) 
 // static floor has no digest and returns "".
 func embedderDigestOf(emb Embedder) string { return embedpkg.DigestOf(emb) }
 
-// dropStaleFTSTables drops an FTS table that was created before the porter
-// tokenizer was adopted. CREATE VIRTUAL TABLE IF NOT EXISTS is a no-op on an
-// existing table, so without this a rebuild would refill the old unstemmed
-// table and an upgraded index would keep unstemmed matching forever. The tables
-// are derived projections: the rebuild that follows repopulates them in the
-// same transaction.
-func dropStaleFTSTables(ctx context.Context, tx *sql.Tx) error {
+// memoriesFTSSchema creates memories_fts. A refresh that rewrites the table
+// uses the same text.
+const memoriesFTSSchema = `CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id, scope, title, tags, source, text, tokenize='porter unicode61')`
+
+// dropFTSTables drops both FTS tables before a full rebuild, which creates and
+// fills them again in the same transaction. A DELETE of every row would first
+// record each old word as removed, which costs about as much as indexing it. The
+// drop also replaces a table from before the porter tokenizer: CREATE VIRTUAL
+// TABLE IF NOT EXISTS would keep its old unstemmed matching forever.
+func dropFTSTables(ctx context.Context, tx *sql.Tx) error {
 	for _, name := range []string{"memories_fts", "gmail_segments_fts"} {
-		var ddl string
-		err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&ddl)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if strings.Contains(strings.ToLower(ddl), "porter") {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `DROP TABLE `+name); err != nil {
+		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS `+name); err != nil {
 			return err
 		}
 	}

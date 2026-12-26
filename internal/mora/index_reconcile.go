@@ -141,7 +141,7 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	// times while there are still authored-write markers. Each pass is a normal
 	// atomic rebuild; on any failure markers remain and health stays dirty.
 	for pass := 0; pass < 3; pass++ {
-		if _, err := rebuildIndex(ctx, cfg); err != nil {
+		if _, err := refreshIndex(ctx, cfg); err != nil {
 			return fmt.Errorf("reconciling authored write projections: %w", err)
 		}
 		ops, err := listPendingOps(cfg)
