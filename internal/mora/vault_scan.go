@@ -12,8 +12,13 @@ import (
 	"github.com/pyranthus-hq/mora/internal/genericutil"
 )
 
-// vaultScanChunk bounds how many parsed memories wait in memory at once.
-const vaultScanChunk = 512
+// vaultScanChunk and vaultScanBytes bound how many parsed memories wait in
+// memory at once, by number and by the size of their files. A file above the
+// size limit is parsed alone.
+const (
+	vaultScanChunk = 512
+	vaultScanBytes = 8 << 20
+)
 
 // eachVaultMemory parses files in parallel and hands each result to fn on the
 // calling goroutine, in the order of files.
@@ -25,8 +30,19 @@ func eachVaultMemory(cfg Config, files []string, fn func(m Memory, err error)) {
 	}
 	heads := make(map[string]correctionHead, len(files))
 	slots := make([]parsed, min(len(files), vaultScanChunk))
-	for start := 0; start < len(files); start += vaultScanChunk {
+	for start := 0; start < len(files); {
 		chunk := files[start:min(start+vaultScanChunk, len(files))]
+		held := int64(0)
+		for i, path := range chunk {
+			if info, err := os.Stat(path); err == nil {
+				held += info.Size()
+			}
+			if i > 0 && held > vaultScanBytes {
+				chunk = chunk[:i]
+				break
+			}
+		}
+		start += len(chunk)
 		genericutil.ParallelEach(len(chunk), func(i int) {
 			stamp := stampFile(chunk[i])
 			m, err := parseVaultMemory(cfg, chunk[i])
@@ -102,28 +118,48 @@ func correctionRecords(cfg Config) ([]Memory, error) {
 		m, err := parseVaultMemory(cfg, files[i])
 		heads[i] = newCorrectionHead(m, err, stamp)
 	})
+	if testHookCorrectionScan != nil {
+		testHookCorrectionScan()
+	}
+	// The scan kept no text, so the records are read again here, and a file may
+	// have changed since. Only this second read counts: when it differs from the
+	// head, the head is replaced and the targets are chosen again. Each file is
+	// loaded at most once, so the loop ends.
+	loaded := make(map[int]Memory)
+	var targets map[disposition.Key]bool
+	for changed := true; changed; {
+		changed = false
+		targets = map[disposition.Key]bool{}
+		for _, h := range heads {
+			if h.target != "" {
+				targets[disposition.Key{Scope: h.key.Scope, ID: h.target}] = true
+			}
+		}
+		for i, h := range heads {
+			if _, done := loaded[i]; done || h.skip || (!h.correction && !targets[h.key]) {
+				continue
+			}
+			m, err := parseVaultMemory(cfg, files[i])
+			loaded[i] = m
+			if now := newCorrectionHead(m, err, h.stamp); now != h {
+				heads[i], changed = now, true
+			}
+		}
+	}
 	next := make(map[string]correctionHead, len(files))
-	targets := map[disposition.Key]bool{}
+	var out []Memory
 	for i, h := range heads {
 		next[files[i]] = h
-		if h.target != "" {
-			targets[disposition.Key{Scope: h.key.Scope, ID: h.target}] = true
+		if m, ok := loaded[i]; ok && !h.skip && (h.correction || targets[h.key]) {
+			out = append(out, m)
 		}
 	}
 	correctionHeads.Store(&next)
-	var out []Memory
-	for i, h := range heads {
-		if h.skip || (!h.correction && !targets[h.key]) {
-			continue
-		}
-		m, err := parseVaultMemory(cfg, files[i])
-		if err != nil || m.DeletedAt != "" {
-			continue
-		}
-		out = append(out, m)
-	}
 	return out, nil
 }
+
+// testHookCorrectionScan fires (tests only) between the scan and the reads.
+var testHookCorrectionScan func()
 
 // fileStamp says which version of a file was read. The change time cannot be
 // set by a program, so a rewrite that restores size and modification time still

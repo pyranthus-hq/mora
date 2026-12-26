@@ -139,6 +139,53 @@ func TestCorrectionRecordsSeeEveryKindOfEdit(t *testing.T) {
 	}
 }
 
+// A correction that moves to another note between the scan and the read must
+// bring that other note with it.
+func TestCorrectionRecordsUseOneVersionOfACorrection(t *testing.T) {
+	cfg := seedScanVault(t)
+	scanNote(t, cfg, "one", "a", "personal", "note", "", "one")
+	scanNote(t, cfg, "two", "b", "personal", "note", "", "two")
+	scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"a","disposition":"not-context"}`, "fix")
+	t.Cleanup(func() { testHookCorrectionScan = nil })
+	testHookCorrectionScan = func() {
+		scanNote(t, cfg, "fix", "c", "personal", "correction", `{"target":"b","disposition":"not-context"}`, "fix")
+		// The new target became a correction itself, so its target counts too.
+		scanNote(t, cfg, "two", "b", "personal", "correction", `{"target":"d","disposition":"done"}`, "two")
+	}
+	scanNote(t, cfg, "zed", "d", "personal", "note", "", "zed")
+	if got := scanIDs(t, cfg); got != "c=fix,b=two,d=zed" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// Parsed notes wait for their turn only up to a total size, whatever their number.
+func TestEachVaultMemoryHoldsLittleText(t *testing.T) {
+	cfg := seedScanVault(t)
+	const n = 4
+	for i := range n {
+		scanNote(t, cfg, fmt.Sprintf("n%d", i), fmt.Sprintf("id%d", i), "personal", "note", "", strings.Repeat("x", vaultScanBytes*2/3))
+	}
+	files, err := allMemoryFiles(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	eachVaultMemory(cfg, files, func(m Memory, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 { // a note that was read already would keep its long text
+			for i := 1; i < n; i++ {
+				scanNote(t, cfg, fmt.Sprintf("n%d", i), fmt.Sprintf("id%d", i), "personal", "note", "", "short")
+			}
+		}
+		got = append(got, fmt.Sprintf("%s:%t", m.ID, m.Text == "short"))
+	})
+	if want := "id0:false id1:true id2:true id3:true"; strings.Join(got, " ") != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+}
+
 func TestCorrectionHeadForgetsAFailedRead(t *testing.T) {
 	_, err := parseVaultMemory(Config{}, filepath.Join(t.TempDir(), "absent.md"))
 	if err == nil {
