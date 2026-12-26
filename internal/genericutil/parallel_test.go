@@ -1,6 +1,7 @@
 package genericutil
 
 import (
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -15,4 +16,20 @@ func TestParallelEachCallsEveryIndexOnce(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A panic in a worker must reach the caller, whose recover would never see it
+// on another goroutine: the whole process would stop.
+func TestParallelEachRaisesAPanicOnTheCaller(t *testing.T) {
+	defer func() {
+		if r, ok := recover().(string); !ok || !strings.HasPrefix(r, "bad index") {
+			t.Fatalf("recovered %q", r)
+		}
+	}()
+	ParallelEach(1000, func(i int) {
+		if i >= 3 {
+			panic("bad index")
+		}
+	})
+	t.Fatal("ParallelEach returned")
 }
