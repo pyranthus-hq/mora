@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -232,9 +233,10 @@ func writeShareIndexRows(ctx context.Context, tx *sql.Tx, mems []Memory) error {
 const shareCorpusBatch = 64
 
 // testHookPostFirstGenCorpusWrite fires (tests only) right after the FIRST
-// corpus file of a new generation lands durably — the deterministic seam T2 uses
-// to SIGKILL a subprocess after attempt.json is written and the first corpus
-// file exists but before the commit link.
+// corpus file of a new generation exists with its bytes synced. Its NAME is not
+// durable yet: the corpus directory is synced once, after the last file. T2 uses
+// this deterministic seam to SIGKILL a subprocess after attempt.json is written
+// but before the commit link; it does not stand for a power loss.
 var testHookPostFirstGenCorpusWrite func()
 
 // testHookPreCommitClaim fires once before publishShareGeneration's claim loop.
@@ -258,6 +260,11 @@ func realCorpusDir(corpusDir string) bool {
 	}
 	return true
 }
+
+// shareLinksWork is false on Windows. There the permission check in
+// linkFrozenFile never passes, and the removal of a refused link can fail while
+// a reader holds the old generation's file open.
+var shareLinksWork = runtime.GOOS != "windows"
 
 // linkFrozenFile gives dst the published file src when src holds exactly body.
 // Published files never change in place, so two generations can share one. The
@@ -309,7 +316,7 @@ func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen, par
 	if err := os.MkdirAll(corpusDir, 0o700); err != nil {
 		return "", "", err
 	}
-	if !realCorpusDir(parentCorpus) {
+	if !shareLinksWork || !realCorpusDir(parentCorpus) {
 		parentCorpus = "" // write every note
 	}
 	// Deterministic order so the "first corpus file" seam (T2) is stable.
@@ -355,7 +362,7 @@ func buildShareGenerationBounded(ctx context.Context, cfg Config, name, gen, par
 		}
 		start += len(batch)
 	}
-	if err := atomicio.SyncDir(corpusDir); err != nil {
+	if err := atomicio.SyncDirFn(corpusDir); err != nil {
 		return "", "", err
 	}
 	indexPath := shareGenIndexPath(cfg, name, gen)

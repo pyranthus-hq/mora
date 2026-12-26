@@ -292,7 +292,11 @@ func buildAndCommitGeneration(ctx context.Context, cfg Config, sub shareSubscrip
 
 	gen := "gen-" + runID
 	parentCorpus := ""
-	if head, ok, herr := resolvePublishedCommit(cfg, sub.Name); herr == nil && ok {
+	head, ok, err := resolvePublishedCommit(cfg, sub.Name)
+	if err != nil {
+		return 0, shareImportStats{}, err // no commit can follow a record that does not read
+	}
+	if ok {
 		parentCorpus = shareGenCorpusDir(cfg, sub.Name, head.Gen)
 	}
 	corpusDigest, indexDigest, err := buildShareGenerationBounded(ctx, cfg, sub.Name, gen, parentCorpus, entries, storage, ledger)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,91 @@ func TestShareGenerationFailsWhenOneNoteCannotBeSynced(t *testing.T) {
 	bodies := make([]string, 90)
 	if _, _, err := buildShareGenerationBounded(context.Background(), cfg, "acme", "gen-one", "", linkTestEntries(t, bodies...), nil, nil); err == nil {
 		t.Fatal("a failed sync must fail the build")
+	}
+}
+
+// The names of the corpus files become durable by one sync of their directory.
+// It must come after the last file and before the index, and its failure must
+// stop the build.
+func TestShareGenerationSyncsTheCorpusDirectory(t *testing.T) {
+	cfg := seedLinkConfig(t)
+	corpus := shareGenCorpusDir(cfg, "acme", "gen-one")
+	origSync, origIndex := atomicio.SyncDirFn, rebuildShareIndexFn
+	t.Cleanup(func() { atomicio.SyncDirFn, rebuildShareIndexFn = origSync, origIndex })
+	refuse, indexed, files := true, false, 0
+	atomicio.SyncDirFn = func(dir string) error {
+		if dir != corpus {
+			return nil
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		files = len(entries)
+		if refuse {
+			return errors.New("disk refused the sync")
+		}
+		return nil
+	}
+	rebuildShareIndexFn = func(ctx context.Context, path string, mems []Memory) error {
+		indexed = true
+		if files != len(mems) {
+			t.Errorf("the directory was synced with %d of %d files", files, len(mems))
+		}
+		return origIndex(ctx, path, mems)
+	}
+	build := func() error {
+		_, _, err := buildShareGenerationBounded(context.Background(), cfg, "acme", "gen-one", "", linkTestEntries(t, make([]string, 70)...), nil, nil)
+		return err
+	}
+	if err := build(); err == nil || indexed {
+		t.Fatalf("a failed directory sync must stop the build: %v, indexed %t", err, indexed)
+	}
+	refuse, files = false, 0
+	if err := build(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Windows never links: its files fail the permission check, and a refused link
+// may not be removable.
+func TestShareGenerationDoesNotTryLinksWhereTheyCannotWork(t *testing.T) {
+	orig := shareLinksWork
+	t.Cleanup(func() { shareLinksWork = orig })
+	if want := runtime.GOOS != "windows"; shareLinksWork != want {
+		t.Fatalf("links on %s: %t", runtime.GOOS, shareLinksWork)
+	}
+	shareLinksWork = false
+	cfg := seedLinkConfig(t)
+	entries := linkTestEntries(t, "alpha")
+	parent := ""
+	for _, gen := range []string{"gen-one", "gen-two"} {
+		if _, _, err := buildShareGenerationBounded(context.Background(), cfg, "acme", gen, parent, entries, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		parent = shareGenCorpusDir(cfg, "acme", gen)
+	}
+	file := entries[0].mem.ID + ".md"
+	if sameInode(t, filepath.Join(shareGenCorpusDir(cfg, "acme", "gen-one"), file), filepath.Join(parent, file)) {
+		t.Fatal("the note was linked")
+	}
+}
+
+// A commit record that cannot be read stops the import before it builds
+// anything, and the error names the record.
+func TestShareImportReportsAnUnreadableCommitRecord(t *testing.T) {
+	note := fixtureMemory("mem_20260601_000000_aaaaaaaa", "Keep", "kept")
+	cfg, _, _ := subscribeGitShare(t, []Memory{note})
+	head := mustHead(t, cfg, "neil")
+	if err := os.WriteFile(shareCommitPath(cfg, "neil", head.Seq), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := buildAndCommitGeneration(context.Background(), cfg, shareSubscription{Name: "neil"}, "run-two", "", linkTestEntries(t, "alpha"), shareCommitParams{})
+	if err == nil || !strings.Contains(err.Error(), "is corrupt") {
+		t.Fatalf("import over a damaged record: %v", err)
+	}
+	if _, err := os.Stat(shareGenDir(cfg, "neil", "gen-run-two")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a generation was built: %v", err)
 	}
 }
 
