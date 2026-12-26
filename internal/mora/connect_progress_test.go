@@ -506,12 +506,33 @@ func TestConnectIMessageStopDuringFetchSavedStatus(t *testing.T) {
 			}
 			wantText, wantCode := "", ""
 			if tc.errors > 0 {
-				wantText, wantCode = tc.want.Error(), connectorErrorCode(tc.want)
+				wantText, wantCode = tc.want.Error()+" (read stopped: context canceled)", connectorErrorCode(tc.want)
 			}
 			if st.ErrorCount != tc.errors || st.LastError != wantText || string(st.ErrorCode) != wantCode {
 				t.Errorf("saved status: count=%d error=%q code=%q, want %d %q %q", st.ErrorCount, st.LastError, st.ErrorCode, tc.errors, wantText, wantCode)
 			}
 		})
+	}
+}
+
+// The copy of the deadline can also fire first, while the source context does
+// not report it yet. The read is then a deadline too, and is not retried.
+func TestConnectPageFetcherCopiedDeadlineFiresFirst(t *testing.T) {
+	ingest, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	fetcher := connectPageFetcher{ctx: context.Background(), iMessageFetcher: connectTestFetcher{
+		imessage.NewSyntheticFetcher(1, 1),
+		func(context.Context, memory.ItemKind, memory.FetchWindow, string) (memory.Page, error) {
+			return memory.Page{}, errors.New("interrupted")
+		},
+	}}
+	_, err := fetcher.FetchPageContext(ingest, imessage.KindIMessageChat, memory.FetchWindow{}, "")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("want a deadline that names the read error, got %v", err)
+	}
+	var retry interface{ Retryable() bool }
+	if !errors.As(err, &retry) || retry.Retryable() {
+		t.Fatalf("a source deadline must not be retried: %v", err)
 	}
 }
 
