@@ -3,6 +3,7 @@ package mora
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -176,7 +177,17 @@ func (f connectPageFetcher) FetchPageContext(ctx context.Context, kind memory.It
 	if fetcher, ok := f.iMessageFetcher.(interface {
 		FetchPageContext(context.Context, memory.ItemKind, memory.FetchWindow, string) (memory.Page, error)
 	}); ok {
-		return fetcher.FetchPageContext(fetchCtx, kind, window, cursor)
+		return f.dropLatePage(fetcher.FetchPageContext(fetchCtx, kind, window, cursor))
 	}
-	return f.FetchPage(kind, window, cursor)
+	return f.dropLatePage(f.FetchPage(kind, window, cursor))
+}
+
+// dropLatePage rejects a page that arrives after the source deadline. The ingest
+// context holds a copy of that deadline with its own timer, which can fire after
+// this one. A user's cancel is not a deadline, so that page is still written.
+func (f connectPageFetcher) dropLatePage(page memory.Page, err error) (memory.Page, error) {
+	if err == nil && errors.Is(f.ctx.Err(), context.DeadlineExceeded) {
+		return memory.Page{}, context.DeadlineExceeded
+	}
+	return page, err
 }
