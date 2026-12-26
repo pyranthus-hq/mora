@@ -3,6 +3,7 @@ package mora
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -275,6 +276,153 @@ func TestRefreshIndexLeavesUnchangedRowsInPlace(t *testing.T) {
 			t.Fatalf("%s rows moved: %s", table, ids)
 		}
 	}
+}
+
+func execRefreshIndex(t *testing.T, cfg Config, query string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", rwIndexDSN(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+// An edit that meets a damaged index falls back to a full rebuild at once, not
+// when the day is over.
+func TestRefreshIndexRebuildsWhenAnEditFails(t *testing.T) {
+	ctx := context.Background()
+	for name, damage := range map[string]string{
+		"text structure":    `UPDATE memories_fts_data SET block=x'ff' WHERE id = 10`,
+		"text index gone":   `DROP TABLE memories_fts_idx`,
+		"message structure": `UPDATE gmail_segments_fts_data SET block=x'ff' WHERE id = 10`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := seedRefreshVault(t)
+			for i := range 6 {
+				refreshFixtureFile(t, cfg, fmt.Sprintf("f%d", i), fmt.Sprintf("gmail_thread/%d", i), "budget", false)
+			}
+			if _, err := rebuildIndex(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			execRefreshIndex(t, cfg, damage)
+			refreshFixtureFile(t, cfg, "f0", "gmail_thread/0", "garden", false)
+			var count int
+			var err error
+			out := captureStderr(t, func() { count, err = refreshIndex(ctx, cfg) })
+			if err != nil || count != 6 {
+				t.Fatalf("refresh: %d, %v", count, err)
+			}
+			if !strings.Contains(out, "rebuilding the index in full") {
+				t.Fatalf("no warning: %q", out)
+			}
+			full := cfg
+			full.DataDir, full.StateDir = t.TempDir(), t.TempDir()
+			if _, err := rebuildIndexWithPolicy(ctx, full, policyAllow); err != nil {
+				t.Fatal(err)
+			}
+			requireSameIndex(t, name, indexContents(t, cfg), indexContents(t, full))
+			if h := indexHealthOf(cfg, indexClock()); h.State != indexHealthOf(full, indexClock()).State {
+				t.Fatalf("health after the repair: %+v", h)
+			}
+		})
+	}
+}
+
+func TestRowRefreshErrorAllowsOneRetryOnlyWhenItCanHelp(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	broken := errors.New("database disk image is malformed")
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		err   error
+		retry bool
+	}{
+		{"damage", context.Background(), broken, true},
+		{"caller gave up", cancelled, broken, false},
+		{"no embedder", context.Background(), fmt.Errorf("x: %w", errEmbedderUnavailable), false},
+		{"no error", context.Background(), nil, false},
+	} {
+		got := rowRefreshError(c.ctx, c.err)
+		if errors.Is(got, errRowRefreshFailed) != c.retry || !errors.Is(got, c.err) {
+			t.Fatalf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// A changed memory loses a row and gains a row, but it is one change. The
+// tables are made new only when more than a fifth of the memories changed.
+func TestRefreshIndexCountsAChangedMemoryOnce(t *testing.T) {
+	ctx := context.Background()
+	cfg := seedRefreshVault(t)
+	const n = 2600
+	write := func(i int, words string) {
+		refreshFixtureFile(t, cfg, fmt.Sprintf("f%04d", i), fmt.Sprintf("gmail_thread/%04d", i), words, false)
+	}
+	for i := range n {
+		write(i, "budget")
+	}
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	moved := 0 // how far an ordinary refresh moves the schema version
+	for _, step := range []struct {
+		changed int
+		words   string
+		rewrite bool
+	}{{n / 5, "garden", false}, {n/5 + 1, "lunch", true}} {
+		schema := schemaVersion(t, cfg)
+		for i := range step.changed {
+			write(i, step.words)
+		}
+		if _, err := refreshIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		// To drop and create a table moves the schema version further. A DELETE of
+		// every row, which costs about as much as writing them, does not.
+		if by := schemaVersion(t, cfg) - schema; !step.rewrite {
+			moved = by
+		} else if by <= moved {
+			t.Fatal("the text tables were emptied and not made new")
+		}
+		for _, table := range []string{"memories_fts", "gmail_segments_fts"} {
+			if got := maxRowID(t, cfg, table) == n; got != step.rewrite {
+				t.Fatalf("%d of %d changed: %s written again %t, want %t", step.changed, n, table, got, step.rewrite)
+			}
+		}
+	}
+	full := cfg
+	full.DataDir, full.StateDir = t.TempDir(), t.TempDir()
+	if _, err := rebuildIndexWithPolicy(ctx, full, policyAllow); err != nil {
+		t.Fatal(err)
+	}
+	requireSameIndex(t, "after both", indexContents(t, cfg), indexContents(t, full))
+}
+
+func schemaVersion(t *testing.T, cfg Config) int {
+	t.Helper()
+	return refreshIndexInt(t, cfg, `PRAGMA schema_version`)
+}
+
+func maxRowID(t *testing.T, cfg Config, table string) int {
+	t.Helper()
+	return refreshIndexInt(t, cfg, `SELECT max(rowid) FROM `+table)
+}
+
+func refreshIndexInt(t *testing.T, cfg Config, query string) (n int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", roIndexDSN(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.QueryRow(query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func seedRefreshVault(t *testing.T) Config {

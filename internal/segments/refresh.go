@@ -61,6 +61,7 @@ func (s *Statements) Refresh(ctx context.Context, tx *sql.Tx, mems []memory.Memo
 	// A ref is kept only when both tables hold it once with the wanted value.
 	inTable, inFTS := map[string]bool{}, map[string]bool{}
 	var dropTable, dropFTS []int64
+	changed := map[string]bool{} // each ref once, however many of its rows go or come
 	keptTable, keptFTS := map[string]int64{}, map[string]int64{}
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, evidence_ref, memory_id, sender, recipients, at, block_refs, text FROM gmail_segments`)
 	if err != nil {
@@ -78,6 +79,7 @@ func (s *Statements) Refresh(ctx context.Context, tx *sql.Tx, mems []memory.Memo
 			inTable[got.ref], keptTable[got.ref] = true, id
 		} else {
 			dropTable = append(dropTable, id)
+			changed[got.ref] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -99,6 +101,7 @@ func (s *Statements) Refresh(ctx context.Context, tx *sql.Tx, mems []memory.Memo
 			inFTS[ref.String], keptFTS[ref.String] = true, id
 		} else {
 			dropFTS = append(dropFTS, id)
+			changed[ref.String] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -111,6 +114,7 @@ func (s *Statements) Refresh(ctx context.Context, tx *sql.Tx, mems []memory.Memo
 			continue
 		}
 		missing = append(missing, ref)
+		changed[ref] = true
 		if inTable[ref] {
 			dropTable = append(dropTable, keptTable[ref])
 		}
@@ -119,8 +123,9 @@ func (s *Statements) Refresh(ctx context.Context, tx *sql.Tx, mems []memory.Memo
 		}
 	}
 
-	if genericutil.RewriteIsCheaper(len(dropFTS)+len(missing), len(order)) {
-		for _, q := range DeleteStatements[:2] {
+	if genericutil.RewriteIsCheaper(len(changed), len(order)) {
+		// A drop costs far less than a DELETE of every row; see dropFTSTables.
+		for _, q := range []string{DeleteStatements[0], `DROP TABLE gmail_segments_fts`, SchemaStatements[1]} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
 			}
