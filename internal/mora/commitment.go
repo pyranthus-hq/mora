@@ -12,7 +12,6 @@ import (
 	"github.com/pyranthus-hq/mora/internal/genericutil"
 	meetingpkg "github.com/pyranthus-hq/mora/internal/meeting"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -159,12 +158,7 @@ func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvide
 			eligible = append(eligible, m)
 		}
 	}
-	self := selfEmails(cfg)
-	parts := make([][]commitmentpkg.Evidence, len(eligible))
-	genericutil.ParallelEach(len(eligible), func(i int) {
-		parts[i] = commitmentpkg.EvidenceFromMemories(eligible[i:i+1], self)
-	})
-	projected := slices.Concat(parts...)
+	projected := commitmentpkg.EvidenceFromMemories(eligible, selfEmails(cfg))
 	out := make([]commitmentEvidence, len(projected))
 	for i, e := range projected {
 		out[i] = commitmentEvidence{MemoryID: e.MemoryID, MessageRef: e.MessageRef, BlockRef: e.BlockRef, Text: e.Text, OccurredAt: e.OccurredAt, Party: commitmentPartyRole(e.Party), Authored: e.Authored, Citation: e.Citation, Source: e.Source, CounterpartyKeys: e.CounterpartyKeys}
