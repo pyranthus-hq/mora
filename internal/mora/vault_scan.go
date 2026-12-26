@@ -30,13 +30,18 @@ func eachVaultMemory(cfg Config, files []string, fn func(m Memory, err error)) {
 	}
 	heads := make(map[string]correctionHead, len(files))
 	slots := make([]parsed, min(len(files), vaultScanChunk))
+	sizes := make([]int64, len(slots))
 	for start := 0; start < len(files); {
 		chunk := files[start:min(start+vaultScanChunk, len(files))]
-		held := int64(0)
-		for i, path := range chunk {
-			if info, err := os.Stat(path); err == nil {
-				held += info.Size()
+		genericutil.ParallelEach(len(chunk), func(i int) {
+			sizes[i] = 0
+			if info, err := os.Stat(chunk[i]); err == nil {
+				sizes[i] = info.Size()
 			}
+		})
+		held := int64(0)
+		for i := range chunk {
+			held += sizes[i]
 			if i > 0 && held > vaultScanBytes {
 				chunk = chunk[:i]
 				break
