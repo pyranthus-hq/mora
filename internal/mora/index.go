@@ -621,7 +621,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		// Read before the text rows below move to the new text.
 		if embedderIsSemantic(emb) {
 			if kept, err = vectorsStillValid(ctx, tx, emb, live); err != nil {
-				return count, err
+				return count, rowRefreshError(ctx, err)
 			}
 		}
 		if err := refreshTextRows(ctx, tx, live, insertRow); err != nil {
@@ -660,6 +660,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	} else {
 		missing, err := dropOtherVectors(ctx, tx, kept, live)
 		if err != nil {
+			if keepUnchanged {
+				err = rowRefreshError(ctx, err)
+			}
 			return count, err
 		}
 		if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), missing); err != nil {

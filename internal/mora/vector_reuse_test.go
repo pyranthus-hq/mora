@@ -134,6 +134,72 @@ func TestRefreshKeepsSemanticVectorsOnlyWhileTheirTextIsKnown(t *testing.T) {
 	}
 }
 
+// Many saves without a refresh must not make the row, and so each save, grow
+// without end. Over the limit the promise goes, and the next refresh embeds all.
+func TestVectorPromiseHoldsALimitedNumberOfChangedNotes(t *testing.T) {
+	ctx := context.Background()
+	o := &textOllama{digest: "one"}
+	o.start(t)
+	cfg := seedRefreshVault(t)
+	const n = 3
+	for i := range n {
+		refreshFixtureFile(t, cfg, fmt.Sprint("f", i), fmt.Sprint("gmail_thread/", i), fmt.Sprint("text ", i), false)
+	}
+	for _, step := range []struct{ changed, asked int }{{vectorTextsMaxChanged, 0}, {vectorTextsMaxChanged + 1, n}} {
+		if _, err := rebuildIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		withIndexTx(t, cfg, func(tx *sql.Tx) {
+			for i := range step.changed {
+				if err := markVectorTextChanged(ctx, tx, fmt.Sprint("other/", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		o.asked = 0
+		if _, err := refreshIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if o.asked != step.asked {
+			t.Fatalf("%d changed notes: embedded %d texts, want %d", step.changed, o.asked, step.asked)
+		}
+	}
+}
+
+// A model without a digest must not hide that the index cannot be read.
+func TestVectorsStillValidReportsAnUnreadableIndex(t *testing.T) {
+	ctx := context.Background()
+	cfg := seedRefreshVault(t)
+	refreshFixtureFile(t, cfg, "f0", "gmail_thread/0", "text", false)
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	execIndex(t, cfg, `DROP TABLE index_meta`)
+	withIndexTx(t, cfg, func(tx *sql.Tx) {
+		if _, err := vectorsStillValid(ctx, tx, defaultEmbedder(), nil); err == nil {
+			t.Fatal("no error for an index without index_meta")
+		}
+	})
+}
+
+func withIndexTx(t *testing.T, cfg Config, fn func(tx *sql.Tx)) {
+	t.Helper()
+	db, err := sql.Open("sqlite", rwIndexDSN(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	fn(tx)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An id may hold a line break. Its changed text must still be recorded as one id.
 func TestRefreshEmbedsAChangedNoteWhoseIDHoldsALineBreak(t *testing.T) {
 	ctx := context.Background()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"strings"
 
 	"github.com/pyranthus-hq/mora/internal/genericutil"
@@ -22,6 +23,9 @@ import (
 const (
 	vectorTextsKey     = "vault_manifest_vector_texts"
 	vectorTextsVersion = "title+text v1" // change it when writeVectors embeds other input
+	// vectorTextsMaxChanged bounds the row, which every upsert reads and writes
+	// again. Over it the promise is dropped, and the next refresh embeds all.
+	vectorTextsMaxChanged = 300
 )
 
 func stampVectorTexts(ctx context.Context, tx *sql.Tx, emb Embedder) error {
@@ -37,7 +41,10 @@ func stampVectorTexts(ctx context.Context, tx *sql.Tx, emb Embedder) error {
 // markVectorTextChanged records that the text of id may no longer be the text of
 // its vector. It does nothing when the index makes no promise.
 func markVectorTextChanged(ctx context.Context, tx *sql.Tx, id string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE index_meta SET value = value || char(10) || ? WHERE key=?`, hex.EncodeToString([]byte(id)), vectorTextsKey)
+	if _, err := tx.ExecContext(ctx, `UPDATE index_meta SET value = value || char(10) || ? WHERE key=?`, hex.EncodeToString([]byte(id)), vectorTextsKey); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM index_meta WHERE key=? AND length(value) - length(replace(value, char(10), '')) > ?`, vectorTextsKey, vectorTextsMaxChanged)
 	return err
 }
 
@@ -51,11 +58,11 @@ func markVectorTextChanged(ctx context.Context, tx *sql.Tx, id string) error {
 func vectorsStillValid(ctx context.Context, tx *sql.Tx, emb Embedder, live []Memory) (map[string]bool, error) {
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key=?`, vectorTextsKey).Scan(&stamp)
-	if err == sql.ErrNoRows || embedderDigestOf(emb) == "" {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
+	}
+	if err != nil || embedderDigestOf(emb) == "" {
+		return nil, nil
 	}
 	lines := strings.Split(stamp, "\n")
 	if lines[0] != vectorTextsVersion {
