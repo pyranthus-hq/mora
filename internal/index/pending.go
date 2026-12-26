@@ -312,7 +312,11 @@ func writeCovered(op PendingOp, c Coverage) bool {
 	if err == nil && ContentSHA256(b) == op.ContentSHA256 {
 		return false // landed after parsing
 	}
-	return dead
+	// The FTS form is written only after the file was published, and it comes
+	// from the snapshot, so that publish came before listing. Other bytes, or no
+	// file, then mean a later edit or removal: the owner has nothing left to
+	// publish. Waiting for it to die pinned the marker for a server's lifetime.
+	return dead || op.FTSCommitted
 }
 
 func CleanPathSet(paths []string) map[string]bool {

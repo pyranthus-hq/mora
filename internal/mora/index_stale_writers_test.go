@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -298,5 +299,177 @@ func TestAuthoredReconcileCoversAWriteWhoseOwnReconcileLostTheElection(t *testin
 	}
 	if left := pendingIDs(t, cfg); len(left) != 0 {
 		t.Fatalf("a write whose own reconcile lost the election was never covered; pending markers: %v", left)
+	}
+}
+
+// raceListings runs hook right after each rebuild has listed the vault, so what
+// the hook publishes is invisible to that pass. n counts the listings from 1.
+func raceListings(t *testing.T, hook func(c Config, n int)) *int {
+	t.Helper()
+	orig, n := listRebuildFiles, 0
+	t.Cleanup(func() { listRebuildFiles = orig })
+	listRebuildFiles = func(c Config) ([]string, error) {
+		files, err := allMemoryFiles(c)
+		if err == nil {
+			n++
+			hook(c, n)
+		}
+		return files, err
+	}
+	return &n
+}
+
+// TestAuthoredReconcileCoversAKnownMarkerWhoseFileMovedAfterTheLastListing: a
+// writer marks before it touches the vault. The last pass can know the marker and
+// still list before the file appears (or goes). The look after the release must
+// not take the known marker for one that pass had its chance to cover.
+func TestAuthoredReconcileCoversAKnownMarkerWhoseFileMovedAfterTheLastListing(t *testing.T) {
+	loses := func(t *testing.T, c Config) {
+		t.Helper()
+		if err := reconcileAuthoredWrites(testCtx(t), c); err != nil {
+			t.Errorf("the racing writer's own reconcile: %v", err)
+		}
+	}
+	// No marker rename here: the file alone must be enough, because that rename
+	// can fail and a failed text index update never gets to it.
+	subRun(t, "write published", func(t *testing.T) {
+		cfg := gate2Vault(t)
+		m := coreBIdxmem("mem_paused", "global", "insight", "Paused", "pausedwriterbody")
+		body, err := renderMemory(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := memoryPath(cfg, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := markIndexDirty(testCtx(t), cfg, pendingOp{Kind: opKindWrite, Path: path, ContentSHA256: hashOf(body)}); err != nil {
+			t.Fatal(err)
+		}
+		listings := raceListings(t, func(c Config, n int) {
+			if n != 3 {
+				return
+			}
+			if err := os.WriteFile(path, body, 0o644); err != nil {
+				t.Error(err)
+			}
+			loses(t, c)
+		})
+		if err := reconcileAuthoredWrites(testCtx(t), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if *listings < 3 {
+			t.Fatalf("precondition: the write must race the third pass, got %d listings", *listings)
+		}
+		if left := pendingIDs(t, cfg); len(left) != 0 {
+			t.Fatalf("a write published after the last listing was never covered; pending markers: %v", left)
+		}
+		if out := run(t, "search", "pausedwriterbody"); !strings.Contains(out, m.ID) {
+			t.Fatalf("the note is not searchable: %s", out)
+		}
+	})
+	subRun(t, "delete unlinked", func(t *testing.T) {
+		cfg := gate2Vault(t)
+		m := gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "Doomed", "doomedbody"))
+		op, err := markIndexDirty(testCtx(t), cfg, deleteOp(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listings := raceListings(t, func(c Config, n int) {
+			if n != 3 {
+				return
+			}
+			if err := os.Remove(m.Path); err != nil {
+				t.Error(err)
+			}
+			markDeleteUnlinked(c, op)
+			loses(t, c)
+		})
+		if err := reconcileAuthoredWrites(testCtx(t), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if *listings < 3 {
+			t.Fatalf("precondition: the delete must race the third pass, got %d listings", *listings)
+		}
+		if left := pendingIDs(t, cfg); len(left) != 0 {
+			t.Fatalf("a delete finished after the last listing was never covered; pending markers: %v", left)
+		}
+	})
+}
+
+// TestAuthoredReconcileReportsALeaseItCannotRelease: a Windows sharing violation
+// can outlast the removal retries. The lease then names a live process, so later
+// reconciles lose to it; the run that left it must not report success.
+func TestAuthoredReconcileReportsALeaseItCannotRelease(t *testing.T) {
+	cfg := gate2Vault(t)
+	held := errors.New("lease file is held open")
+	orig := leaseRemoveFn
+	t.Cleanup(func() { leaseRemoveFn = orig })
+	leaseRemoveFn = func(string) error { return held }
+
+	if err := reconcileAuthoredWrites(testCtx(t), cfg); !errors.Is(err, held) {
+		t.Fatalf("reconcile left its lease behind and returned %v, want the removal error", err)
+	}
+	if _, err := os.Stat(authoredReconcileLockPath(cfg)); err != nil {
+		t.Fatalf("precondition: the lease must still be on disk: %v", err)
+	}
+}
+
+// TestWriteStopsWaitingWhenOtherWritesKeepArriving: another writer lands after
+// every listing, without end. `mora write` must still return, say that catch-up
+// is pending, and leave the marker that keeps health honest.
+func TestWriteStopsWaitingWhenOtherWritesKeepArriving(t *testing.T) {
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	const endless = 30 // far past the bound; it only stops a build without one
+	listings := raceListings(t, func(c Config, n int) {
+		if n >= endless {
+			return
+		}
+		if _, _, err := createMemory(ctx, c, coreBIdxmem("", "global", "insight", fmt.Sprintf("Storm %d", n), "stormbody")); err != nil {
+			t.Errorf("storm write %d: %v", n, err)
+		}
+	})
+	var stdout, stderr bytes.Buffer
+	if err := Run(ctx, []string{"write", "--scope", "global", "--type", "insight", "--title", "Mine", "--text", "minebody", "--json"}, &stdout, &stderr, strings.NewReader("")); err != nil {
+		t.Fatalf("write: %v\n%s", err, stderr.String())
+	}
+	if *listings >= endless {
+		t.Fatalf("mora write waited for %d rebuilds; it has no bound of its own", *listings)
+	}
+	if !strings.Contains(stderr.String(), errAuthoredWritesKeepArriving.Error()) {
+		t.Fatalf("write did not say that catch-up is pending:\n%s", stderr.String())
+	}
+	if left := pendingIDs(t, cfg); len(left) == 0 {
+		t.Fatal("the uncovered write lost its marker")
+	}
+	if h := indexHealthOf(cfg, time.Now()); h.State == idxFresh {
+		t.Fatal("health reads fresh while a write is pending")
+	}
+}
+
+// TestBackgroundReconcileOutlastsAStreamOfWrites: nobody waits for the
+// background run, so the bound that frees a foreground write must not end it.
+func TestBackgroundReconcileOutlastsAStreamOfWrites(t *testing.T) {
+	withTempHome(t)
+	run(t, "init")
+	runs := make(chan int, 8)
+	n := 0
+	setAuthoredReconcileRunnerForTest(t, func(context.Context, Config) error {
+		n++
+		runs <- n
+		if n < 3 {
+			return errAuthoredWritesKeepArriving
+		}
+		return nil
+	})
+	cfg := mustConfig(t)
+	scheduleAuthoredReconciliation(cfg)
+	for want := 1; want <= 3; want++ {
+		select {
+		case <-runs:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("background reconcile stopped after %d runs, with writes still pending", want-1)
+		}
 	}
 }
