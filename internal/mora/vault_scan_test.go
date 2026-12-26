@@ -171,8 +171,12 @@ func TestCorrectionRecordsUseOneVersionOfACorrection(t *testing.T) {
 		// The new target became a correction itself, so its target counts too.
 		scanNote(t, cfg, "two", "b", "personal", "correction", `{"target":"d","disposition":"done"}`, "two")
 	}
-	if got := scanIDs(t, cfg); got != "c=fix,b=two,d=zed" {
-		t.Fatalf("got %s", got)
+	want := "c=fix,b=two,d=zed"
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		want = "c=fix,a=one" // no heads there: the scan itself read the correction, once
+	}
+	if got := scanIDs(t, cfg); got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }
 
