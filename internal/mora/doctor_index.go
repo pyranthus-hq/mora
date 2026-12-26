@@ -1,7 +1,6 @@
 package mora
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"io/fs"
 	"os"
@@ -115,19 +114,11 @@ func indexMatchesVault(cfg Config) (ok bool, critical bool) {
 	if storedDigest == "" || meta["vault_manifest_algo"] != indexManifestAlgo {
 		return true, false // absent / unknown format => unverified, not red-on-upgrade
 	}
-	files, err := allMemoryFiles(cfg)
+	digest, _, err := vaultManifestNow(cfg)
 	if err != nil {
 		return false, true // cannot walk the vault => fail closed
 	}
-	lines := make([]string, 0, len(files))
-	for _, p := range files {
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			continue // mirror the rebuild loop: an unreadable file gets no line
-		}
-		lines = append(lines, manifestLine(cfg, p, sha256.Sum256(b)))
-	}
-	if manifestDigestOf(lines) == storedDigest {
+	if digest == storedDigest {
 		return true, false
 	}
 	return false, true
