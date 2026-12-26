@@ -174,10 +174,9 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range files {
-		m, err := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, err error) {
 		if err != nil {
-			continue
+			return
 		}
 		// Skip tombstones (connector deleted_at): listMemories backs the browse /
 		// session-start surfaces (`mora list`, list_memory, the no-query
@@ -185,22 +184,22 @@ func listMemories(cfg Config, scope string, limit int, filters ...searchFilters)
 		// "recent memory". Mirrors the search-index + graph/digest/salience skip.
 		// findMemory (explicit by-id read) intentionally still resolves tombstones.
 		if m.DeletedAt != "" {
-			continue
+			return
 		}
 		if !g.memoryVisible(m.ID) {
-			continue
+			return
 		}
 		if scope != "" && m.Scope != scope {
-			continue
+			return
 		}
 		if len(f.Scopes) > 0 && !scopeInFilter(f.Scopes, m.Scope) {
-			continue
+			return
 		}
 		if f.Active() && !searchFilterPasses(f, m) {
-			continue
+			return
 		}
 		out = append(out, decorateDecision(m, time.Now()))
-	}
+	})
 	// Recency here is MEMORY-WRITE recency, not event time (#218). Sorting by
 	// created_at ranked a connector memory by its provider occurrence instant, so a
 	// calendar event months out led "the most recent memories" while everything

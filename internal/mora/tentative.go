@@ -349,12 +349,11 @@ func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 		return nil, err
 	}
 	rows := []tentativeRow{}
-	for _, path := range files {
-		m, perr := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) {
-			continue
+			return
 		}
 		rows = append(rows, tentativeRow{ID: m.ID, Scope: m.Scope, Title: agentLogTitle(m)})
-	}
+	})
 	return rows, nil
 }

@@ -461,12 +461,11 @@ func readCommitmentInventoryWithMemories(ctx context.Context, cfg Config, at tim
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, path := range files {
-		m, perr := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr == nil && wanted[m.ID] {
 			memories[m.ID] = m
 		}
-	}
+	})
 	out := map[string][]Commitment{}
 	for _, commitment := range snapshot.Commitments {
 		// The vault is truth and the index is derived. Refuse a stale row when its

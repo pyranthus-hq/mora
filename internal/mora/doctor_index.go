@@ -3,9 +3,11 @@ package mora
 import (
 	"crypto/sha256"
 	"database/sql"
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -119,14 +121,14 @@ func indexMatchesVault(cfg Config) (ok bool, critical bool) {
 	if err != nil {
 		return false, true // cannot walk the vault => fail closed
 	}
-	lines := make([]string, 0, len(files))
-	for _, p := range files {
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			continue // mirror the rebuild loop: an unreadable file gets no line
+	lines := make([]string, len(files))
+	genericutil.ParallelEach(len(files), func(i int) {
+		if b, rerr := os.ReadFile(files[i]); rerr == nil {
+			lines[i] = manifestLine(cfg, files[i], sha256.Sum256(b))
 		}
-		lines = append(lines, manifestLine(cfg, p, sha256.Sum256(b)))
-	}
+	})
+	// Mirror the rebuild loop: an unreadable file gets no line.
+	lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" })
 	if manifestDigestOf(lines) == storedDigest {
 		return true, false
 	}

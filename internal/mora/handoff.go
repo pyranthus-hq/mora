@@ -350,16 +350,15 @@ func listHandoffMemories(cfg Config, scope string, limit int, now time.Time) ([]
 		return nil, err
 	}
 	var all []Memory
-	for _, path := range files {
-		m, perr := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr != nil || m.DeletedAt != "" || m.Type != memory.TypeHandoff {
-			continue
+			return
 		}
 		if scope != "" && m.Scope != scope {
-			continue
+			return
 		}
 		all = append(all, m)
-	}
+	})
 	all, err = currentMemories(cfg, suppressPendingDeletes(cfg, all), now)
 	if err != nil {
 		return nil, err

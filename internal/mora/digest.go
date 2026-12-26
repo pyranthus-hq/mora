@@ -527,19 +527,18 @@ func digestInputs(cfg Config, now time.Time, opts briefOpts) (perSourceCap int, 
 	if err != nil {
 		return 0, nil, nil, digestEmptyEvidence{}, err
 	}
-	for _, path := range files {
-		m, perr := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr != nil {
-			continue
+			return
 		}
 		if m.DeletedAt != "" {
-			continue // M-4: tombstone — mirror graph.go's skip.
+			return // M-4: tombstone — mirror graph.go's skip.
 		}
 		if !governance.memoryVisible(m.ID) || memory.IsTentative(m) {
-			continue
+			return
 		}
 		if opts.excludeProjectScopes && strings.HasPrefix(m.Scope, "project:") {
-			continue
+			return
 		}
 		m = decorateDecision(m, now)
 		emptyEvidence.vaultRows++
@@ -565,10 +564,10 @@ func digestInputs(cfg Config, now time.Time, opts briefOpts) (perSourceCap int, 
 			emptyEvidence.filteredRows++
 		}
 		if !groupable {
-			continue
+			return
 		}
 		byInstance[key] = append(byInstance[key], m)
-	}
+	})
 	// Whole-vault salience so a person's volume spans the whole vault (matching
 	// buildGraph), computed BEFORE the preview-only narrowing (P1-C).
 	memSal = digestMemorySalience(flattenInstances(byInstance))
