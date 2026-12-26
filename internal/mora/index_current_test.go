@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -371,6 +373,99 @@ func TestUnreadableIngestJournalIsNotCurrent(t *testing.T) {
 	}
 	if _, err := backfillEnabledFilesystem(testCtx(t), f.cfg, io.Discard); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("sync error = %v, want the unreadable journal to surface", err)
+	}
+}
+
+// Two builds of one commit with different local edits share version and commit.
+func TestSyncRebuildsForAnotherBuildOfTheSameCommit(t *testing.T) {
+	version, commit, binary := BuildVersion, BuildCommit, runningBinary
+	t.Cleanup(func() { BuildVersion, BuildCommit, runningBinary = version, commit, binary })
+	BuildVersion, BuildCommit = "v1.2.3-dirty", "0123abcd"
+
+	f := newSyncSkipFixture(t)
+	if n := f.rebuilds(t, func() { f.sync(t) }); n != 0 {
+		t.Fatalf("the same build started %d rebuilds, want 0", n)
+	}
+	runningBinary = "1 1"
+	if n := f.rebuilds(t, func() { f.sync(t) }); n != 1 {
+		t.Fatalf("another build started %d rebuilds, want 1", n)
+	}
+	if n := f.rebuilds(t, func() { f.sync(t) }); n != 0 {
+		t.Fatalf("the second sync of that build started %d rebuilds, want 0", n)
+	}
+
+	// An unknown binary signs nothing, so every sync rebuilds.
+	runningBinary = ""
+	for range 2 {
+		if n := f.rebuilds(t, func() { f.sync(t) }); n != 1 {
+			t.Fatalf("an unknown build started %d rebuilds, want 1", n)
+		}
+		if got := gate2ReadMeta(t, f.cfg)[metaRebuildInputs]; got != "" {
+			t.Fatalf("an unknown build stamped %q, want nothing", got)
+		}
+	}
+}
+
+// An install can replace the file while an old server still runs. The child
+// process here is a copy of this test binary that replaces its own file.
+func TestProcessKeepsBinaryFingerprintFromItsStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not replace the file of a running program")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantEnv = "MORA_TEST_START_FINGERPRINT"
+	if want := os.Getenv(wantEnv); want != "" {
+		// Replace the file before anything asks for the inputs.
+		install := func(body string) {
+			next := self + ".new"
+			if err := os.WriteFile(next, []byte(body), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(next, self); err != nil {
+				t.Fatal(err)
+			}
+		}
+		install("one")
+		if runningBinary != want {
+			t.Fatalf("fingerprint after an install = %q, want %q from the start", runningBinary, want)
+		}
+		cfg := Config{StateDir: t.TempDir(), VaultDir: t.TempDir()}
+		before, err := rebuildInputs(cfg, defaultEmbedder(), indexClock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		install("another")
+		after, err := rebuildInputs(cfg, defaultEmbedder(), indexClock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatal("an install changed the inputs of a process that already ran")
+		}
+		return
+	}
+
+	copied := filepath.Join(t.TempDir(), "mora.test")
+	body, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copied, body, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(testCtx(t), copied, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=60s")
+	cmd.Dir = filepath.Dir(copied)
+	cmd.Env = preToolSubprocessEnv(t.TempDir(), fmt.Sprintf("%s=%d %d", wantEnv, info.Size(), info.ModTime().UnixNano()))
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
+		t.Fatalf("child: %v\n%s", err, out)
 	}
 }
 

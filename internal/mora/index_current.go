@@ -39,24 +39,36 @@ const (
 // whose damage the checks here cannot see.
 const fullRebuildMaxAge = 24 * time.Hour
 
+// runningBinary identifies the code that runs. Version and commit do not: two
+// builds of one commit with different local edits share both. It is taken once,
+// at process start, because an install may replace the file while an old server
+// still runs, and that server must not sign its rows with the new file. Empty
+// means unknown.
+var runningBinary = executableFingerprint()
+
+// executableFingerprint describes the executable's file as it is now.
+func executableFingerprint() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+}
+
 // rebuildInputs digests every rebuild input that the vault manifest does not
 // cover: the binary, the config, the source list, the governance ledger, the
 // embedder, and whether stale sources make commitments uncertain.
 func rebuildInputs(cfg Config, emb Embedder, now time.Time) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "build %q %q\n", BuildVersion, BuildCommit)
-	if BuildVersion == "" || BuildVersion == "dev" {
-		// Two local builds share one version, so tell them apart by the file.
-		exe, err := os.Executable()
-		if err != nil {
-			return "", err
-		}
-		info, err := os.Stat(exe)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(h, "exe %d %d\n", info.Size(), info.ModTime().UnixNano())
+	if runningBinary == "" {
+		return "", errors.New("the running binary is unknown")
 	}
+	fmt.Fprintf(h, "binary %s\n", runningBinary)
 	conf, err := json.Marshal(cfg)
 	if err != nil {
 		return "", err
