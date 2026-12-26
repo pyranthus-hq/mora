@@ -1,16 +1,19 @@
 package mora
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/pyranthus-hq/mora/internal/genericutil"
+	ingestpkg "github.com/pyranthus-hq/mora/internal/ingest"
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
@@ -249,6 +252,125 @@ func damagedIndexIsNotCurrent(t *testing.T, table string) {
 	}
 	if indexIsCurrent(testCtx(t), f.cfg) {
 		t.Fatal("a damaged index counts as current")
+	}
+}
+
+// Damage inside a full-text index can pass every check, so a full rebuild must
+// run at least once a day and heal it.
+func TestSyncRebuildsOnceADayToHealFullText(t *testing.T) {
+	stamp := func(age time.Duration) string { return indexClock().Add(-age).UTC().Format(time.RFC3339Nano) }
+	const set = `UPDATE index_meta SET value=? WHERE key=?`
+	for name, tc := range map[string]struct {
+		query string
+		args  []any
+		want  int
+	}{
+		"under a day old": {set, []any{stamp(23 * time.Hour), metaFullRebuildAt}, 0},
+		"over a day old":  {set, []any{stamp(25 * time.Hour), metaFullRebuildAt}, 1},
+		"in the future":   {set, []any{stamp(-time.Hour), metaFullRebuildAt}, 1},
+		"unreadable":      {set, []any{"yesterday", metaFullRebuildAt}, 1},
+		"missing":         {`DELETE FROM index_meta WHERE key=?`, []any{metaFullRebuildAt}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSyncSkipFixture(t)
+			found := func() int {
+				res, err := searchMemories(testCtx(t), f.cfg, "synthetic", "", 8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(res)
+			}
+			if n := found(); n != 2 {
+				t.Fatalf("setup: search finds %d notes, want 2", n)
+			}
+			f.breakFullTextTerm(t, "ynthet", "ynthez")
+			if n := found(); n != 0 {
+				t.Fatalf("setup: search still finds %d notes", n)
+			}
+			f.exec(t, tc.query, tc.args...)
+			if n := f.rebuilds(t, func() { f.sync(t) }); n != tc.want {
+				t.Fatalf("the sync started %d rebuilds, want %d", n, tc.want)
+			}
+			if tc.want == 0 {
+				return
+			}
+			if n := found(); n != 2 {
+				t.Fatalf("after the daily rebuild search finds %d notes, want 2", n)
+			}
+			if n := f.rebuilds(t, func() { f.sync(t) }); n != 0 {
+				t.Fatalf("the sync after that started %d rebuilds, want 0", n)
+			}
+		})
+	}
+}
+
+// breakFullTextTerm renames a term inside the stored full-text index. The pages
+// stay well formed, so only a comparison of index and text can tell.
+func (f syncSkipFixture) breakFullTextTerm(t *testing.T, from, to string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", rwIndexDSN(f.cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT id, block FROM memories_fts_data`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	broken := map[int64][]byte{}
+	for rows.Next() {
+		var id int64
+		var block []byte
+		if err := rows.Scan(&id, &block); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(block, []byte(from)) {
+			broken[id] = bytes.ReplaceAll(block, []byte(from), []byte(to))
+		}
+	}
+	if err := rows.Err(); err != nil || len(broken) == 0 {
+		t.Fatalf("no stored block holds %q (%v)", from, err)
+	}
+	rows.Close()
+	for id, block := range broken {
+		if _, err := db.Exec(`UPDATE memories_fts_data SET block=? WHERE id=?`, block, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A journal that cannot be opened may be the trace of an interrupted sync.
+func TestUnreadableIngestJournalIsNotCurrent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not deny reads on Windows")
+	}
+	f := newSyncSkipFixture(t)
+	journal := ingestpkg.JournalPath(f.cfg, "filesystem@docs")
+	if err := os.MkdirAll(filepath.Dir(journal), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !indexIsCurrent(testCtx(t), f.cfg) {
+		t.Fatal("setup: a source folder without a journal must not matter")
+	}
+	if err := os.WriteFile(journal, []byte("run op_synthetic 2026-01-01T00:00:00Z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(journal, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(journal, 0o600) })
+	if _, err := os.ReadFile(journal); err == nil {
+		t.Skip("this user can read a file with mode 0")
+	}
+	if got := indexHealthOf(f.cfg, indexClock()).State; got != idxFresh {
+		t.Fatalf("setup: health reads %q; the journal must be one that health misses", got)
+	}
+	if indexIsCurrent(testCtx(t), f.cfg) {
+		t.Fatal("an index beside an unreadable journal counts as current")
+	}
+	if _, err := backfillEnabledFilesystem(testCtx(t), f.cfg, io.Discard); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("sync error = %v, want the unreadable journal to surface", err)
 	}
 }
 

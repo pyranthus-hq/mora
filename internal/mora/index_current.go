@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	ingestpkg "github.com/pyranthus-hq/mora/internal/ingest"
 )
 
 // index_current.go decides whether a rebuild would only write the index it
@@ -27,7 +29,15 @@ const (
 	// metaRebuildValidUntil is the next instant at which the clock alone changes
 	// the result: the earliest future review date of a decision, or empty.
 	metaRebuildValidUntil = "rebuild_valid_until"
+	// metaFullRebuildAt is the time of the last rebuild that filled the full-text
+	// tables again. The projection timestamps cannot stand in for it: a write that
+	// refreshes only changed rows may move them without healing anything.
+	metaFullRebuildAt = "full_rebuild_at"
 )
+
+// fullRebuildMaxAge bounds how long syncs with nothing new may keep an index
+// whose damage the checks here cannot see.
+const fullRebuildMaxAge = 24 * time.Hour
 
 // rebuildInputs digests every rebuild input that the vault manifest does not
 // cover: the binary, the config, the source list, the governance ledger, the
@@ -79,6 +89,49 @@ func stampRebuildInputs(ctx context.Context, tx *sql.Tx, cfg Config, emb Embedde
 	return err
 }
 
+// stampFullRebuild records, inside the rebuild's transaction, that the full-text
+// tables were filled again.
+func stampFullRebuild(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO index_meta(key,value) VALUES(?,?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		metaFullRebuildAt, now.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+// fullRebuildDue reports whether the last full rebuild is too old. A time that
+// is missing, unreadable or in the future counts as too old.
+func fullRebuildDue(meta map[string]string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, meta[metaFullRebuildAt])
+	return err != nil || at.After(now) || now.Sub(at) > fullRebuildMaxAge
+}
+
+// ingestJournalsAbsent reports whether no source has an ingest journal. Index
+// health reads a journal it cannot open as no journal; here that is a doubt.
+func ingestJournalsAbsent(cfg Config) bool {
+	root := ingestpkg.JournalRoot(cfg)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		f, err := os.Open(ingestpkg.JournalPath(cfg, e.Name()))
+		if err == nil {
+			_ = f.Close()
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // nextDecisionReview returns the earliest future review date of a decision that
 // governs commitments now. Expiry is the only way the clock changes a decision.
 func nextDecisionReview(mems []Memory, now time.Time) string {
@@ -103,7 +156,7 @@ func nextDecisionReview(mems []Memory, now time.Time) string {
 // and any real error surfaces there.
 func indexIsCurrent(ctx context.Context, cfg Config) bool {
 	now := indexClock()
-	if h := indexHealthOf(cfg, now); h.State != idxFresh || h.PendingOps > 0 {
+	if h := indexHealthOf(cfg, now); h.State != idxFresh || h.PendingOps > 0 || !ingestJournalsAbsent(cfg) {
 		return false
 	}
 	db, err := openIndexROForCheck(ctx, cfg)
@@ -114,6 +167,9 @@ func indexIsCurrent(ctx context.Context, cfg Config) bool {
 	meta, err := readIndexMeta(db)
 	if err != nil || meta[metaRebuildInputs] == "" || meta["vault_manifest_digest"] == "" ||
 		meta["vault_manifest_algo"] != indexManifestAlgo {
+		return false
+	}
+	if fullRebuildDue(meta, now) {
 		return false
 	}
 	if raw := meta[metaRebuildValidUntil]; raw != "" {
@@ -143,7 +199,9 @@ func indexIsCurrent(ctx context.Context, cfg Config) bool {
 // indexTablesIntact checks the pages of every table: a damaged file can still
 // answer the reads above. It names the ordinary tables one by one, the full-text
 // storage tables included, because a check of the whole file also compares each
-// full-text index with its text, which costs over ten times as much.
+// full-text index with its text, which costs over ten times as much. So damage
+// inside a full-text index whose pages still read well passes here. The full
+// rebuild that fullRebuildDue asks for once a day heals it.
 func indexTablesIntact(ctx context.Context, db *sql.DB) bool {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'`)
 	if err != nil {

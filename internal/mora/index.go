@@ -639,6 +639,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := stampRebuildInputs(ctx, tx, cfg, emb, commitmentGeneration, inputsBefore, parsed, stampNow); err != nil {
 		return count, err
 	}
+	if err := stampFullRebuild(ctx, tx, stampNow); err != nil {
+		return count, err
+	}
 
 	// Bind index metadata: memory_count + vault_dir are always written; vault_id
 	// only when a marker is present (so legacy vaults without a marker get no row).
