@@ -69,6 +69,7 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 	rewrite := len(want) != len(live) // two files share an id: only the full path defines the result
 	keepTable, keepFTS := make(map[string]int64, len(live)), make(map[string]int64, len(live))
 	var dropTable, dropFTS []int64
+	changed := map[string]bool{} // each memory once, however many of its rows go or come
 	if !rewrite {
 		rows, err := tx.QueryContext(ctx, `SELECT rowid, id, scope, type, title, tags, source, created_at, path, text, provider, account, created_at_unix FROM memories`)
 		if err != nil {
@@ -87,6 +88,7 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 				keepTable[got.id] = rowid
 			} else {
 				dropTable = append(dropTable, rowid)
+				changed[got.id] = true
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -110,6 +112,7 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 				keepFTS[c[0].String] = rowid
 			} else {
 				dropFTS = append(dropFTS, rowid)
+				changed[c[0].String] = true
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -125,6 +128,7 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 			continue
 		}
 		missing = append(missing, m)
+		changed[m.ID] = true
 		if inTable {
 			dropTable = append(dropTable, tableRow)
 		}
@@ -132,8 +136,10 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 			dropFTS = append(dropFTS, ftsRow)
 		}
 	}
-	if rewrite || genericutil.RewriteIsCheaper(len(dropFTS)+len(missing), len(live)) {
-		for _, q := range []string{`DELETE FROM memories`, `DELETE FROM memories_fts`} {
+	if rewrite || genericutil.RewriteIsCheaper(len(changed), len(live)) {
+		// Dropping the text table costs far less than a DELETE of every row, which
+		// would record each old word as removed.
+		for _, q := range []string{`DELETE FROM memories`, `DROP TABLE memories_fts`, memoriesFTSSchema} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
 			}

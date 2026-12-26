@@ -261,7 +261,29 @@ func refreshIndex(ctx context.Context, cfg Config) (int, error) {
 	if readOnlyCall(ctx) {
 		return 0, ErrReadOnlyRepairNeeded
 	}
-	return rebuildIndexWithPolicy(ctx, cfg, policyRefresh)
+	count, err := rebuildIndexWithPolicy(ctx, cfg, policyRefresh)
+	if !errors.Is(err, errRowRefreshFailed) {
+		return count, err
+	}
+	// The stored rows could not be edited, most likely because a full-text index
+	// is damaged. The failed try is rolled back, and a full rebuild drops and
+	// fills those tables, so it needs nothing from them.
+	fmt.Fprintf(os.Stderr, "warn: %v; rebuilding the index in full\n", err)
+	return rebuildIndexWithPolicy(ctx, cfg, policyEnforce)
+}
+
+// errRowRefreshFailed marks an error from the statements that only a refresh
+// runs, so that refreshIndex can tell it from an error a full rebuild would
+// meet too.
+var errRowRefreshFailed = errors.New("refreshing the stored index rows failed")
+
+// rowRefreshError marks err, unless a second try would fail for the same
+// reason: the caller gave up, or the embedder does not answer.
+func rowRefreshError(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil || errors.Is(err, errEmbedderUnavailable) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errRowRefreshFailed, err)
 }
 func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolicy, used ...*Embedder) (count int, err error) {
 	activity, err := beginOperation(cfg, operationKindIndexRebuild, "preparing", cfg.OperationClock())
@@ -412,7 +434,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		// CREATE; an EXISTING pre-column db gets them from the additive ALTERs
 		// below (CREATE TABLE IF NOT EXISTS is a no-op once the table exists).
 		`CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT, type TEXT, title TEXT, tags TEXT, source TEXT, created_at TEXT, path TEXT, text TEXT, provider TEXT, account TEXT, created_at_unix INTEGER)`,
-		`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id, scope, title, tags, source, text, tokenize='porter unicode61')`,
+		memoriesFTSSchema,
 		// Entity graph (I1): rebuildable from the vault Markdown, never the only home of state.
 		// salience_micros (Phase 14): the frozen person-ranking sort key. A FRESH db gets it
 		// from this CREATE; an EXISTING pre-column db gets it from the additive ALTER below
@@ -603,10 +625,10 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 			}
 		}
 		if err := refreshTextRows(ctx, tx, live, insertRow); err != nil {
-			return count, err
+			return count, rowRefreshError(ctx, err)
 		}
 		if err := gsegStmts.Refresh(ctx, tx, live); err != nil {
-			return count, err
+			return count, rowRefreshError(ctx, err)
 		}
 	}
 
@@ -633,7 +655,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	}
 	if keepUnchanged && !embedderIsSemantic(emb) {
 		if err := refreshVectors(ctx, tx, emb, live); err != nil {
-			return count, err
+			return count, rowRefreshError(ctx, err)
 		}
 	} else {
 		missing, err := dropOtherVectors(ctx, tx, kept, live)
@@ -751,6 +773,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return count, err
 	}
 	if err := tx.Commit(); err != nil {
+		if keepUnchanged { // FTS5 writes its last words here
+			err = rowRefreshError(ctx, err)
+		}
 		return count, err
 	}
 	committed = true
@@ -860,6 +885,10 @@ func writeVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory) 
 // via an optional Digest() method so the Embedder interface stays minimal. The
 // static floor has no digest and returns "".
 func embedderDigestOf(emb Embedder) string { return embedpkg.DigestOf(emb) }
+
+// memoriesFTSSchema creates memories_fts. A refresh that rewrites the table
+// uses the same text.
+const memoriesFTSSchema = `CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id, scope, title, tags, source, text, tokenize='porter unicode61')`
 
 // dropFTSTables drops both FTS tables before a full rebuild, which creates and
 // fills them again in the same transaction. A DELETE of every row would first
