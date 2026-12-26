@@ -459,6 +459,62 @@ func TestConnectIMessageSourceDeadlineBeforeCopiedTimer(t *testing.T) {
 	}
 }
 
+func TestConnectIMessageStopDuringFetchSavedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// source returns the source context and the call that stops it.
+		source func(context.Context) (context.Context, func())
+		want   error
+		errors int
+	}{
+		{"source deadline before copied timer", func(parent context.Context) (context.Context, func()) {
+			ctx := lateTimerContext{Context: parent, done: make(chan struct{})}
+			return ctx, func() { close(ctx.done) }
+		}, context.DeadlineExceeded, 1},
+		{"user cancel", func(parent context.Context) (context.Context, func()) {
+			return context.WithCancel(parent)
+		}, context.Canceled, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempHome(t)
+			run(t, "init")
+			defer stubIMessageReadiness(t, true)()
+			cfg, err := loadConfigFor(testCtx(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := tc.source(testCtx(t))
+			orig := newIMessageFetcher
+			defer func() { newIMessageFetcher = orig }()
+			newIMessageFetcher = func(string, imessage.DenyList) (iMessageFetcher, error) {
+				f := imessage.NewSyntheticFetcher(1, 1)
+				// The read is still running when the source stops.
+				return connectTestFetcher{f, func(fetchCtx context.Context, _ memory.ItemKind, _ memory.FetchWindow, _ string) (memory.Page, error) {
+					stop()
+					<-fetchCtx.Done()
+					return memory.Page{}, fetchCtx.Err()
+				}}, nil
+			}
+			sink := newConnectProgressSink(nil, time.Now)
+			_, err = ingestIMessageDetailed(withConnectProgress(ctx, sink), cfg, Source{Name: "imessage", Type: "imessage"}, io.Discard)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("want %v, got %v", tc.want, err)
+			}
+			st, err := loadSyncStatus(imessageStatusPath(cfg, "imessage"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantText, wantCode := "", ""
+			if tc.errors > 0 {
+				wantText, wantCode = tc.want.Error(), connectorErrorCode(tc.want)
+			}
+			if st.ErrorCount != tc.errors || st.LastError != wantText || string(st.ErrorCode) != wantCode {
+				t.Errorf("saved status: count=%d error=%q code=%q, want %d %q %q", st.ErrorCount, st.LastError, st.ErrorCode, tc.errors, wantText, wantCode)
+			}
+		})
+	}
+}
+
 func TestConnectProgressTickerWhileIdleAndStopsBeforeReceipt(t *testing.T) {
 	var out bytes.Buffer
 	sink := newConnectProgressSink(&out, time.Now)

@@ -184,9 +184,11 @@ func (f connectPageFetcher) FetchPageContext(ctx context.Context, kind memory.It
 
 // dropLatePage rejects a page that arrives after the source deadline. The ingest
 // context holds a copy of that deadline with its own timer, which can fire after
-// this one. A user's cancel is not a deadline, so that page is still written.
+// this one. The deadline also cancels the fetch context, so a read that it
+// stopped reports a cancel; that is a deadline too. A user's cancel is not, so
+// that page is still written.
 func (f connectPageFetcher) dropLatePage(page memory.Page, err error) (memory.Page, error) {
-	if err == nil && errors.Is(f.ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(f.ctx.Err(), context.DeadlineExceeded) && (err == nil || errors.Is(err, context.Canceled)) {
 		return memory.Page{}, context.DeadlineExceeded
 	}
 	return page, err
