@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	indexstore "github.com/pyranthus-hq/mora/internal/index"
@@ -33,9 +34,16 @@ const authoredReconcileTTL = 10 * time.Minute
 // exiting mid-rebuild and leaving a stalled receipt behind.
 var authoredReconcilesInFlight sync.WaitGroup
 
+// authoredReconcilesDraining is above zero while this process waits to end. A
+// background run then starts no rebuild for other processes' writes, which could
+// go on without end and be cut off by the exit.
+var authoredReconcilesDraining atomic.Int32
+
 // waitForAuthoredReconciles waits up to limit for in-flight reconciles and
 // reports whether they all finished.
 func waitForAuthoredReconciles(limit time.Duration) bool {
+	authoredReconcilesDraining.Add(1)
+	defer authoredReconcilesDraining.Add(-1)
 	done := make(chan struct{})
 	go func() { authoredReconcilesInFlight.Wait(); close(done) }()
 	select {
@@ -57,18 +65,12 @@ func defaultAuthoredReconcileScheduler(cfg Config) {
 	// never change the work this invocation already elected to perform.
 	runner := cfg.AuthoredReconciler()
 	if runner == nil {
-		runner = reconcileAuthoredWrites
+		runner = reconcileAuthoredWritesInBackground
 	}
 	authoredReconcilesInFlight.Add(1)
 	go func(run func(context.Context, Config) error) {
 		defer authoredReconcilesInFlight.Done()
-		err := run(context.Background(), cfg)
-		for errors.Is(err, errAuthoredWritesKeepArriving) {
-			// Nobody waits for this goroutine, so it can outlast the stream. Each
-			// round covers the writes before it.
-			err = run(context.Background(), cfg)
-		}
-		if err != nil {
+		if err := run(context.Background(), cfg); err != nil {
 			// stderr is outside the MCP stdio transport. Do not clear or alter a
 			// marker here: a logged failure must remain visible to health and the
 			// next explicit/scheduled recovery path.
@@ -116,6 +118,63 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	return errAuthoredWritesKeepArriving
 }
 
+// authoredReconcileRetry paces a background run that lost the election.
+var authoredReconcileRetry = func() <-chan time.Time { return time.After(500 * time.Millisecond) }
+
+// authoredReconcileCovered holds, for each state dir, the marker states from
+// before this process's last committed rebuild, so runs that waited together do
+// not each rebuild for a marker that no rebuild can retire.
+var authoredReconcileCovered sync.Map
+
+// reconcileAuthoredWritesInBackground is reconcileAuthoredWrites for a process
+// that stays: no command waits for it, so it has no election limit. Losing is not
+// the end either, because the winner may be a command that stops at its limit.
+// It looks again until this process's own writes are covered. When the process
+// wants to end it stops, and the markers stay as they are.
+func reconcileAuthoredWritesInBackground(ctx context.Context, cfg Config) error {
+	for {
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if elected {
+			authoredReconcileCovered.Store(cfg.StateDir, before)
+		} else {
+			if authoredReconcilesDraining.Load() > 0 {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-authoredReconcileRetry():
+			}
+			if v, ok := authoredReconcileCovered.Load(cfg.StateDir); ok {
+				before = v.(map[string]string)
+			}
+		}
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return err
+		}
+		if !elected {
+			ops = ownPendingOps(ops)
+		}
+		if !authoredMarkersMoved(ops, before) {
+			return nil
+		}
+	}
+}
+
+func ownPendingOps(ops []pendingOp) []pendingOp {
+	var own []pendingOp
+	for _, op := range ops {
+		if op.OwnerPID == os.Getpid() {
+			own = append(own, op)
+		}
+	}
+	return own
+}
+
 // authoredReconcileElections bounds one reconcileAuthoredWrites call. `mora
 // write` waits for it, so a steady stream of other writers must not hold it.
 const authoredReconcileElections = 3
@@ -146,8 +205,13 @@ func authoredMarkerStates(ops []pendingOp) map[string]string {
 }
 
 // authoredMarkersMoved reports whether a marker in ops is new, or changed state,
-// since before was taken. Such a marker deserves another rebuild.
+// since before was taken. Such a marker deserves another rebuild. While the
+// process waits to end, only its own markers count: it writes no more, so they
+// need at most one more rebuild.
 func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
+	if authoredReconcilesDraining.Load() > 0 {
+		ops = ownPendingOps(ops)
+	}
 	for id, state := range authoredMarkerStates(ops) {
 		if was, seen := before[id]; !seen || was != state {
 			return true
@@ -216,7 +280,7 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 	}
 
 	// A write can land while a rebuild is listing. Repeat a bounded number of
-	// times while there are still authored-write markers. Each pass is a normal
+	// times while a marker is new or changed since the pass began. Each pass is a normal
 	// atomic rebuild; on any failure markers remain and health stays dirty.
 	for pass := 0; pass < 3; pass++ {
 		ops, err := listPendingOps(cfg)
@@ -230,9 +294,8 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		if ops, err = listPendingOps(cfg); err != nil {
 			return true, nil, err
 		}
-		// Authored writes and pending deletes mean a rebuild that raced them may
-		// have missed rows: go again.
-		if len(authoredMarkerStates(ops)) == 0 {
+		// A marker that did not move had its chance: another pass cannot retire it.
+		if !authoredMarkersMoved(ops, before) {
 			return true, before, nil
 		}
 	}

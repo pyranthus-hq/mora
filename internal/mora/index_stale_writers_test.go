@@ -330,6 +330,13 @@ func TestAuthoredReconcileCoversAKnownMarkerWhoseFileMovedAfterTheLastListing(t 
 			t.Errorf("the racing writer's own reconcile: %v", err)
 		}
 	}
+	// Another write in each earlier pass is what makes the holder go on to the third.
+	other := func(t *testing.T, c Config, n int) {
+		t.Helper()
+		if _, _, err := createMemory(testCtx(t), c, coreBIdxmem("", "global", "insight", fmt.Sprintf("Other %d", n), "otherbody")); err != nil {
+			t.Error(err)
+		}
+	}
 	// No marker rename here: the file alone must be enough, because that rename
 	// can fail and a failed text index update never gets to it.
 	subRun(t, "write published", func(t *testing.T) {
@@ -347,6 +354,9 @@ func TestAuthoredReconcileCoversAKnownMarkerWhoseFileMovedAfterTheLastListing(t 
 			t.Fatal(err)
 		}
 		listings := raceListings(t, func(c Config, n int) {
+			if n < 3 {
+				other(t, c, n)
+			}
 			if n != 3 {
 				return
 			}
@@ -376,6 +386,9 @@ func TestAuthoredReconcileCoversAKnownMarkerWhoseFileMovedAfterTheLastListing(t 
 			t.Fatal(err)
 		}
 		listings := raceListings(t, func(c Config, n int) {
+			if n < 3 {
+				other(t, c, n)
+			}
 			if n != 3 {
 				return
 			}
@@ -448,28 +461,262 @@ func TestWriteStopsWaitingWhenOtherWritesKeepArriving(t *testing.T) {
 	}
 }
 
-// TestBackgroundReconcileOutlastsAStreamOfWrites: nobody waits for the
+// foreignWrite publishes a note the way another live process would.
+func foreignWrite(t *testing.T, c Config, n int) {
+	t.Helper()
+	m := coreBIdxmem(fmt.Sprintf("mem_foreign%d", n), "global", "insight", fmt.Sprintf("Foreign %d", n), "foreignbody")
+	body, err := renderMemory(m)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	path, err := memoryPath(c, m)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	if _, err := markIndexDirty(testCtx(t), c, pendingOp{Kind: opKindWrite, Path: path, ContentSHA256: hashOf(body), OwnerPID: os.Getppid()}); err != nil {
+		t.Error(err)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestBackgroundReconcileOutlastsAStreamOfWrites: no command waits for the
 // background run, so the bound that frees a foreground write must not end it.
 func TestBackgroundReconcileOutlastsAStreamOfWrites(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	runs := make(chan int, 8)
-	n := 0
+	cfg := gate2Vault(t)
+	const stream = 12 // past the nine passes a foreground run can make
+	listings := raceListings(t, func(c Config, n int) {
+		if n <= stream {
+			foreignWrite(t, c, n)
+		}
+	})
+	// Through the production scheduler, not the inert one the test config pins.
+	cfg.SetAuthoredReconciler(nil)
+	scheduleAuthoredReconciliation(cfg)
+	authoredReconcilesInFlight.Wait()
+	if *listings <= stream {
+		t.Fatalf("the background run stopped after %d rebuilds, while writes still arrived", *listings)
+	}
+	if left := pendingIDs(t, cfg); len(left) != 0 {
+		t.Fatalf("pending markers after the stream ended: %v", left)
+	}
+}
+
+// losingBackgroundRun returns a function that starts a background run while the
+// caller holds the election. It comes back only after that run has lost: the run
+// either waits for its next look or has returned.
+func losingBackgroundRun(t *testing.T) func(Config) chan error {
+	t.Helper()
+	orig := authoredReconcileRetry
+	t.Cleanup(func() { authoredReconcileRetry = orig })
+	waits := make(chan struct{}, 1)
+	authoredReconcileRetry = func() <-chan time.Time {
+		select {
+		case waits <- struct{}{}:
+		default:
+		}
+		return orig()
+	}
+	return func(c Config) chan error {
+		ran := make(chan error, 1)
+		go func() { ran <- reconcileAuthoredWritesInBackground(testCtx(t), c) }()
+		select {
+		case <-waits:
+		case err := <-ran:
+			ran <- err
+		}
+		return ran
+	}
+}
+
+// TestBackgroundLoserLooksAgainAfterAForegroundRunGivesUp: a command wins the
+// election and stops at its limit. The server write that lost to it in the last
+// pass has no other run, so its own background run must still be there.
+func TestBackgroundLoserLooksAgainAfterAForegroundRunGivesUp(t *testing.T) {
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	const last = 3 * authoredReconcileElections
+	lose := losingBackgroundRun(t)
+	var ran chan error
+	raceListings(t, func(c Config, n int) {
+		switch {
+		case n < last:
+			foreignWrite(t, c, n)
+		case n == last:
+			if _, _, err := createMemory(ctx, c, coreBIdxmem("", "global", "insight", "Server write", "serverbody")); err != nil {
+				t.Error(err)
+			}
+			ran = lose(c)
+		}
+	})
+	if err := reconcileAuthoredWrites(ctx, cfg); !errors.Is(err, errAuthoredWritesKeepArriving) {
+		t.Fatalf("precondition: the command must stop at its limit, got %v", err)
+	}
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the background run never finished")
+	}
+	if left := pendingIDs(t, cfg); len(left) != 0 {
+		t.Fatalf("the server's write has no run left to cover it; pending markers: %v", left)
+	}
+}
+
+// TestBackgroundReconcileStopsWhenTheProcessWantsToEnd: another process writes
+// without end while this one drains. No rebuild may start for those writes, and
+// their markers must stay. This process's own late write still gets its rebuild.
+func TestBackgroundReconcileStopsWhenTheProcessWantsToEnd(t *testing.T) {
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	const endless = 30
+	var own string
+	listings := raceListings(t, func(c Config, n int) {
+		if n >= endless {
+			return
+		}
+		foreignWrite(t, c, n)
+		if n == 2 {
+			// The drain starts in the middle of this pass, right after an own write.
+			_, op, err := createMemory(ctx, c, coreBIdxmem("", "global", "insight", "Own", "ownbody"))
+			if err != nil {
+				t.Error(err)
+			}
+			own = op.OpID
+			authoredReconcilesDraining.Add(1)
+		}
+	})
+	t.Cleanup(func() { authoredReconcilesDraining.Store(0) })
+	if err := reconcileAuthoredWritesInBackground(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if *listings != 3 {
+		t.Fatalf("%d rebuilds, want 3: two before the drain and one for the own write", *listings)
+	}
+	if hasOp(t, cfg, own) {
+		t.Fatal("this process ended without covering its own write")
+	}
+	if left := pendingIDs(t, cfg); len(left) != 1 {
+		t.Fatalf("want the last foreign marker left as it was, got %v", left)
+	}
+}
+
+// TestWaitForAuthoredReconcilesAsksThemToStop: the wait at the end of a process
+// is what tells the runs to stop.
+func TestWaitForAuthoredReconcilesAsksThemToStop(t *testing.T) {
+	gate2Vault(t)
 	setAuthoredReconcileRunnerForTest(t, func(context.Context, Config) error {
-		n++
-		runs <- n
-		if n < 3 {
-			return errAuthoredWritesKeepArriving
+		for deadline := time.Now().Add(30 * time.Second); authoredReconcilesDraining.Load() == 0; {
+			if time.Now().After(deadline) {
+				t.Error("nothing told the background run that the process wants to end")
+				break
+			}
+			time.Sleep(time.Millisecond)
 		}
 		return nil
 	})
 	cfg := mustConfig(t)
 	scheduleAuthoredReconciliation(cfg)
-	for want := 1; want <= 3; want++ {
+	if !waitForAuthoredReconciles(60 * time.Second) {
+		t.Fatal("the run did not end")
+	}
+	if n := authoredReconcilesDraining.Load(); n != 0 {
+		t.Fatalf("draining count = %d after the wait", n)
+	}
+}
+
+// TestReconcileRebuildsOnceForAMarkerNoRebuildCanRetire: a second pass over the
+// same bytes cannot change the answer, in either kind of run.
+func TestReconcileRebuildsOnceForAMarkerNoRebuildCanRetire(t *testing.T) {
+	for name, reconcile := range map[string]func(context.Context, Config) error{
+		"command": reconcileAuthoredWrites, "background": reconcileAuthoredWritesInBackground,
+	} {
+		subRun(t, name, func(t *testing.T) {
+			cfg := gate2Vault(t)
+			broken := filepath.Join(memoriesRoot(cfg), "global", "broken.md")
+			if err := os.WriteFile(broken, []byte("not a memory\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			op, err := markIndexDirty(testCtx(t), cfg, pendingOp{Kind: opKindWrite, Path: broken, ContentSHA256: hashOf([]byte("not a memory\n"))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listings := raceListings(t, func(Config, int) {})
+			if err := reconcile(testCtx(t), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if *listings != 1 || !hasOp(t, cfg, op.OpID) {
+				t.Fatalf("%d rebuilds (want 1), marker kept: %v (want true)", *listings, hasOp(t, cfg, op.OpID))
+			}
+		})
+	}
+}
+
+// TestConfirmFreesTheNoteBeforeItsRebuild: another command on the same note must
+// not wait for the rebuilds that confirm starts.
+func TestConfirmFreesTheNoteBeforeItsRebuild(t *testing.T) {
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	m, op, err := createMemory(ctx, cfg, coreBIdxmem("", "project:x", "insight", "Tentative", "tentativebody"), withTentative())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unmarkIndexDirty(cfg, op.OpID); err != nil {
+		t.Fatal(err)
+	}
+	listings := raceListings(t, func(c Config, n int) {
+		got := make(chan error, 1)
+		go func() { got <- withMemoryMutationGuard(c, m.ID, func() error { return nil }) }()
 		select {
-		case <-runs:
-		case <-time.After(30 * time.Second):
-			t.Fatalf("background reconcile stopped after %d runs, with writes still pending", want-1)
+		case err := <-got:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Error("confirm holds the note's lock while it rebuilds the index")
 		}
+	})
+	if _, _, err := confirmMemory(ctx, cfg, m.ID, "", "", testStderr); err != nil {
+		t.Fatal(err)
+	}
+	if *listings == 0 {
+		t.Fatal("precondition: confirm must rebuild")
+	}
+	if left := pendingIDs(t, cfg); len(left) != 0 {
+		t.Fatalf("pending markers after confirm: %v", left)
+	}
+}
+
+// TestBackgroundLoserSkipsAMarkerItsProcessAlreadyRebuiltFor: many server writes
+// wait together. One marker no rebuild can retire must not cost each a rebuild.
+func TestBackgroundLoserSkipsAMarkerItsProcessAlreadyRebuiltFor(t *testing.T) {
+	cfg := gate2Vault(t)
+	broken := filepath.Join(memoriesRoot(cfg), "global", "broken.md")
+	if err := os.WriteFile(broken, []byte("not a memory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := markIndexDirty(testCtx(t), cfg, pendingOp{Kind: opKindWrite, Path: broken, ContentSHA256: hashOf([]byte("not a memory\n"))}); err != nil {
+		t.Fatal(err)
+	}
+	lose := losingBackgroundRun(t)
+	var ran chan error
+	listings := raceListings(t, func(c Config, n int) {
+		if n == 1 {
+			ran = lose(c)
+		}
+	})
+	if err := reconcileAuthoredWritesInBackground(testCtx(t), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	if *listings != 1 {
+		t.Fatalf("%d rebuilds for one marker that no rebuild can retire, want 1", *listings)
 	}
 }
