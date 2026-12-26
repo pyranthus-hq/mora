@@ -3,12 +3,15 @@ package mora
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	indexstore "github.com/pyranthus-hq/mora/internal/index"
 	"github.com/pyranthus-hq/mora/internal/leasefile"
 	"github.com/pyranthus-hq/mora/internal/operation"
 )
@@ -31,9 +34,16 @@ const authoredReconcileTTL = 10 * time.Minute
 // exiting mid-rebuild and leaving a stalled receipt behind.
 var authoredReconcilesInFlight sync.WaitGroup
 
+// authoredReconcilesDraining is above zero while this process waits to end. A
+// background run then starts no rebuild for other processes' writes, which could
+// go on without end and be cut off by the exit.
+var authoredReconcilesDraining atomic.Int32
+
 // waitForAuthoredReconciles waits up to limit for in-flight reconciles and
 // reports whether they all finished.
 func waitForAuthoredReconciles(limit time.Duration) bool {
+	authoredReconcilesDraining.Add(1)
+	defer authoredReconcilesDraining.Add(-1)
 	done := make(chan struct{})
 	go func() { authoredReconcilesInFlight.Wait(); close(done) }()
 	select {
@@ -55,7 +65,7 @@ func defaultAuthoredReconcileScheduler(cfg Config) {
 	// never change the work this invocation already elected to perform.
 	runner := cfg.AuthoredReconciler()
 	if runner == nil {
-		runner = reconcileAuthoredWrites
+		runner = reconcileAuthoredWritesInBackground
 	}
 	authoredReconcilesInFlight.Add(1)
 	go func(run func(context.Context, Config) error) {
@@ -88,18 +98,144 @@ func scheduleAuthoredReconciliation(cfg Config) {
 // catch-up, so callers must leave their pending op in place and health remains
 // honestly dirty until that committed rebuild covers it.
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
+	for range authoredReconcileElections {
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		if err != nil || !elected {
+			return err
+		}
+		// The lease is released. A writer whose own reconcile lost the election
+		// to this one relies on this look: its reconcile has already returned and
+		// no other run is coming. Go again only for a marker the last rebuild had
+		// no chance to cover, so a marker no rebuild can retire never loops.
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return err
+		}
+		if !authoredMarkersMoved(ops, before) {
+			return nil
+		}
+	}
+	return errAuthoredWritesKeepArriving
+}
+
+// authoredReconcileRetry paces a background run that lost the election.
+var authoredReconcileRetry = func() <-chan time.Time { return time.After(500 * time.Millisecond) }
+
+// authoredReconcileCovered holds, for each state dir, the marker states from
+// before this process's last committed rebuild, so runs that waited together do
+// not each rebuild for a marker that no rebuild can retire.
+var authoredReconcileCovered sync.Map
+
+// reconcileAuthoredWritesInBackground is reconcileAuthoredWrites for a process
+// that stays: no command waits for it, so it has no election limit. Losing is not
+// the end either, because the winner may be a command that stops at its limit.
+// It looks again until this process's own writes are covered. When the process
+// wants to end it stops, and the markers stay as they are.
+func reconcileAuthoredWritesInBackground(ctx context.Context, cfg Config) error {
+	for {
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if elected {
+			authoredReconcileCovered.Store(cfg.StateDir, before)
+		} else {
+			if authoredReconcilesDraining.Load() > 0 {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-authoredReconcileRetry():
+			}
+			if v, ok := authoredReconcileCovered.Load(cfg.StateDir); ok {
+				before = v.(map[string]string)
+			}
+		}
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return err
+		}
+		if !elected {
+			ops = ownPendingOps(ops)
+		}
+		if !authoredMarkersMoved(ops, before) {
+			return nil
+		}
+	}
+}
+
+func ownPendingOps(ops []pendingOp) []pendingOp {
+	var own []pendingOp
+	for _, op := range ops {
+		if op.OwnerPID == os.Getpid() {
+			own = append(own, op)
+		}
+	}
+	return own
+}
+
+// authoredReconcileElections bounds one reconcileAuthoredWrites call. `mora
+// write` waits for it, so a steady stream of other writers must not hold it.
+const authoredReconcileElections = 3
+
+// errAuthoredWritesKeepArriving means every election ended with a newer write
+// still pending. Nothing is lost: the markers stay and health stays honest.
+var errAuthoredWritesKeepArriving = errors.New("other writes kept arriving during the index rebuilds; the next write or scheduled rebuild covers the rest")
+
+// authoredMarkerStates maps each authored-write and pending-delete marker to
+// what a rebuild would see of it now: the marker's form and the bytes at its
+// path. A writer marks before it publishes, so the marker alone does not prove
+// that a rebuild which saw it could also see the file.
+func authoredMarkerStates(ops []pendingOp) map[string]string {
+	states := map[string]string{}
+	for _, op := range ops {
+		if op.Kind != opKindWrite && op.Kind != opKindDelete {
+			continue
+		}
+		disk := "unreadable"
+		if b, err := os.ReadFile(op.Path); err == nil {
+			disk = indexstore.ContentSHA256(b)
+		} else if errors.Is(err, os.ErrNotExist) {
+			disk = "absent"
+		}
+		states[op.OpID] = fmt.Sprintf("%t %t %s", op.FTSCommitted, op.Unlinked, disk)
+	}
+	return states
+}
+
+// authoredMarkersMoved reports whether a marker in ops is new, or changed state,
+// since before was taken. Such a marker deserves another rebuild. While the
+// process waits to end, only its own markers count: it writes no more, so they
+// need at most one more rebuild.
+func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
+	if authoredReconcilesDraining.Load() > 0 {
+		ops = ownPendingOps(ops)
+	}
+	for id, state := range authoredMarkerStates(ops) {
+		if was, seen := before[id]; !seen || was != state {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileAuthoredWritesOnce runs one election. It reports whether it won and,
+// if so, the authored marker states from just before its last rebuild started:
+// the ones that rebuild had the chance to cover.
+func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool, before map[string]string, err error) {
 	if err := os.MkdirAll(filepath.Dir(authoredReconcileLockPath(cfg)), 0o700); err != nil {
-		return err
+		return false, nil, err
 	}
 	path := authoredReconcileLockPath(cfg)
 	now := time.Now()
 	body, err := json.Marshal(loopLockBody{PID: os.Getpid(), AcquiredAt: now.UTC().Format(time.RFC3339)})
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	published, err := publishLockFile(path, body)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	if !published {
 		var reaped bool
@@ -114,55 +250,56 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 			reaped, rerr = reapStaleLockTTL(path, now, authoredReconcileTTL)
 		}
 		if rerr != nil {
-			return rerr
+			return false, nil, rerr
 		}
 		if reaped {
 			published, err = publishLockFile(path, body)
 			if err != nil {
-				return err
+				return false, nil, err
 			}
 		}
 	}
 	if !published {
-		return nil
+		return false, nil, nil
 	}
-	defer loopLockReleaser(path, body)()
+	defer func() {
+		// A lease left behind names this live process, so every reconcile would
+		// lose to it until the TTL. That must not look like success.
+		if _, rerr := leasefile.Break(path, body, leaseRemovalOptions()); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("releasing the reconcile lease (it can block index catch-up for up to %s): %w", authoredReconcileTTL, rerr))
+		}
+	}()
 
 	// Let simultaneously-started writers finish their tiny FTS transactions so a
 	// single rebuild usually covers the whole burst. This is intentionally far
 	// shorter than the writer busy timeout and never runs while holding index.db.
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return true, nil, ctx.Err()
 	case <-time.After(75 * time.Millisecond):
 	}
 
 	// A write can land while a rebuild is listing. Repeat a bounded number of
-	// times while there are still authored-write markers. Each pass is a normal
+	// times while a marker is new or changed since the pass began. Each pass is a normal
 	// atomic rebuild; on any failure markers remain and health stays dirty.
 	for pass := 0; pass < 3; pass++ {
-		if _, err := rebuildIndex(ctx, cfg); err != nil {
-			return fmt.Errorf("reconciling authored write projections: %w", err)
-		}
 		ops, err := listPendingOps(cfg)
 		if err != nil {
-			return err
+			return true, nil, err
 		}
-		// Authored writes and pending deletes mean a rebuild that raced them may
-		// have missed rows: go again.
-		hasWrite := false
-		for _, op := range ops {
-			if op.Kind == opKindWrite || op.Kind == opKindDelete {
-				hasWrite = true
-				break
-			}
+		before = authoredMarkerStates(ops)
+		if _, err := rebuildIndex(ctx, cfg); err != nil {
+			return true, nil, fmt.Errorf("reconciling authored write projections: %w", err)
 		}
-		if !hasWrite {
-			return nil
+		if ops, err = listPendingOps(cfg); err != nil {
+			return true, nil, err
+		}
+		// A marker that did not move had its chance: another pass cannot retire it.
+		if !authoredMarkersMoved(ops, before) {
+			return true, before, nil
 		}
 	}
-	// A writer raced the final snapshot. Its durable marker remains and a later
-	// invocation will elect another pass; this is an honest self-clearing pending
-	// state, not a failed save and not an error a caller should retry.
-	return nil
+	// A writer raced the final snapshot. Its durable marker remains;
+	// reconcileAuthoredWrites looks again once this lease is released.
+	return true, before, nil
 }

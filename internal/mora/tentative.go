@@ -219,7 +219,7 @@ func confirmMemory(ctx context.Context, cfg Config, id, expectSHA, ownerDigest s
 		return Memory{}, false, errors.New("owner confirmation needs the content hash of the shown note")
 	}
 	var confirmed Memory
-	logged := false
+	logged, reconcile := false, false
 	err := withMemoryMutationGuard(cfg, id, func() error {
 		found, err := findMemory(cfg, id)
 		if err != nil {
@@ -274,9 +274,7 @@ func confirmMemory(ctx context.Context, cfg Config, id, expectSHA, ownerDigest s
 			if merr := markFTSCommitted(cfg, op); merr != nil {
 				fmt.Fprintf(stderr, "warning: memory confirmed, but its index marker could not be updated: %v\n", merr)
 			}
-			if rerr := reconcileAuthoredWrites(ctx, cfg); rerr != nil {
-				fmt.Fprintf(stderr, "warning: memory confirmed, but full index reconciliation is pending: %v\n", rerr)
-			}
+			reconcile = true
 		}
 		confirmed = m
 		if err := reconcileProjectRuleScope(cfg, m.Scope); err != nil {
@@ -284,6 +282,13 @@ func confirmMemory(ctx context.Context, cfg Config, id, expectSHA, ownerDigest s
 		}
 		return nil
 	})
+	// After the guard, as delete and undo do: the rebuilds can take minutes, and
+	// another command on this note must not wait for them.
+	if reconcile {
+		if rerr := reconcileAuthoredWrites(ctx, cfg); rerr != nil {
+			fmt.Fprintf(stderr, "warning: memory confirmed, but full index reconciliation is pending: %v\n", rerr)
+		}
+	}
 	return confirmed, logged, err
 }
 
