@@ -149,7 +149,7 @@ func classifyCommitmentsFor(m Memory, self map[string]bool) []Commitment {
 	return commitmentclassify.Classify(m, commitmentclassify.Options{SelfEmails: self, ServiceOnly: memoryIsServiceOnly(m)})
 }
 
-func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvidence {
+func commitmentEvidenceFromMemories(mems []Memory, self map[string]bool) []commitmentEvidence {
 	eligible := make([]Memory, 0, len(mems))
 	for _, m := range mems {
 		// Two-lane gate (#295): informational-lane WhatsApp memories never feed
@@ -158,7 +158,7 @@ func commitmentEvidenceFromMemories(mems []Memory, cfg Config) []commitmentEvide
 			eligible = append(eligible, m)
 		}
 	}
-	projected := commitmentpkg.EvidenceFromMemories(eligible, selfEmails(cfg))
+	projected := commitmentpkg.EvidenceFromMemories(eligible, self)
 	out := make([]commitmentEvidence, len(projected))
 	for i, e := range projected {
 		out[i] = commitmentEvidence{MemoryID: e.MemoryID, MessageRef: e.MessageRef, BlockRef: e.BlockRef, Text: e.Text, OccurredAt: e.OccurredAt, Party: commitmentPartyRole(e.Party), Authored: e.Authored, Citation: e.Citation, Source: e.Source, CounterpartyKeys: e.CounterpartyKeys}
@@ -207,7 +207,7 @@ func materializeCommitments(mems []Memory, cfg Config, now time.Time) []Commitme
 	for _, some := range found {
 		commitments = append(commitments, some...)
 	}
-	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, cfg))
+	commitments = applyCommitmentLifecycle(commitments, commitmentEvidenceFromMemories(authority, self))
 	commitments = deduplicateCommitments(commitments)
 	if commitmentSnapshotUncertain(cfg, now) {
 		for i := range commitments {

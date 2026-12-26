@@ -52,7 +52,7 @@ func TestCommitmentEvidenceKeepsTheOrderOfEqualMessages(t *testing.T) {
 		return want[i].text < want[j].text
 	})
 	var got []row
-	for _, e := range commitmentEvidenceFromMemories(mems, Config{}) {
+	for _, e := range commitmentEvidenceFromMemories(mems, nil) {
 		got = append(got, row{e.OccurredAt, e.MemoryID, e.Text, e.MessageRef})
 	}
 	if !slices.Equal(got, want) {
