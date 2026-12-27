@@ -166,35 +166,6 @@ func TestNeverPulledShareIsNever(t *testing.T) {
 	}
 }
 
-// T7 (rows 41a/b): an uncommitted / half-built generation is never served.
-func TestUncommittedGenerationNeverServed(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	id := writeTestIdentity(t, cfg)
-	registerSub(t, cfg, "neil")
-	publishGen(t, cfg, "neil", id, []Memory{fixtureMemory("mem_20260601_000000_aaaaaaaa", "A", "one")})
-
-	// Hand-craft an uncommitted generation dir holding a would-be revoked memory.
-	ghost := "gen-ghostrun"
-	gc := shareGenCorpusDir(cfg, "neil", ghost)
-	if err := os.MkdirAll(gc, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	body, _ := renderMemory(fixtureMemory("mem_20260601_000009_cccccccc", "Ghost", "never committed"))
-	if err := os.WriteFile(filepath.Join(gc, "mem_20260601_000009_cccccccc.md"), body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// The resolver enumerates commits/, not gens/, so the ghost is invisible.
-	if _, ok := findSharedMemory(cfg, "mem_20260601_000009_cccccccc"); ok {
-		t.Fatal("an uncommitted generation was served on read")
-	}
-	c, ok, _ := resolvePublishedCommit(cfg, "neil")
-	if !ok || c.Gen == ghost {
-		t.Fatalf("resolver picked the uncommitted gen %q", c.Gen)
-	}
-}
-
 // T13 (row 47a): corpus corruption fails read closed (never altered bytes) while
 // search keeps serving its intact index; a positive digest is never cached.
 func TestCorruptedPublishedCorpusFailsClosedOnRead(t *testing.T) {

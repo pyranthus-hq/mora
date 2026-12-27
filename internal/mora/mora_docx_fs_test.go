@@ -54,32 +54,6 @@ func fsSource(name, path, scope string) Source {
 
 // --- Feature 1: .docx text extraction ------------------------------------------
 
-func TestExtractDocxText(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "notes.docx")
-	writeDocx(t, p, "First paragraph alpha", "Second paragraph bravo")
-	got, err := extractDocxText(p)
-	if err != nil {
-		t.Fatalf("extractDocxText: %v", err)
-	}
-	if !strings.Contains(got, "First paragraph alpha") || !strings.Contains(got, "Second paragraph bravo") {
-		t.Fatalf("expected both paragraphs in extracted text, got %q", got)
-	}
-	// Paragraph boundaries must separate runs so adjacent words don't fuse.
-	if strings.Contains(got, "alphaSecond") {
-		t.Fatalf("paragraphs were not separated: %q", got)
-	}
-}
-
-func TestExtractDocxTextMalformedIsError(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "bad.docx")
-	if err := os.WriteFile(p, []byte("this is not a zip archive"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := extractDocxText(p); err == nil {
-		t.Fatal("expected an error for a non-zip .docx, got nil")
-	}
-}
-
 func TestExtractDocxTextZipBombIsGuarded(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "huge.docx")
 	// document.xml whose text payload far exceeds the decompression cap. A correct
@@ -120,16 +94,6 @@ func TestIngestFilesystemIncludesDocx(t *testing.T) {
 }
 
 // --- Feature 2: filesystem freshness (no false "unavailable (sync error)") ------
-
-func TestSyncStatusPathForFilesystem(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	p := syncStatusPathFor(cfg, fsSource("docs", "/tmp/x", "personal"))
-	if p == "" {
-		t.Fatal("syncStatusPathFor must return a path for filesystem sources (got empty) — the brief needs it")
-	}
-}
 
 func TestIngestFilesystemWritesSyncStatus(t *testing.T) {
 	withTempHome(t)

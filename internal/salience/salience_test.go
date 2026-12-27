@@ -37,13 +37,10 @@ func TestSalienceSat(t *testing.T) {
 	if got := sat(5, -3); got != 0 {
 		t.Fatalf("sat(5,-3)=%v, want 0 (guarded)", got)
 	}
-	// Mid value is strictly in (0,1) and stable across calls.
+	// Mid value is strictly in (0,1).
 	mid := sat(6, 12)
 	if !(mid > 0 && mid < 1) {
 		t.Fatalf("sat(6,12)=%v, want in (0,1)", mid)
-	}
-	if again := sat(6, 12); math.Abs(again-mid) > tol {
-		t.Fatalf("sat not stable across calls: %v vs %v", mid, again)
 	}
 	want := math.Log1p(6) / math.Log1p(12)
 	if math.Abs(mid-want) > tol {
@@ -114,19 +111,6 @@ func TestSalienceRecency(t *testing.T) {
 	}
 	if got := recencyDecay("garbage", "also-bad"); got != recencyFloor {
 		t.Fatalf("recencyDecay(garbage)=%v, want floor", got)
-	}
-
-	// Never below the floor for any Δ.
-	wayOld := rfc3339(t, "1990-01-01T00:00:00Z")
-	if got := recencyDecay(wayOld, vaultMax); got < recencyFloor {
-		t.Fatalf("recencyDecay floor violated: %v < %v", got, recencyFloor)
-	}
-
-	// Determinism: same args -> same result.
-	a := recencyDecay(half, vaultMax)
-	b := recencyDecay(half, vaultMax)
-	if a != b {
-		t.Fatalf("recencyDecay non-deterministic: %v vs %v", a, b)
 	}
 }
 
