@@ -10,6 +10,8 @@ boundary described in the [README](../../README.md#privacy-boundary).
 |---|---|
 | `.goreleaser.yaml` | Release pipeline config (v2 schema): CGO-free cross-compile matrix (darwin/linux/windows), macOS signing hook, archives, checksums, cosign keyless signing, SBOM, and a draft GitHub Release. It contains no Homebrew publisher because GoReleaser cannot describe the signed app artifact. |
 | `.github/workflows/ci.yml` | PR/push gate: macOS secret-free Mora.app release-contract sabotage, gofmt, `go vet`, `go test -race`, a Windows portability job, golangci-lint, five-target build matrix, advisory size diff, and gitleaks. |
+| `.github/workflows/pr-body.yml` | Seconds-long checks that read the PR description (`readable-golden-reason`). It runs on title and body edits, so those edits do not re-run the full suite. |
+| `.github/workflows/ci-base-change.yml` | Runs the full `ci.yml` suite (as `full / <job>`) when a PR's base branch changes; a title or body edit skips its one job. |
 | `.github/workflows/release.yml` | Tag-triggered (`v*`), macOS-hosted signed/notarized release workflow; it publishes only after the artifact and Tier-1 gates pass. |
 | `cmd/genicns` + `internal/appbundle` | Deterministic stdlib-only `Mora.icns` generator from the committed pixel-art SVG, plus the dormant signed-app Homebrew Cask renderer. |
 | `cmd/gencask` | Deterministically renders (but never publishes) a Cask from a canonical release tag and `checksums-app.txt`. It refuses `auto_updates` until #291 lands. |
@@ -411,8 +413,11 @@ scripts/regress/fda-continuity-canary.sh HOST
 
 ## CI gates (`.github/workflows/ci.yml`)
 
-CI runs on every PR and every push to `main`, with `contents: read` only and
-per-ref concurrency cancellation. Seven job definitions expand to eleven job
+CI runs on every PR and every push to `main`, with `contents: read` only. A new
+commit cancels a PR's in-progress run; runs on `main` are never cancelled,
+because each push has its own concurrency group. A title or body edit does not
+start CI (`pr-body.yml` re-checks the description), and a base-branch change runs
+the suite through `ci-base-change.yml`. Seven job definitions expand to eleven job
 instances because the cross-build matrix covers five targets.
 
 ```mermaid
