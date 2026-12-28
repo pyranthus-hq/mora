@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/pyranthus-hq/mora/internal/genericutil"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -955,23 +954,4 @@ func TestMCPGateDigestEnvelopeOffByteIdentical(t *testing.T) {
 	if !ok || strings.TrimSpace(prompt) == "" {
 		t.Fatalf("envelope:true must carry a non-empty synthesis_prompt (off/on must differ); keys=%v", payloadKeys(on))
 	}
-}
-
-// TestMCPBudgetLive measures the SAME contracts against a real vault for a
-// one-shot report. Opt-in via MORA_BUDGET_LIVE=/path/to/vault; skipped in CI.
-// It runs only non-mutating tools and never rebuilds the live index.
-//
-// NOTE: the fastest way to get live numbers is actually the stdio binary, e.g.
-//
-//	printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_entities","arguments":{}}}' \
-//	  | mora mcp serve | wc -c
-//
-// This Go path exists for parity but requires read-only config repointing,
-// which is left as a focused follow-up rather than risking the live index.
-func TestMCPBudgetLive(t *testing.T) {
-	vault := os.Getenv("MORA_BUDGET_LIVE")
-	if vault == "" {
-		t.Skip("set MORA_BUDGET_LIVE=/path/to/vault to measure a real vault (or use `mora mcp serve | wc -c`)")
-	}
-	t.Skip("live mode: wire read-only config repoint at " + vault + " before enabling (see doc comment)")
 }

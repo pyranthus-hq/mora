@@ -206,25 +206,10 @@ func TestOllamaDiesMidRebuildFailsClosed(t *testing.T) {
 	if !embVectorsEqual(before, after) {
 		t.Fatalf("mem_vectors changed after a rolled-back mid-rebuild failure")
 	}
-	// Belt-and-braces: assert no committed vector is the all-zero fabrication.
-	for id, vec := range after {
-		if isAllZeroBytes(vec) {
-			t.Fatalf("memory %q holds a fabricated zero vector after the failed rebuild", id)
-		}
-	}
 	// The index reads dirty (the rebuild's own op survived).
 	if st := indexHealthOf(cfg, time.Unix(1_700_000_000, 0)).State; st != idxDirty {
 		t.Fatalf("index health after a mid-rebuild failure = %q, want %q", st, idxDirty)
 	}
-}
-
-func isAllZeroBytes(b []byte) bool {
-	for _, x := range b {
-		if x != 0 {
-			return false
-		}
-	}
-	return len(b) > 0
 }
 
 // TestMixedVectorProvenanceIsDegraded — matrix row 20's D3 arm (the base

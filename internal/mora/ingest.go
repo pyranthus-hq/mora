@@ -146,9 +146,12 @@ func backfillEnabledGoogleWithStats(ctx context.Context, cfg Config, stdout io.W
 
 // backfillEnabledFilesystem re-walks every enabled filesystem source, then
 // rebuilds the derived index once so the refreshed files are immediately
-// searchable. A failure in one source does not starve the remaining sources or
-// skip the rebuild, but it is still returned at the end: a partial snapshot must
-// never be reported as wholly fresh.
+// searchable. It skips the rebuild when nothing was written and the index is
+// still current. A failure in one source does not starve the remaining sources,
+// and it is still returned at the end: a partial snapshot must never be reported
+// as wholly fresh. A failure does not force a rebuild by itself. Records that the
+// failed source did write do: they count as written, and if that count is lost,
+// its ingest journal or the vault manifest shows them to indexIsCurrent.
 func backfillEnabledFilesystem(ctx context.Context, cfg Config, stdout io.Writer) (int, error) {
 	return runEnabledSourceBackfill(ctx, cfg, stdout, func(s Source) bool { return s.Type == "filesystem" }, func(s Source, err error) {
 		warnf(stdout, "%s sync incomplete: %v", s.Name, err)
@@ -194,7 +197,11 @@ func runEnabledSourceBackfillWithStats(ctx context.Context, cfg Config, stdout i
 		sink.Phase("indexing")
 		rebuildCtx = context.WithoutCancel(ctx)
 	}
-	_, rebuildErr := rebuildIndex(rebuildCtx, cfg)
+	// Rebuild unless nothing was written and the index provably matches the vault.
+	var rebuildErr error
+	if sourceOutcomesMaterialized(outcomes) > 0 || !indexIsCurrent(rebuildCtx, cfg) {
+		_, rebuildErr = refreshIndex(rebuildCtx, cfg)
+	}
 	aggregate, aggregateErr := aggregateSourceRuns(plans, outcomes, nil, rebuildErr)
 	if ctx.Err() != nil {
 		if connectProgressFrom(ctx) != nil && rebuildErr != nil {
@@ -419,7 +426,7 @@ type ingestRunReceipt struct {
 	sourceRunAggregate
 }
 
-var rebuildIngestIndexFn = func(ctx context.Context, cfg Config) (int, error) { return rebuildIndex(ctx, cfg) }
+var rebuildIngestIndexFn = func(ctx context.Context, cfg Config) (int, error) { return refreshIndex(ctx, cfg) }
 
 // progressWriter routes a command's running commentary away from stdout when
 // the caller asked for JSON, so a machine payload is never interleaved with
@@ -1183,7 +1190,7 @@ func cmdReingest(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			warnf(progress, "%s reingest incomplete (resumable): %v", outcome.Key, outcome.Err)
 		}
 	}
-	_, rebuildErr := rebuildIndex(ctx, cfg)
+	_, rebuildErr := refreshIndex(ctx, cfg)
 	aggregate, aggregateErr := aggregateSourceRuns(plans, outcomes, nil, rebuildErr)
 	if ctx.Err() != nil {
 		aggregateErr = ctx.Err()

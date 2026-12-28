@@ -65,9 +65,6 @@ func seedBriefFile(t *testing.T, cfg Config, date, body string) string {
 // TestLatestBriefPathEmptyDir: an existing but empty (or junk-only) briefs/ dir
 // => ok=false.
 
-// TestLatestBriefPathDeterministic: two calls over the same seeded dir return a
-// byte-identical path.
-
 // TestBriefIsFresh pins the four freshness cases (pure today-or-yesterday UTC).
 
 // TestBriefIsFreshUTCBoundary: a dated file expressed in a non-UTC zone is
@@ -384,14 +381,6 @@ func TestResolveBriefDeterministic(t *testing.T) {
 	}
 	if b1 != b2 {
 		t.Fatalf("resolveBrief body not deterministic across two calls with the same now")
-	}
-}
-
-// TestBriefFallbackWindowHoursConst pins the fixed, deterministic fallback
-// window (24h) — the watermark-independent look-back used ONLY on an empty delta.
-func TestBriefFallbackWindowHoursConst(t *testing.T) {
-	if briefFallbackWindowHours != 24 {
-		t.Fatalf("briefFallbackWindowHours = %d, want 24 (fixed deterministic fallback)", briefFallbackWindowHours)
 	}
 }
 

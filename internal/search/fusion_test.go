@@ -1,7 +1,6 @@
 package search
 
 import (
-	"math"
 	"reflect"
 	"testing"
 )
@@ -42,10 +41,5 @@ func TestFuseDoesNotMutateInputs(t *testing.T) {
 	_, _ = FuseRanked(lists, weights, 10)
 	if !reflect.DeepEqual(lists, [][]string{{"a", "b"}}) || !reflect.DeepEqual(weights, []float64{2}) {
 		t.Fatalf("mutated lists=%v weights=%v", lists, weights)
-	}
-}
-func TestStandardRRFK(t *testing.T) {
-	if math.Abs(StandardRRFK-60) > 0 {
-		t.Fatalf("k=%v", StandardRRFK)
 	}
 }

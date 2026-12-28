@@ -139,7 +139,8 @@ writers therefore each serialized an O(N × vault) rebuild, thrashed the writer
 lock, and overran `busy_timeout` — surfacing as degraded `index_stale` warnings.
 The tiny upsert removes that whole-vault work from the write path (a large
 constant-factor win — ~59× at ~1k memories — not asymptotic. The per-write
-`DELETE FROM memories_fts WHERE id=?` is still a full FTS vtable scan).
+`DELETE FROM memories_fts WHERE id=?` is still a full FTS vtable scan, so an
+upsert runs it only for an id the index already holds; a delete always runs it).
 
 - **Cold-start / legacy gate.** `indexReadyForUpsert` probes on a **read**
   connection (holding no write lock) whether the index exists, carries this
@@ -206,6 +207,11 @@ transaction**:
 - **One transaction for the whole rebuild** (schema, DELETEs, `memories`+FTS,
   Mora’s graph compile + `graphstore.Write(tx, result)`, `writeVectors`) so a mid-rebuild failure rolls back to the prior
   committed index rather than leaving a half-empty one.
+
+The reconcile after a write and the refresh after a sync use the same transaction
+and the same listing under the lock. They only skip text and vector rows that
+already hold the wanted values (`policyRefresh`, see the data model page), so the
+rules in this section hold for them too.
 
 Interaction with the write path: a full rebuild can never drop a committed
 on-disk memory (it re-lists the vault from disk under the lock), and a write's

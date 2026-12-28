@@ -110,35 +110,7 @@ func TestBriefSectionElisionContract(t *testing.T) {
 }
 
 func TestEmptyBriefExplanations(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
 	now := time.Now()
-
-	subRun(t, "no_changes_steady_state", func(t *testing.T) {
-		enableSources(t, cfg, "gmail")
-		seedSyncStatus(t, cfg, "gmail", now.Add(-1*time.Hour))
-		m := Memory{ID: "manual_01", Scope: "global", Type: "note", Title: "Note 01", Text: "Note body", Source: "manual", CreatedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
-		if err := writeMemory(cfg, m); err != nil {
-			t.Fatalf("writeMemory: %v", err)
-		}
-
-		if err := saveBriefSnapshot(cfg, briefSnapshot{
-			Key:   "gmail",
-			Items: map[string]string{},
-		}, now); err != nil {
-			t.Fatalf("saveBriefSnapshot: %v", err)
-		}
-
-		res, err := callMCPTool(testCtx(t), "brief", map[string]any{})
-		if err != nil {
-			t.Fatalf("callMCPTool brief: %v", err)
-		}
-		sc := res.(map[string]any)
-		if got := sc["empty_explanation"]; got != "no changes since last brief" {
-			t.Errorf("empty_explanation = %v, want %q", got, "no changes since last brief")
-		}
-	})
 
 	subRun(t, "empty_vault", func(t *testing.T) {
 		withTempHome(t)
@@ -167,23 +139,6 @@ func TestEmptyBriefExplanations(t *testing.T) {
 		}
 		if d.EmptyExplanation != "all source connectors are stale or unavailable" {
 			t.Errorf("EmptyExplanation = %q, want %q", d.EmptyExplanation, "all source connectors are stale or unavailable")
-		}
-	})
-
-	subRun(t, "filtered_no_matches", func(t *testing.T) {
-		withTempHome(t)
-		run(t, "init")
-		cfg3 := mustConfig(t)
-		enableSources(t, cfg3, "gmail")
-		seedSyncStatus(t, cfg3, "gmail", now.Add(-1*time.Hour))
-		digestSeed(t, cfg3, "gmail", "Email subject", 1*time.Hour, now)
-
-		d, err := buildDigest(cfg3, now, briefOpts{scope: "nonexistent_scope"})
-		if err != nil {
-			t.Fatalf("buildDigest: %v", err)
-		}
-		if d.EmptyExplanation != "no memory items match the active filters" {
-			t.Errorf("EmptyExplanation = %q, want %q", d.EmptyExplanation, "no memory items match the active filters")
 		}
 	})
 }

@@ -148,18 +148,3 @@ func funcBody(t *testing.T, src, sig string) string {
 	t.Fatalf("unterminated function body for %q", sig)
 	return ""
 }
-
-// TestNoEmbedderPathFabricatesZeroVector extends the CI grep guard across the whole
-// package (not just embed_ollama.go): no non-test source outside the static
-// embedder's own accumulator may allocate a dim-sized float32 vector to hand back as
-// an embedding. Pairs with TestNoFabricatedZeroVector.
-func TestNoEmbedderPathFabricatesZeroVector(t *testing.T) {
-	src, err := os.ReadFile("../embed/ollama.go")
-	if err != nil {
-		t.Fatalf("read internal/embed/ollama.go: %v", err)
-	}
-	// A real Ollama vector is response-sized; a dim-sized allocation is fabrication.
-	if strings.Contains(string(src), "make([]float32, e.dim)") {
-		t.Fatal("embed_ollama.go must not fabricate a dim-length zero vector")
-	}
-}

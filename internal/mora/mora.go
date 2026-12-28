@@ -1121,6 +1121,7 @@ type rebuildPolicy int
 const (
 	policyEnforce rebuildPolicy = iota // default: block dangerous rebuilds
 	policyAllow                        // --force: commit even if guard would block
+	policyRefresh                      // policyEnforce, but leave rows that did not change in place
 )
 
 var errRebuildBlocked = errors.New("rebuild blocked")

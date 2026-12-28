@@ -167,12 +167,3 @@ func TestTeachCreateFailureRevokesWithoutRemovingExistingFile(t *testing.T) {
 		t.Fatalf("existing file changed: %q, %v", got, err)
 	}
 }
-
-func TestTeachCrashOrderExistingRegressions(t *testing.T) {
-	// AC-002.3: retain append, rebuild, concurrent CAS, undo, and scope safeguards.
-	t.Run("FailedAppend", TestTeachCorrectionFailedAppendRemovesOnlyItsReplacement)
-	t.Run("RebuildFailure", TestTeachCorrectionRebuildFailureRetainsCommittedTruth)
-	t.Run("ConcurrentCorrections", TestTeachConcurrentCorrectionsCompareCurrentBeforeCreating)
-	t.Run("ConcurrentUndo", TestTeachUndoCannotRestoreAncestorAfterConcurrentCorrection)
-	t.Run("UnsafeScope", TestTeachUnsafeScopeOverride)
-}
