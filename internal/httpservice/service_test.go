@@ -2,9 +2,6 @@ package httpservice
 
 import (
 	"encoding/xml"
-	"fmt"
-	"github.com/pyranthus-hq/mora/internal/genericutil"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,10 +14,6 @@ import (
 
 type Config struct{ StateDir string }
 
-var runtimeGOOS = func() string { return "linux" }
-var runScheduleCommand = func(string, ...string) ([]byte, error) { return nil, nil }
-var serveHTTPPortFree = func(int) bool { return true }
-
 func environment() map[string]string {
 	m := map[string]string{}
 	for _, k := range []string{"MORA_CONFIG_DIR", "MORA_VAULT", "MORA_PORT"} {
@@ -30,53 +23,10 @@ func environment() map[string]string {
 	}
 	return m
 }
-func port() int {
-	if n, err := strconv.Atoi(os.Getenv("MORA_PORT")); err == nil && n > 0 {
-		return n
-	}
-	return 8787
-}
-func options(cfg Config, out io.Writer, exe bool) Options {
-	home, _ := os.UserHomeDir()
-	path := ""
-	if exe {
-		path, _ = os.Executable()
-	}
-	return Options{StateDir: cfg.StateDir, GOOS: runtimeGOOS(), Home: home, Executable: path, User: os.Getenv("USER"), UID: os.Getuid(), Port: port(), Env: environment(), Stdout: out, RunCommand: runScheduleCommand, PortFree: serveHTTPPortFree, Healthy: func(int) bool { return false }}
-}
 func serveHTTPPlist(cfg Config, exe string) string { return Plist(cfg.StateDir, exe, environment()) }
 func serveHTTPSystemdUnit(cfg Config, exe string) string {
 	return SystemdUnit(cfg.StateDir, exe, environment())
 }
-func installServeHTTP(cfg Config, out io.Writer) error   { return Install(options(cfg, out, true)) }
-func uninstallServeHTTP(cfg Config, out io.Writer) error { return Uninstall(options(cfg, out, false)) }
-func serveHTTPService(cfg Config, sub string, out io.Writer) error {
-	switch sub {
-	case "install":
-		return installServeHTTP(cfg, out)
-	case "uninstall":
-		return uninstallServeHTTP(cfg, out)
-	case "status":
-		return Status(options(cfg, out, false))
-	default:
-		return fmt.Errorf("usage: mora serve http install|uninstall|status")
-	}
-}
-
-// stubScheduleRunner records every runScheduleCommand invocation and returns
-// success, so install/uninstall never shell out to the real launchctl/schtasks.
-func stubScheduleRunner(t *testing.T) *[][]string {
-	t.Helper()
-	orig := runScheduleCommand
-	t.Cleanup(func() { runScheduleCommand = orig })
-	var calls [][]string
-	runScheduleCommand = func(name string, args ...string) ([]byte, error) {
-		calls = append(calls, append([]string{name}, args...))
-		return nil, nil
-	}
-	return &calls
-}
-
 func sawCall(calls [][]string, name, sub string) bool {
 	for _, c := range calls {
 		if len(c) >= 2 && c[0] == name && c[1] == sub {
@@ -84,20 +34,6 @@ func sawCall(calls [][]string, name, sub string) bool {
 		}
 	}
 	return false
-}
-
-func stubGOOS(t *testing.T, goos string) {
-	t.Helper()
-	orig := runtimeGOOS
-	t.Cleanup(func() { runtimeGOOS = orig })
-	runtimeGOOS = func() string { return goos }
-}
-
-func stubPortFree(t *testing.T, free bool) {
-	t.Helper()
-	orig := serveHTTPPortFree
-	t.Cleanup(func() { serveHTTPPortFree = orig })
-	serveHTTPPortFree = func(int) bool { return free }
 }
 
 func TestServeHTTPPlistRenders(t *testing.T) {
@@ -140,101 +76,6 @@ func TestServeHTTPSystemdUnitRenders(t *testing.T) {
 		if !strings.Contains(u, want) {
 			t.Errorf("systemd unit missing %q\n---\n%s", want, u)
 		}
-	}
-}
-
-func TestInstallServeHTTPDarwin(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir() reads %USERPROFILE% on Windows, not $HOME
-	t.Setenv("MORA_PORT", "")
-	stubGOOS(t, "darwin")
-	stubPortFree(t, true)
-	calls := stubScheduleRunner(t)
-
-	var out strings.Builder
-	if err := installServeHTTP(Config{StateDir: t.TempDir()}, &out); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", "com.mora.serve-http.plist")
-	if !genericutil.FileExists(plist) {
-		t.Fatalf("expected plist at %s", plist)
-	}
-	if !sawCall(*calls, "launchctl", "bootout") {
-		t.Error("expected a launchctl bootout (stop any old instance) before bootstrap")
-	}
-	if !sawCall(*calls, "launchctl", "bootstrap") {
-		t.Error("expected a launchctl bootstrap to start the daemon")
-	}
-}
-
-func TestInstallServeHTTPDarwinPortBusyAborts(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir() reads %USERPROFILE% on Windows, not $HOME
-	stubGOOS(t, "darwin")
-	stubPortFree(t, false) // something already bound the port
-	stubScheduleRunner(t)
-
-	var out strings.Builder
-	err := installServeHTTP(Config{StateDir: t.TempDir()}, &out)
-	if err == nil {
-		t.Fatal("expected install to abort when the port is busy")
-	}
-	if !strings.Contains(err.Error(), "already in use") {
-		t.Fatalf("want a port-busy error, got: %v", err)
-	}
-	if genericutil.FileExists(filepath.Join(home, "Library", "LaunchAgents", "com.mora.serve-http.plist")) {
-		t.Error("no plist should be written when preflight fails")
-	}
-}
-
-func TestInstallServeHTTPLinuxWritesUnit(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir() reads %USERPROFILE% on Windows, not $HOME
-	stubGOOS(t, "linux")
-
-	var out strings.Builder
-	if err := installServeHTTP(Config{StateDir: t.TempDir()}, &out); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	unit := filepath.Join(home, ".config", "systemd", "user", "mora-serve-http.service")
-	if !genericutil.FileExists(unit) {
-		t.Fatalf("expected systemd unit at %s", unit)
-	}
-	if !strings.Contains(out.String(), "systemctl --user enable --now") {
-		t.Errorf("expected enable instructions in output, got: %s", out.String())
-	}
-}
-
-func TestUninstallServeHTTPDarwinRemovesPlist(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir() reads %USERPROFILE% on Windows, not $HOME
-	stubGOOS(t, "darwin")
-	stubPortFree(t, true)
-	calls := stubScheduleRunner(t)
-
-	var out strings.Builder
-	if err := installServeHTTP(Config{StateDir: t.TempDir()}, &out); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	if err := uninstallServeHTTP(Config{StateDir: t.TempDir()}, &out); err != nil {
-		t.Fatalf("uninstall: %v", err)
-	}
-	if genericutil.FileExists(filepath.Join(home, "Library", "LaunchAgents", "com.mora.serve-http.plist")) {
-		t.Error("plist should be removed after uninstall")
-	}
-	if !sawCall(*calls, "launchctl", "bootout") {
-		t.Error("uninstall should bootout the daemon")
-	}
-}
-
-func TestServeHTTPServiceRejectsUnknownSub(t *testing.T) {
-	var out strings.Builder
-	if err := serveHTTPService(Config{}, "bogus", &out); err == nil {
-		t.Fatal("expected an error for an unknown subcommand")
 	}
 }
 

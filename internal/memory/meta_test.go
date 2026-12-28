@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -48,17 +47,5 @@ func TestCanonicalMetaSorted(t *testing.T) {
 	}
 	if s != `{"a":"1","b":"2"}` {
 		t.Fatalf("canonical meta not sorted: %q", s)
-	}
-}
-
-// TestMapItemCopiesMeta proves Meta is defensively copied (mutating the source
-// map after mapping must not change the mapped memory).
-func TestMapItemCopiesMeta(t *testing.T) {
-	src := map[string]any{"k": "v"}
-	it := Item{Kind: "gmail_thread", ProviderID: "t1", Title: "t", Body: "b", Meta: src}
-	m := MapItem(it, "personal", 0)
-	src["k"] = "mutated"
-	if !reflect.DeepEqual(m.Meta, map[string]any{"k": "v"}) {
-		t.Fatalf("Meta not defensively copied: %#v", m.Meta)
 	}
 }

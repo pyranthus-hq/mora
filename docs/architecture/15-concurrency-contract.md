@@ -139,7 +139,8 @@ writers therefore each serialized an O(N × vault) rebuild, thrashed the writer
 lock, and overran `busy_timeout` — surfacing as degraded `index_stale` warnings.
 The tiny upsert removes that whole-vault work from the write path (a large
 constant-factor win — ~59× at ~1k memories — not asymptotic. The per-write
-`DELETE FROM memories_fts WHERE id=?` is still a full FTS vtable scan).
+`DELETE FROM memories_fts WHERE id=?` is still a full FTS vtable scan, so an
+upsert runs it only for an id the index already holds; a delete always runs it).
 
 - **Cold-start / legacy gate.** `indexReadyForUpsert` probes on a **read**
   connection (holding no write lock) whether the index exists, carries this

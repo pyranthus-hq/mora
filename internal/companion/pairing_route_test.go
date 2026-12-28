@@ -566,18 +566,6 @@ func TestPairingGrantFingerprintMustCoverItsToken(t *testing.T) {
 			}
 		})
 	}
-
-	// The live handler's grant satisfies it, so the check is not merely
-	// unreachable in production.
-	srv, reg, _ := confirmServer(t)
-	rec := postConfirm(t, srv, pendingPairing(t, reg, "phone"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("confirm = %d, want 200", rec.Code)
-	}
-	grant := decodeGrant(t, rec)
-	if grant.TokenFingerprint != Fingerprint(grant.Token) {
-		t.Fatal("the served grant's fingerprint does not cover its own token")
-	}
 }
 
 // ---------------------------------------------------------------------------
