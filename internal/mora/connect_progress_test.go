@@ -413,6 +413,129 @@ func TestConnectIMessagePreservesSourceDeadline(t *testing.T) {
 	}
 }
 
+// lateTimerContext expires when the test says so. Its Deadline stays far away, so
+// a copy of the deadline has not fired when the original has. Real timers allow
+// that order only sometimes.
+type lateTimerContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c lateTimerContext) Deadline() (time.Time, bool) { return time.Now().Add(time.Hour), true }
+func (c lateTimerContext) Done() <-chan struct{}       { return c.done }
+func (c lateTimerContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestConnectIMessageSourceDeadlineBeforeCopiedTimer(t *testing.T) {
+	withTempHome(t)
+	run(t, "init")
+	defer stubIMessageReadiness(t, true)()
+	cfg, err := loadConfigFor(testCtx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := lateTimerContext{Context: testCtx(t), done: make(chan struct{})}
+	orig := newIMessageFetcher
+	defer func() { newIMessageFetcher = orig }()
+	newIMessageFetcher = func(string, imessage.DenyList) (iMessageFetcher, error) {
+		f := imessage.NewSyntheticFetcher(1, 1)
+		f.AfterPage(1, func() { close(ctx.done) })
+		return f, nil
+	}
+	sink := newConnectProgressSink(nil, time.Now)
+	_, err = ingestIMessageDetailed(withConnectProgress(ctx, sink), cfg, Source{Name: "imessage", Type: "imessage"}, io.Discard)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want source deadline error, got %v", err)
+	}
+	_, chats, _ := sink.Counts()
+	if chats != 0 {
+		t.Fatalf("expired deadline must prevent page writes, got %d", chats)
+	}
+}
+
+func TestConnectIMessageStopDuringFetchSavedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// source returns the source context and the call that stops it.
+		source func(context.Context) (context.Context, func())
+		want   error
+		errors int
+	}{
+		{"source deadline before copied timer", func(parent context.Context) (context.Context, func()) {
+			ctx := lateTimerContext{Context: parent, done: make(chan struct{})}
+			return ctx, func() { close(ctx.done) }
+		}, context.DeadlineExceeded, 1},
+		{"user cancel", func(parent context.Context) (context.Context, func()) {
+			return context.WithCancel(parent)
+		}, context.Canceled, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempHome(t)
+			run(t, "init")
+			defer stubIMessageReadiness(t, true)()
+			cfg, err := loadConfigFor(testCtx(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := tc.source(testCtx(t))
+			orig := newIMessageFetcher
+			defer func() { newIMessageFetcher = orig }()
+			newIMessageFetcher = func(string, imessage.DenyList) (iMessageFetcher, error) {
+				f := imessage.NewSyntheticFetcher(1, 1)
+				// The read is still running when the source stops.
+				return connectTestFetcher{f, func(fetchCtx context.Context, _ memory.ItemKind, _ memory.FetchWindow, _ string) (memory.Page, error) {
+					stop()
+					<-fetchCtx.Done()
+					return memory.Page{}, fetchCtx.Err()
+				}}, nil
+			}
+			sink := newConnectProgressSink(nil, time.Now)
+			_, err = ingestIMessageDetailed(withConnectProgress(ctx, sink), cfg, Source{Name: "imessage", Type: "imessage"}, io.Discard)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("want %v, got %v", tc.want, err)
+			}
+			st, err := loadSyncStatus(imessageStatusPath(cfg, "imessage"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantText, wantCode := "", ""
+			if tc.errors > 0 {
+				wantText, wantCode = tc.want.Error()+" (read stopped: context canceled)", connectorErrorCode(tc.want)
+			}
+			if st.ErrorCount != tc.errors || st.LastError != wantText || string(st.ErrorCode) != wantCode {
+				t.Errorf("saved status: count=%d error=%q code=%q, want %d %q %q", st.ErrorCount, st.LastError, st.ErrorCode, tc.errors, wantText, wantCode)
+			}
+		})
+	}
+}
+
+// The copy of the deadline can also fire first, while the source context does
+// not report it yet. The read is then a deadline too, and is not retried.
+func TestConnectPageFetcherCopiedDeadlineFiresFirst(t *testing.T) {
+	ingest, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	fetcher := connectPageFetcher{ctx: context.Background(), iMessageFetcher: connectTestFetcher{
+		imessage.NewSyntheticFetcher(1, 1),
+		func(context.Context, memory.ItemKind, memory.FetchWindow, string) (memory.Page, error) {
+			return memory.Page{}, errors.New("interrupted")
+		},
+	}}
+	_, err := fetcher.FetchPageContext(ingest, imessage.KindIMessageChat, memory.FetchWindow{}, "")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("want a deadline that names the read error, got %v", err)
+	}
+	var retry interface{ Retryable() bool }
+	if !errors.As(err, &retry) || retry.Retryable() {
+		t.Fatalf("a source deadline must not be retried: %v", err)
+	}
+}
+
 func TestConnectProgressTickerWhileIdleAndStopsBeforeReceipt(t *testing.T) {
 	var out bytes.Buffer
 	sink := newConnectProgressSink(&out, time.Now)

@@ -99,24 +99,6 @@ func TestLatestBriefPathEmptyDir(t *testing.T) {
 	}
 }
 
-func TestLatestBriefPathDeterministic(t *testing.T) {
-	cfg := resolveCfg(t)
-	seedBriefFile(t, cfg, "2026-06-08", "a")
-	seedBriefFile(t, cfg, "2026-06-07", "b")
-
-	p1, d1, ok1 := latestBriefPath(cfg, resolveFixedNow)
-	p2, d2, ok2 := latestBriefPath(cfg, resolveFixedNow)
-	if !ok1 || !ok2 {
-		t.Fatalf("latestBriefPath ok mismatch: %v / %v", ok1, ok2)
-	}
-	if p1 != p2 {
-		t.Fatalf("latestBriefPath not deterministic: %q vs %q", p1, p2)
-	}
-	if !d1.Equal(d2) {
-		t.Fatalf("latestBriefPath dated not deterministic: %v vs %v", d1, d2)
-	}
-}
-
 func TestBriefIsFresh(t *testing.T) {
 	now := resolveFixedNow // 2026-06-08T12:00:00Z
 

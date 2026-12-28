@@ -14,7 +14,7 @@ func prepareDispositionFilter(cfg Config, f searchFilters) (searchFilters, error
 	if len(f.ExcludeDispositions) == 0 {
 		return f, nil
 	}
-	files, err := allMemoryFiles(cfg)
+	records, err := correctionRecords(cfg)
 	if err != nil {
 		return f, err
 	}
@@ -22,10 +22,9 @@ func prepareDispositionFilter(cfg Config, f searchFilters) (searchFilters, error
 	if err != nil {
 		return f, err
 	}
-	all := make([]Memory, 0, len(files))
-	for _, path := range files {
-		m, err := parseVaultMemory(cfg, path)
-		if err != nil || m.DeletedAt != "" || !governance.memoryVisible(m.ID) {
+	all := make([]Memory, 0, len(records))
+	for _, m := range records {
+		if !governance.memoryVisible(m.ID) {
 			continue
 		}
 		all = append(all, m)

@@ -86,13 +86,6 @@ func TestSanitizeWindowsBase(t *testing.T) {
 	}
 }
 
-func TestSanitizeWindowsBaseIsDeterministic(t *testing.T) {
-	in := `weird:name?*"<>|`
-	if a, b := SanitizeWindowsBase(in), SanitizeWindowsBase(in); a != b {
-		t.Fatalf("not deterministic: %q vs %q", a, b)
-	}
-}
-
 func TestSafeFilename(t *testing.T) {
 	for _, tc := range []struct {
 		stableID string

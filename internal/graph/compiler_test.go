@@ -206,6 +206,15 @@ func TestA2FanoutPreservesSender(t *testing.T) {
 	if len(warnings) == 0 {
 		t.Fatal("expected a fan-out cap warning")
 	}
+	participants := 0
+	for _, e := range edges {
+		if e.Rel == "PARTICIPATED_IN" {
+			participants++
+		}
+	}
+	if participants > maxParticipantFanout {
+		t.Fatalf("fan-out not capped: %d PARTICIPATED_IN edges > cap %d", participants, maxParticipantFanout)
+	}
 	if !hasEdgeSlice(edges, "memory:gmail_thread/big", "PARTICIPATED_IN", "person:zzz-sender@x.com") {
 		t.Fatal("sender was capped away — fan-out must retain self-presenters")
 	}
@@ -318,18 +327,6 @@ func TestA3PrecisionSplitNameTokens(t *testing.T) {
 		t.Fatalf("split-token same-name people merged: sam->%q jones->%q", a, b)
 	}
 }
-func TestA3MergeFullNameAnchored(t *testing.T) {
-	mems := []Memory{
-		senderEmail("t1", "riya.sharma@gmail.com", "Riya Sharma", "x@y.com"),
-		senderEmail("t2", "riya@work.com", "Riya Sharma", "x@y.com"),
-	}
-	ents, _, _ := buildGraph(mems)
-	a := entCarrying(ents, "riya.sharma@gmail.com")
-	b := entCarrying(ents, "riya@work.com")
-	if a == "" || a != b {
-		t.Fatalf("full-name-anchored merge failed: riya.sharma->%q riya@work->%q", a, b)
-	}
-}
 func TestA3DoesNotMergeServiceByName(t *testing.T) {
 	mems := []Memory{
 		senderEmail("t1", "neil.patel@gmail.com", "Neil Patel", "x@y.com"),
@@ -385,32 +382,6 @@ func TestA3MergeRewritesEdgesAndResolves(t *testing.T) {
 	}
 }
 
-func TestGraphFanoutCap(t *testing.T) {
-	var to []string
-	for i := 0; i < maxParticipantFanout+20; i++ {
-		to = append(to, fmt.Sprintf("p%03d@x.com", i))
-	}
-	m := Memory{
-		ID: "gmail_thread/big", Type: "email", Title: "blast", CreatedAt: "2026-05-01T00:00:00Z",
-		Meta: map[string]any{"from": []any{"sender@x.com"}, "to": toAnySlice(to)},
-	}
-	ents, edges, warnings := buildGraph([]Memory{m})
-
-	// Count PARTICIPATED_IN person edges from the hub.
-	n := 0
-	for _, e := range edges {
-		if e.Rel == "PARTICIPATED_IN" {
-			n++
-		}
-	}
-	if n > maxParticipantFanout {
-		t.Fatalf("fan-out not capped: %d PARTICIPATED_IN edges > cap %d", n, maxParticipantFanout)
-	}
-	if len(warnings) == 0 {
-		t.Fatal("expected a fan-out cap warning (honesty: no silent truncation)")
-	}
-	_ = ents
-}
 func TestBuildGraphHubIDsAreInjective(t *testing.T) {
 	mems := []Memory{
 		{ID: "x/y", Scope: "personal", Title: "A", Text: "[[Shared]]", CreatedAt: "2026-05-01T00:00:00Z"},

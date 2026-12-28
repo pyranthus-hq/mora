@@ -148,8 +148,8 @@ const governanceAcquireTimeout = 2 * time.Second
 // across processes, exactly as acquireSourcesLock does for sources.json: an
 // unlocked load→append→save races (the last save clobbers the other writer's
 // entry, and a dropped forget suppression silently resurrects forgotten content).
-// It reuses the crash-safe lease primitives (publishLockFile / reapStaleLockTTL /
-// loopLockReleaser), the sources lease's TTL + jittered backoff, and its own
+// It reuses the crash-safe lease primitives of internal/leasefile (Publish / Reap /
+// Releaser), the sources lease's TTL + jittered backoff, and its own
 // governanceAcquireTimeout wall-clock acquire budget — the same
 // single-host, single-user model (a manual `mora forget` racing another forget,
 // or the forward-declared scheduled prune #53). It returns a real error, never a

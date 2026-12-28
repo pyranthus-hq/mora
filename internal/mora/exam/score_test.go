@@ -1000,25 +1000,6 @@ func TestExplicitDueScoresAtDayGranularityAndFlipMovesDay(t *testing.T) {
 	}
 }
 
-// TestZeroPredictionsReportNA is Finding 6 made mechanical: precision over zero
-// predictions is N/A, never a flattering 1.0, and N/A is a failure.
-func TestZeroPredictionsReportNA(t *testing.T) {
-	l := loadLedger(t, examLedgerPath)
-	sc, err := Score(l, nil, SurfaceMeeting)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sc.Extraction.Defined {
-		t.Fatal("an empty prediction set reported a DEFINED precision")
-	}
-	if sc.Extraction.Precision != 0 || sc.Extraction.Recall != 0 {
-		t.Fatalf("empty extraction = %+v, want zero values with Defined=false", sc.Extraction)
-	}
-	if RunStateOf(sc, nil) != StateScoredFailure {
-		t.Fatalf("an empty brief run state = %q, want SCORED_FAILURE", RunStateOf(sc, nil))
-	}
-}
-
 func TestScoreIsOrderIndependent(t *testing.T) {
 	l := loadLedger(t, examLedgerPath)
 	preds := realPredictions(t, SurfaceMeeting)

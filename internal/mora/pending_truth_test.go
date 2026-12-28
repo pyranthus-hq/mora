@@ -145,6 +145,46 @@ func TestRewriteDuringRebuildKeepsMarker(t *testing.T) {
 	}
 }
 
+// A long-lived server wrote the note and its search row, then another process
+// edited or removed the file before a rebuild saw the first bytes. No rebuild can
+// ever parse the marker's hash again, and the server stays alive.
+func TestEditedNoteRetiresALiveWritersMarker(t *testing.T) {
+	for name, change := range map[string]func(path string) error{
+		"edited": func(path string) error {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, bytes.Replace(raw, []byte("firstbody"), []byte("secondbody"), 1), 0o644)
+		},
+		"removed": os.Remove,
+	} {
+		subRun(t, name, func(t *testing.T) {
+			cfg := gate2Vault(t)
+			ctx := testCtx(t)
+			m, op, err := createMemory(ctx, cfg, coreBIdxmem("", "global", "insight", "Invented", "firstbody"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := indexUpsert(ctx, cfg, m); err != nil {
+				t.Fatal(err)
+			}
+			if err := markFTSCommitted(cfg, op); err != nil {
+				t.Fatal(err)
+			}
+			if err := change(m.Path); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rebuildIndex(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if hasOp(t, cfg, op.OpID) {
+				t.Fatal("no rebuild can retire this marker while its writer lives")
+			}
+		})
+	}
+}
+
 func TestOrphanWriteMarkerRetires(t *testing.T) {
 	cfg := gate2Vault(t)
 	ctx := testCtx(t)

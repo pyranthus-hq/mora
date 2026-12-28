@@ -581,16 +581,15 @@ func meetingBriefMemories(cfg Config) ([]Memory, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range files {
-		m, perr := parseVaultMemory(cfg, path)
+	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr != nil || m.DeletedAt != "" {
-			continue
+			return
 		}
 		if !governance.memoryVisible(m.ID) || memory.IsTentative(m) {
-			continue
+			return
 		}
 		mems = append(mems, m)
-	}
+	})
 	return mems, nil
 }
 

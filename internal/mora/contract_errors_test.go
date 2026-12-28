@@ -18,16 +18,16 @@ import (
 )
 
 // contract_errors_test.go pins CON-07: a malformed connector response must be
-// distinguishable from unavailable, unauthorized, stale, and empty. The literal
-// statement of that requirement is the pairwise-distinctness assertion in
-// TestContractConnectorErrorClasses.
+// distinguishable from unavailable, unauthorized, stale, and empty.
+// TestContractConnectorErrorClasses pins each code to its own error_class.
+// TestErrorCodeRegistryMatchesSource (error_registry_test.go) fails when two
+// codes claim the same error_class.
 
 // TestContractConnectorErrorClasses is CON-07. Each of the five discriminations
-// resolves to its own registered code, and no two of them collide.
+// resolves to its own registered code and error_class.
 //
-// MUTATION: point any two rows below at the same code, or make
-// connectorCodeForCause return one code for two different causes. The pairwise
-// check must fail and name the pair.
+// MUTATION: make connectorCodeForCause return one code for two different
+// causes. The row whose code is wrong must fail.
 func TestContractConnectorErrorClasses(t *testing.T) {
 	withTempHome(t)
 	registry := loadErrorCodeRegistry(t)
@@ -98,8 +98,8 @@ func TestContractConnectorErrorClasses(t *testing.T) {
 			discrimination: connectorClassEmpty,
 			// No live producer in this phase by design: emitting `empty` on a
 			// per-source receipt is Phase 2 (ISO-02) work. The code is defined and
-			// registered here so Phase 2 has something to emit, and so the
-			// pairwise check below already covers it.
+			// registered here so Phase 2 has something to emit, and so
+			// TestErrorCodeRegistryMatchesSource already covers it.
 			produce:  nil,
 			wantCode: errCodeConnectorEmpty,
 		},
@@ -133,28 +133,6 @@ func TestContractConnectorErrorClasses(t *testing.T) {
 				t.Fatalf("connectorErrorCodeFor = %q, want %q", got, tc.wantCode)
 			}
 		})
-	}
-
-	// CON-07, stated literally: the five discriminations are pairwise distinct,
-	// as codes and as error_class values.
-	five := []struct{ class, code string }{
-		{connectorClassMalformed, errCodeConnectorMalformed},
-		{connectorClassUnavailable, errCodeConnectorUnavailable},
-		{connectorClassUnauthorized, errCodeConnectorUnauthorized},
-		{connectorClassStale, errCodeConnectorStale},
-		{connectorClassEmpty, errCodeConnectorEmpty},
-	}
-	for i := range five {
-		for j := i + 1; j < len(five); j++ {
-			if five[i].code == five[j].code {
-				t.Errorf("CON-07 violated: %s and %s share the code %q",
-					five[i].class, five[j].class, five[i].code)
-			}
-			if five[i].class == five[j].class {
-				t.Errorf("CON-07 violated: codes %q and %q share the error_class %q",
-					five[i].code, five[j].code, five[i].class)
-			}
-		}
 	}
 }
 
@@ -410,11 +388,6 @@ func TestContractStampedFailureCarriesErrorCode(t *testing.T) {
 	h := sourceHealthFor(cfg, source, "gmail", time.Now())
 	if h.ErrorCode != errCodeConnectorUnavailable {
 		t.Fatalf("sourceHealth.ErrorCode = %q, want %q", h.ErrorCode, errCodeConnectorUnavailable)
-	}
-	if h.State != healthNever {
-		// No prior success was ever recorded in this test, so the state is
-		// `never` — the code is what tells a machine WHY, which is the point.
-		t.Logf("state = %q (no prior success recorded)", h.State)
 	}
 }
 

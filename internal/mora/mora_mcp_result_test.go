@@ -104,6 +104,9 @@ func TestMCPInitializeServesInstructions(t *testing.T) {
 	withTempHome(t)
 	run(t, "init")
 	res := mcpResult(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	if res["protocolVersion"] != "2024-11-05" {
+		t.Fatalf("protocolVersion = %v, want 2024-11-05", res["protocolVersion"])
+	}
 	instr, _ := res["instructions"].(string)
 	if strings.TrimSpace(instr) == "" {
 		t.Fatalf("initialize must return a non-empty instructions field, got: %v", res)
