@@ -71,6 +71,7 @@ A write marker stores `content_sha256`, the hash of the exact bytes it publishes
 | `write` | parsed hash equals marker hash | clear | The exact state was indexed. |
 | `write` | listed but not parsed | keep | Never "fresh but missing". |
 | `write` | file on disk now equals marker hash | keep | It landed after parsing. |
+| `write` | search row committed (`.fts.json`) | clear | That form is written only after the file was published, so other bytes, or no file, are a later edit or removal. |
 | `write` | owner process dead | clear | The write never landed or was replaced. |
 | `write` | anything else | keep | The owner may still publish. |
 | `delete` | no hash (older binary) | clear if gone or parsed | The rule before hashes. |
