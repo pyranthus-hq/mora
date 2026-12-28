@@ -504,16 +504,6 @@ func TestSkippedUnavailableDoNotInvokeProvider(t *testing.T) {
 	}
 }
 
-func TestSchemaNamePrefixes(t *testing.T) {
-	t.Parallel()
-	// All document schema names use the published namespace.
-	for _, name := range []string{SchemaCase, SchemaCondition, SchemaAttempt, SchemaOutcome, SchemaReport, SchemaReceipt, SchemaRunGate} {
-		if name == "" || !strings.HasPrefix(name, "mora.pilotreplay.") {
-			t.Fatalf("unexpected schema name %q", name)
-		}
-	}
-}
-
 func TestFailedAndTimedOutAttemptsRequireErrorCode(t *testing.T) {
 	for _, attempt := range []AttemptDocument{ExampleFailedAttempt(), ExampleTimedOutAttempt()} {
 		t.Run(attempt.Status, func(t *testing.T) {

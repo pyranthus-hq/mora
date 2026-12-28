@@ -35,10 +35,6 @@ func senderEmail(id, from, name string, to ...string) Memory {
 // address echoes a DIFFERENT single token (sam@ / jones@ for "Sam Jones") do not
 // merge — there is no full-name anchor. (codex-found case.)
 
-// TestA3MergeFullNameAnchored proves a cluster whose address spells the FULL name
-// anchors the merge: riya.sharma@gmail (full) pulls in riya@acmeconsulting (first-name
-// echo, same display name).
-
 // entCarrying returns the id of the person entity whose aliases include addr.
 
 // TestA3DoesNotMergeServiceByName proves RULE 2 only unions PERSON identities, so a

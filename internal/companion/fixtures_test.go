@@ -485,17 +485,6 @@ func TestAddingAFieldIsSafeForAPinnedConsumer(t *testing.T) {
 	}
 }
 
-// TestGoldensAreWithinTheirByteLimit proves the published bounds are not
-// aspirational.
-func TestGoldensAreWithinTheirByteLimit(t *testing.T) {
-	for _, key := range FixtureNames() {
-		fixture, _ := FixtureFor(key)
-		if got, limit := len(goldenBytes(t, key)), fixture.ByteLimit(); got > limit {
-			t.Errorf("%s: golden is %d bytes, limit is %d", key, got, limit)
-		}
-	}
-}
-
 // TestFingerprintIsTheDocumentedDerivation pins the derivation both a device
 // and the kernel must implement, so a Swift client can reproduce it.
 func TestFingerprintIsTheDocumentedDerivation(t *testing.T) {

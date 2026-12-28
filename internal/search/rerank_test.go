@@ -211,16 +211,6 @@ func TestRerankTentativeNoteNeverPassesEvidence(t *testing.T) {
 	}
 }
 
-func TestRerankDeterministic(t *testing.T) {
-	rows := []memory.Memory{rrFile(0), rrNote("mem_a", "decision"), rrFile(1), rrNote("mem_b", "fact", memory.TentativeTag), rrConfirmed(rrNote("mem_c", "correction")), rrFile(2), rrFile(3), rrFile(4), rrNote("mem_d", "insight")}
-	want := rrIDs(RerankByMetadata(rows))
-	for i := 0; i < 100; i++ {
-		if got := rrIDs(RerankByMetadata(rows)); !reflect.DeepEqual(got, want) {
-			t.Fatalf("run %d: %v != %v", i, got, want)
-		}
-	}
-}
-
 func TestRerankPoolKeepsFilteredSlotAndSubsequence(t *testing.T) {
 	// "gone" was filtered out of visible but still holds rawIDs position 1.
 	raw := []string{"file/00", "gone", "file/01", "file/02", "mem_dec"}

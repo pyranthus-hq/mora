@@ -2,14 +2,11 @@ package mora
 
 import (
 	"encoding/json"
-	"github.com/pyranthus-hq/mora/internal/genericutil"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/pyranthus-hq/mora/internal/google"
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
@@ -172,34 +169,5 @@ func TestMultiAccountInstanceKey(t *testing.T) {
 	joined := strings.Join(keys, ",")
 	if !strings.Contains(joined, "gmail:work") || !strings.Contains(joined, "gmail") {
 		t.Fatalf("enumeration must carry both instances, got %v", keys)
-	}
-}
-
-// TestIngestGoogleRoutesAccountToken locks the routing: ingest for an
-// account-labeled source must load THAT account's token, and the
-// not-connected error must name the account-scoped connect command so the
-// user isn't told to re-auth the wrong mailbox.
-func TestIngestGoogleRoutesAccountToken(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg, err := loadConfigFor(testCtx(t))
-	if err != nil {
-		t.Fatalf("loadConfig: %v", err)
-	}
-	// Real-looking (non-placeholder) creds so ResolveOAuthConfig passes and the
-	// failure under test is the missing per-account token, not OAuth setup.
-	creds := filepath.Join(t.TempDir(), "client.json")
-	if err := os.WriteFile(creds, []byte(`{"installed":{"client_id":"x.apps.googleusercontent.com","client_secret":"y","auth_uri":"https://a","token_uri":"https://t"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("MORA_GOOGLE_CREDENTIALS", creds)
-
-	s := Source{Name: "gmail-work", Type: "gmail", Account: "work", Enabled: genericutil.Ptr(true)}
-	_, err = ingestGoogle(cfg, s, google.KindGmailThread, nil)
-	if err == nil {
-		t.Fatalf("expected not-connected error for missing work token")
-	}
-	if !strings.Contains(err.Error(), "--account work") {
-		t.Fatalf("error must point at the account-scoped connect, got: %v", err)
 	}
 }

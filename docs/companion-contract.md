@@ -111,7 +111,7 @@ Bounds are enforced **in both directions**: `Unmarshal` refuses an oversize body
 it, and `Marshal` refuses to emit one. A decode-only check would leave a producer free to emit an
 operation envelope past 4 KiB, and the peer that rejected it would be the only one to find out —
 `TestMarshalEnforcesTheByteLimit` builds an envelope that is valid field by field and still too
-large. `TestGoldensAreWithinTheirByteLimit` proves the published bounds are not aspirational.
+large. `TestGoldensDecodeStrictAndValidate` proves the published bounds are not aspirational.
 
 ## 7. The schemas
 
