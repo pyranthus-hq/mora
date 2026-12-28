@@ -1,0 +1,30 @@
+name: CI on base change
+
+# Changing a PR's base branch is an `edited` event, like a title or body edit.
+# ci.yml does not listen to `edited`, so that a title or body edit neither runs
+# nor cancels the full suite. This workflow runs the full suite only when the
+# base changed. For a title or body edit its one job is skipped, and because it
+# is a separate workflow, that skip does not replace CI's results on the PR.
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer base change supersedes an older one. A title or body edit gets a
+  # group of its own, so it never cancels a full run.
+  group: ci-base-change-${{ github.event.changes.base && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+# The called run's jobs are named `full / <job>`, not `<job>`. ci.yml gives the
+# called run its own concurrency group, so it does not cancel the PR's normal
+# run: a cancelled `<job>` check would stay red next to a green `full / <job>`.
+# main has no required checks today, so the different names block nothing. If
+# a check becomes required, require it under both names or rename it here.
+
+jobs:
+  full:
+    if: ${{ github.event.changes.base }}
+    uses: ./.github/workflows/ci.yml

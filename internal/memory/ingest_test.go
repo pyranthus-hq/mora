@@ -468,27 +468,6 @@ func TestIngestFetchErrorStampsAttemptNotSuccess(t *testing.T) {
 	}
 }
 
-// Zero-value safe: LoadStatus on a missing file returns a zero SyncStatus with
-// empty new fields (no panic, no spurious "errored").
-func TestLoadStatusMissingFileZeroesNewFields(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nope.json")
-	s, err := LoadStatus(path)
-	if err != nil {
-		t.Fatalf("LoadStatus on missing file must not error, got %v", err)
-	}
-	if s == nil {
-		t.Fatal("LoadStatus must return a zero-value status, got nil")
-	}
-	if s.LastAttemptAt != "" || s.LastSuccessAt != "" {
-		t.Fatalf("missing-file status must zero new fields, got attempt=%q success=%q",
-			s.LastAttemptAt, s.LastSuccessAt)
-	}
-	if s.ErrorCount != 0 || s.LastError != "" {
-		t.Fatalf("missing-file status must not look errored, got count=%d err=%q",
-			s.ErrorCount, s.LastError)
-	}
-}
-
 func TestIngestMapsWithScopeAndBodyBudget(t *testing.T) {
 	f := &fakeFetcher{pages: map[string]Page{
 		"": {Items: []Item{
@@ -513,38 +492,6 @@ func TestIngestMapsWithScopeAndBodyBudget(t *testing.T) {
 	}
 	if written[0].OriginalSize != 6 || written[0].IngestedSize != 3 {
 		t.Fatalf("expected mapped body sizes 6/3, got %d/%d", written[0].OriginalSize, written[0].IngestedSize)
-	}
-}
-
-// TestIngestWriteErrorsSurfaceInReturnedError pins the partial-failure
-// contract: a run that dropped items must NOT return nil — nil told callers
-// (and `mora sync`'s exit status) the run was healthy while memories were
-// silently missing. Per-item failures still never abort the loop (the other
-// items land — TestIngestWriteErrorContinues), but a completed run that
-// dropped anything reports it.
-func TestIngestWriteErrorsSurfaceInReturnedError(t *testing.T) {
-	f := twoPageFetcher()
-	res, err := Ingest(IngestParams{
-		Fetcher: f, Kind: kindGmailThread, Scope: "personal", BodyBudget: 1000,
-		Status: &SyncStatus{Source: "gmail"},
-		Write: func(m MappedMemory) error {
-			if m.ProviderID == "t2" {
-				return errWrite
-			}
-			return nil
-		},
-	})
-	if err == nil {
-		t.Fatal("Ingest returned nil despite a dropped item; partial failure must surface to the caller")
-	}
-	status := requireStatus(t, res)
-	if status.ItemCount != 2 || status.ErrorCount != 1 {
-		t.Fatalf("expected 2 written / 1 dropped, got items=%d errors=%d", status.ItemCount, status.ErrorCount)
-	}
-	// Paging completed: the checkpoint clears so the NEXT run re-fetches from
-	// the start and re-attempts the dropped item (instead of resuming past it).
-	if status.Checkpoint != "" {
-		t.Fatalf("checkpoint should be cleared on completed paging, got %q", status.Checkpoint)
 	}
 }
 

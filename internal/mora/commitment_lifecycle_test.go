@@ -125,7 +125,7 @@ func TestIMessageSameThreadCommitmentUsesStableMessageEvidence(t *testing.T) {
 	m := imessageLifecycleMemory(t, []string{
 		"2026-08-05T10:00:00Z", "2026-08-05T10:05:00Z", "2026-08-05T10:06:00Z",
 	})
-	evidence := commitmentEvidenceFromMemories([]Memory{m}, Config{})
+	evidence := commitmentEvidenceFromMemories([]Memory{m}, nil)
 	if len(evidence) != 3 || evidence[0].MessageRef != m.ID+"#ask" ||
 		evidence[0].OccurredAt != "2026-08-05T10:00:00Z" || evidence[0].Party != commitmentPartyCounterparty ||
 		evidence[1].MessageRef != m.ID+"#delivery" || evidence[1].BlockRef != "body" ||
@@ -196,7 +196,7 @@ func TestIMessageMalformedMessageEvidenceFailsClosed(t *testing.T) {
 			if got := classifyCommitments(m, Config{}); len(got) != 0 {
 				t.Fatalf("malformed metadata opened commitments: %+v", got)
 			}
-			if got := commitmentEvidenceFromMemories([]Memory{m}, Config{}); len(got) != 0 {
+			if got := commitmentEvidenceFromMemories([]Memory{m}, nil); len(got) != 0 {
 				t.Fatalf("malformed metadata produced lifecycle evidence: %+v", got)
 			}
 		})
@@ -207,7 +207,7 @@ func TestIMessageMalformedMessageEvidenceFailsClosed(t *testing.T) {
 		if got := classifyCommitments(m, Config{}); len(got) != 0 {
 			t.Fatalf("missing message evidence opened commitments: %+v", got)
 		}
-		if got := commitmentEvidenceFromMemories([]Memory{m}, Config{}); len(got) != 0 {
+		if got := commitmentEvidenceFromMemories([]Memory{m}, nil); len(got) != 0 {
 			t.Fatalf("missing message evidence produced lifecycle evidence: %+v", got)
 		}
 	})
@@ -218,7 +218,7 @@ func TestIMessageMalformedMessageEvidenceFailsClosed(t *testing.T) {
 		if got := classifyCommitments(m, Config{}); len(got) != 0 {
 			t.Fatalf("incomplete rendered-message coverage opened commitments: %+v", got)
 		}
-		if got := commitmentEvidenceFromMemories([]Memory{m}, Config{}); len(got) != 0 {
+		if got := commitmentEvidenceFromMemories([]Memory{m}, nil); len(got) != 0 {
 			t.Fatalf("incomplete rendered-message coverage produced lifecycle evidence: %+v", got)
 		}
 	})
@@ -260,7 +260,7 @@ func TestIMessagePartialMessageEvidenceFailsClosed(t *testing.T) {
 	if got := classifyCommitments(m, Config{}); len(got) != 0 {
 		t.Fatalf("partial evidence opened only the wrong remaining commitment: %+v", got)
 	}
-	if got := commitmentEvidenceFromMemories([]Memory{m}, Config{}); len(got) != 0 {
+	if got := commitmentEvidenceFromMemories([]Memory{m}, nil); len(got) != 0 {
 		t.Fatalf("partial evidence produced a vague closure route: %+v", got)
 	}
 }
@@ -272,7 +272,7 @@ func TestIMessageOutOfOrderMessageTimesFailClosed(t *testing.T) {
 	if got := classifyCommitments(m, Config{}); len(got) != 0 {
 		t.Fatalf("backward message time opened commitments: %+v", got)
 	}
-	if got := commitmentEvidenceFromMemories([]Memory{m}, Config{}); len(got) != 0 {
+	if got := commitmentEvidenceFromMemories([]Memory{m}, nil); len(got) != 0 {
 		t.Fatalf("backward message time produced lifecycle evidence: %+v", got)
 	}
 }
@@ -281,7 +281,7 @@ func TestIMessageEqualSecondMessagesRemainValidButTiesDoNotClose(t *testing.T) {
 	m := imessageLifecycleMemory(t, []string{
 		"2026-08-05T10:00:00Z", "2026-08-05T10:00:00Z", "2026-08-05T10:06:00Z",
 	})
-	evidence := commitmentEvidenceFromMemories([]Memory{m}, Config{})
+	evidence := commitmentEvidenceFromMemories([]Memory{m}, nil)
 	if len(evidence) != 3 {
 		t.Fatalf("equal-second metadata was rejected: %+v", evidence)
 	}

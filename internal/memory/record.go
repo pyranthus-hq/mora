@@ -23,7 +23,11 @@ type Memory struct {
 	// VaultDir is the root of the vault Path was read from. Provenance needs it
 	// to tell the vault's own folders from same-named folders above it or inside
 	// a scope. It is set when a record is read, and never stored or shown.
-	VaultDir    string  `json:"-"`
+	VaultDir string `json:"-"`
+	// MetaCorrupt says that the file had a meta line that does not decode. The
+	// record has no Meta then. It is set when a record is read, and never
+	// stored or shown.
+	MetaCorrupt bool    `json:"-"`
 	Text        string  `json:"text,omitempty"`
 	Score       float64 `json:"score,omitempty"`
 	Provider    string  `json:"provider,omitempty"`

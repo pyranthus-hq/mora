@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	openloopspkg "github.com/pyranthus-hq/mora/internal/openloops"
+	"github.com/pyranthus-hq/mora/internal/previewfilter"
 	"os"
 	"strings"
 )
@@ -75,20 +76,30 @@ func evidenceLoopsByPerson(ctx context.Context, cfg Config) (map[string][]OpenLo
 		return nil, err
 	}
 	out := map[string][]OpenLoop{}
+	if len(snapshot.Commitments) == 0 {
+		return out, nil
+	}
+	db, err := ensureIndexDB(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	// One read of the entities table serves every commitment.
+	people, err := previewfilter.LoadResolver(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	for _, commitment := range snapshot.Commitments {
 		if commitment.DuplicateOf != "" {
 			continue
 		}
-		pid, _, ok, ambiguous, err := resolveEntityID(ctx, cfg, commitment.Counterparty.Value)
-		if err != nil {
-			return nil, err
-		}
+		who := people.Resolve(commitment.Counterparty.Value)
 		// Precision first: an absent or ambiguous graph identity cannot safely be
 		// attached to a person's open-loop block.
-		if !ok || len(ambiguous) != 0 {
+		if !who.OK || len(who.Ambiguous) != 0 {
 			continue
 		}
-		out[pid] = append(out[pid], OpenLoop{
+		out[who.Canonical] = append(out[who.Canonical], OpenLoop{
 			Task:         commitment.Summary,
 			Direction:    commitment.Direction,
 			Lifecycle:    commitment.State,

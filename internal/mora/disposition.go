@@ -52,7 +52,7 @@ const maxExplicitCorrections = 2
 const explicitCorrectionExcerptRunes = 180
 
 func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter searchFilters, includeLinks bool) ([]Memory, error) {
-	files, err := allMemoryFiles(cfg)
+	records, err := correctionRecords(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -60,10 +60,9 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 	if err != nil {
 		return nil, err
 	}
-	all := make([]Memory, 0, len(files))
-	for _, path := range files {
-		m, err := parseVaultMemory(cfg, path)
-		if err != nil || m.DeletedAt != "" || !g.memoryVisible(m.ID) {
+	all := make([]Memory, 0, len(records))
+	for _, m := range records {
+		if !g.memoryVisible(m.ID) {
 			continue
 		}
 		all = append(all, decorateDecision(m, now))
@@ -71,7 +70,7 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 	all = suppressPendingDeletes(cfg, all)
 	// Retrieval prepares disposition exclusions before ranking. Reconstruct that
 	// boundary from this same vault snapshot so linked corrections cannot bypass
-	// it without a second full-vault read.
+	// it without a second vault pass.
 	if len(filter.ExcludeDispositions) > 0 && len(filter.ExcludedMemoryIDs) == 0 {
 		wanted := make(map[string]bool, len(filter.ExcludeDispositions))
 		for _, value := range filter.ExcludeDispositions {

@@ -3,6 +3,7 @@ package mora
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -167,7 +168,7 @@ type connectPageFetcher struct {
 
 func (f connectPageFetcher) FetchPageContext(ctx context.Context, kind memory.ItemKind, window memory.FetchWindow, cursor string) (memory.Page, error) {
 	if err := f.ctx.Err(); err != nil {
-		return memory.Page{}, err
+		return f.stopped(ctx, memory.Page{}, err)
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(f.ctx, cancel)
@@ -176,7 +177,41 @@ func (f connectPageFetcher) FetchPageContext(ctx context.Context, kind memory.It
 	if fetcher, ok := f.iMessageFetcher.(interface {
 		FetchPageContext(context.Context, memory.ItemKind, memory.FetchWindow, string) (memory.Page, error)
 	}); ok {
-		return fetcher.FetchPageContext(fetchCtx, kind, window, cursor)
+		page, err := fetcher.FetchPageContext(fetchCtx, kind, window, cursor)
+		return f.stopped(ctx, page, err)
 	}
-	return f.FetchPage(kind, window, cursor)
+	page, err := f.FetchPage(kind, window, cursor)
+	return f.stopped(ctx, page, err)
 }
+
+// stopped names the reason when a stop ends a read. The driver can report a
+// stopped query as an interrupt, so the contexts decide, not the error's shape.
+//
+// The ingest context holds a copy of the source deadline with its own timer, and
+// either timer can fire first. A page that arrives after the source deadline is
+// rejected. A page that arrives after a user's cancel is still written.
+func (f connectPageFetcher) stopped(ingest context.Context, page memory.Page, err error) (memory.Page, error) {
+	switch {
+	case errors.Is(f.ctx.Err(), context.DeadlineExceeded),
+		err != nil && errors.Is(ingest.Err(), context.DeadlineExceeded):
+		return memory.Page{}, sourceDeadlineError{cause: err}
+	case err != nil && errors.Is(f.ctx.Err(), context.Canceled) && !errors.Is(err, context.Canceled):
+		return memory.Page{}, fmt.Errorf("%w (read stopped: %v)", context.Canceled, err)
+	}
+	return page, err
+}
+
+// sourceDeadlineError is a deadline that keeps the text of the read it stopped.
+// It is not retryable: context.DeadlineExceeded alone reads as temporary, and no
+// retry can succeed once the source deadline has passed.
+type sourceDeadlineError struct{ cause error }
+
+func (e sourceDeadlineError) Error() string {
+	if e.cause == nil || e.cause == context.DeadlineExceeded {
+		return context.DeadlineExceeded.Error()
+	}
+	return fmt.Sprintf("%v (read stopped: %v)", context.DeadlineExceeded, e.cause)
+}
+
+func (sourceDeadlineError) Unwrap() error   { return context.DeadlineExceeded }
+func (sourceDeadlineError) Retryable() bool { return false }

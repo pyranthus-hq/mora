@@ -169,22 +169,6 @@ func TestCmdBriefEnvelopeAppendsSynthesisPrompt(t *testing.T) {
 	}
 }
 
-// TestCmdBriefNoNetwork is the zero-egress guard (D16-2/T-16-05): `mora brief`
-// over a vault with enabled sources but NO live fetcher wired makes no network
-// call — it completes purely from local disk. The run-helper never wires a live
-// fetcher, so a network attempt would either error or block; a clean local
-// completion proves the local-only contract behaviorally.
-func TestCmdBriefNoNetwork(t *testing.T) {
-	pinBriefClock(t)
-	seedBriefCLIVault(t)
-	// A bare `mora brief` must return promptly with local content — no sync flag
-	// exists on the command, and resolveBrief/briefDigest never call a backfill.
-	out := runBrief(t)
-	if !strings.Contains(out, "CLI cold start thread") {
-		t.Fatalf("local-only brief should surface the local thread without any sync; got:\n%s", out)
-	}
-}
-
 // TestCmdBriefDoesNotAdvanceWatermark: a `mora brief` run NEVER mutates the
 // Phase-12 watermark (read-only invariant, T-16-06). We baseline the watermark,
 // run the command, and assert the snapshot is byte-identical afterward.

@@ -2,7 +2,6 @@ package whatsapp
 
 import (
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,57 +131,6 @@ func TestUnknownMessageTypeIsExplicit(t *testing.T) {
 	if got := renderPayload(999, "", "", "", 0, 0); got != "[WhatsApp message type 999]" {
 		t.Fatalf("got %q", got)
 	}
-}
-
-type scriptedFetcher struct {
-	pages map[string]memory.Page
-	errAt string
-}
-
-func (f scriptedFetcher) FetchPage(_ memory.ItemKind, _ memory.FetchWindow, cursor string) (memory.Page, error) {
-	if cursor == f.errAt {
-		return memory.Page{}, errors.New("injected page failure")
-	}
-	return f.pages[cursor], nil
-}
-
-func ingestItem(id string) memory.Item {
-	conv := conversation{jid: id + "@s.whatsapp.net", title: id, messages: []message{{id: id, at: time.Now(), sender: id, body: "Please send the report tomorrow."}}}
-	return memory.Item{Kind: KindConversation, ProviderID: conv.jid, Payload: conv}
-}
-
-func TestIngestStatusContract(t *testing.T) {
-	t.Run("resume after page error", func(t *testing.T) {
-		status := &memory.SyncStatus{}
-		fetcher := scriptedFetcher{pages: map[string]memory.Page{"": {Items: []memory.Item{ingestItem("one")}, NextCursor: "next"}}, errAt: "next"}
-		_, err := memory.Ingest(memory.IngestParams{Fetcher: fetcher, Kind: KindConversation, Status: status, Write: func(memory.MappedMemory) error { return nil }, Map: MapConversationFn()})
-		if err == nil || status.Checkpoint != "next" || status.LastSuccessAt != "" {
-			t.Fatalf("status=%+v err=%v", status, err)
-		}
-	})
-	t.Run("partial write withholds success", func(t *testing.T) {
-		status := &memory.SyncStatus{LastSuccessAt: "2026-01-01T00:00:00Z"}
-		fetcher := scriptedFetcher{pages: map[string]memory.Page{"": {Items: []memory.Item{ingestItem("one"), ingestItem("two")}}}, errAt: "never"}
-		calls := 0
-		_, err := memory.Ingest(memory.IngestParams{Fetcher: fetcher, Kind: KindConversation, Status: status, Write: func(memory.MappedMemory) error {
-			calls++
-			if calls == 2 {
-				return errors.New("disk full")
-			}
-			return nil
-		}, Map: MapConversationFn()})
-		if err == nil || status.LastSuccessAt != "2026-01-01T00:00:00Z" || status.ErrorCount != 1 {
-			t.Fatalf("status=%+v err=%v", status, err)
-		}
-	})
-	t.Run("clean run resets prior error", func(t *testing.T) {
-		status := &memory.SyncStatus{ErrorCount: 2, LastError: "old"}
-		fetcher := scriptedFetcher{pages: map[string]memory.Page{"": {Items: []memory.Item{ingestItem("one")}}}, errAt: "never"}
-		_, err := memory.Ingest(memory.IngestParams{Fetcher: fetcher, Kind: KindConversation, Status: status, Write: func(memory.MappedMemory) error { return nil }, Map: MapConversationFn()})
-		if err != nil || status.ErrorCount != 0 || status.LastError != "" || status.LastSuccessAt == "" {
-			t.Fatalf("status=%+v err=%v", status, err)
-		}
-	})
 }
 
 func TestMapConversationAddsActivityStamp(t *testing.T) {

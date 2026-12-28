@@ -240,10 +240,7 @@ func leaseRemovalOptions() leasefile.RemovalOptions {
 	return leasefile.RemovalOptions{Remove: leaseRemoveFn, Retryable: leaseRemovalRetryableFn, Backoff: sourcesAcquireBackoff, Now: time.Now, Sleep: time.Sleep, Timeout: leaseRemovalTimeout}
 }
 func publishLockFile(path string, body []byte) (bool, error) { return leasefile.Publish(path, body) }
-func loopLockReleaser(path string, observed []byte) func() {
-	return leasefile.Releaser(path, observed, leaseRemovalOptions())
-}
-func removeLeaseFileGuarded(path string) error { return leasefile.Remove(path, leaseRemovalOptions()) }
+func removeLeaseFileGuarded(path string) error               { return leasefile.Remove(path, leaseRemovalOptions()) }
 func reapStaleLockTTL(path string, now time.Time, ttl time.Duration) (bool, error) {
 	return leasefile.Reap(path, now, ttl, leaseRemovalOptions())
 }

@@ -129,20 +129,7 @@ func loadReviewNote(cfg Config, kind, id string) (reviewNote, error) {
 		if err != nil {
 			return reviewNote{}, err
 		}
-		raw, err := os.ReadFile(found.Path)
-		if err != nil {
-			return reviewNote{}, err
-		}
-		m, err := parseVaultMemoryBytes(cfg, found.Path, raw)
-		if err != nil {
-			return reviewNote{}, err
-		}
-		if !memory.IsTentative(m) {
-			return reviewNote{}, fmt.Errorf("memory %s is not tentative", m.ID)
-		}
-		n := reviewNoteFromMemory(m)
-		n.SHA = indexstore.ContentSHA256(raw)
-		return n, nil
+		return readSavedReviewNote(cfg, found.Path)
 	}
 	p, _, err := readMCPWriteProposal(cfg, id)
 	if err != nil {
@@ -156,15 +143,53 @@ func loadReviewNote(cfg Config, kind, id string) (reviewNote, error) {
 	return reviewNoteFromProposal(p)
 }
 
+func readSavedReviewNote(cfg Config, path string) (reviewNote, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return reviewNote{}, err
+	}
+	m, err := parseVaultMemoryBytes(cfg, path, raw)
+	if err != nil {
+		return reviewNote{}, err
+	}
+	if !memory.IsTentative(m) {
+		return reviewNote{}, fmt.Errorf("memory %s is not tentative", m.ID)
+	}
+	n := reviewNoteFromMemory(m)
+	n.SHA = indexstore.ContentSHA256(raw)
+	return n, nil
+}
+
+// loadSavedReviewNoteIn is loadReviewNote over a vault listing the caller
+// already has. It picks the file the same way, so the owner sees the note that
+// keep and reject act on. If the listing no longer fits, it looks again.
+func loadSavedReviewNoteIn(cfg Config, files []string, id string) (reviewNote, error) {
+	if found, err := findMemoryInFiles(files, id, vaultReader(cfg)); err == nil {
+		if err := requireCurrentMemory(cfg, id); err != nil {
+			return reviewNote{}, err
+		}
+		if n, err := readSavedReviewNote(cfg, found.Path); err == nil && n.ID == id {
+			return n, nil
+		}
+	}
+	return loadReviewNote(cfg, reviewKindSaved, id)
+}
+
 // listReviewNotes returns saved notes first, then held ones.
 func listReviewNotes(cfg Config, stderr io.Writer) ([]reviewNote, error) {
 	rows, err := listTentativeMemories(cfg)
 	if err != nil {
 		return nil, err
 	}
+	var files []string
+	if len(rows) > 0 {
+		if files, err = allMemoryFiles(cfg); err != nil {
+			return nil, err
+		}
+	}
 	notes := []reviewNote{}
 	for _, r := range rows {
-		n, err := loadReviewNote(cfg, reviewKindSaved, r.ID)
+		n, err := loadSavedReviewNoteIn(cfg, files, r.ID)
 		if err != nil {
 			fmt.Fprintf(stderr, "warning: %s\n", rulesShow(fmt.Sprintf("skipping memory %s: %v", r.ID, err)))
 			continue

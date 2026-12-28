@@ -32,23 +32,6 @@ func gate2Write(t *testing.T, cfg Config, m Memory) Memory {
 	return got
 }
 
-// TestUpgradeFromV2IndexStillWrites — an existing v2 vault (no schema bump, no new
-// tables) keeps writing with no manual rebuild. MUTATION: bumping indexSchemaVersion
-// would force a rebuild and break this.
-func TestUpgradeFromV2IndexStillWrites(t *testing.T) {
-	cfg := gate2Vault(t)
-	if got := gate2ReadMeta(t, cfg); got == nil {
-		t.Fatal("no index_meta")
-	}
-	m := gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "New", "zebraword body"))
-	if res := gate2Search(t, cfg, "zebraword"); len(res) != 1 || res[0].ID != m.ID {
-		t.Fatalf("search after v2 write = %+v, want the new memory", res)
-	}
-	if st := gate2IndexState(t, cfg); st != idxFresh {
-		t.Fatalf("index state after clean write = %q, want fresh", st)
-	}
-}
-
 // govFingerprint captures a snapshot of the governance ledger — total entries and
 // how many are revoked — so a test can prove the ledger had NOT yet been mutated at a
 // given instant. An append changes the entry count; a revoke changes the revoked

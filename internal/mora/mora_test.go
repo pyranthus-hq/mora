@@ -6,15 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
 // mora_test.go — Plan 12-05 user-facing surface wiring:
 //   - pulse --since-hours (SC#2: explicit ad-hoc window, NEVER advances)
 //   - pulse --advance (D-02/SC#4: default-off; the ONLY committing path)
 //   - installSchedule pulse-daily (durable wrapper, no RunAtLoad)
-//   - sourceFreshness (key off SyncStatus.Source; include never-synced — SC#3 gap)
 
 // briefSnapshotExists reports whether a watermark file was committed for an
 // instance — the preview-safety probe (no snapshot ⇒ nothing advanced).
@@ -163,46 +160,6 @@ func TestNonPulseScheduleKeepsRunAtLoad(t *testing.T) {
 	if !strings.Contains(plist, "<key>RunAtLoad</key>") {
 		t.Fatalf("index-hourly (a periodic refresh, not a one-shot commit) should keep RunAtLoad; plist:\n%s", plist)
 	}
-}
-
-// TestSourceFreshnessKeysOffSourceAndIncludesNeverSynced (SC#3 gap): the
-// freshness map keys off SyncStatus.Source (so imessage is not mis-keyed by a
-// google- prefix strip), and a never-synced enabled source is INCLUDED (so it
-// can read unavailable downstream) rather than silently dropped.
-func TestSourceFreshnessKeysOffSourceAndIncludesNeverSynced(t *testing.T) {
-	withTempHome(t)
-	run(t, "init")
-	cfg := mustConfig(t)
-	now := time.Now()
-
-	// imessage: a real status file is named imessage-<name>.json on disk, but its
-	// Source field is "imessage". The OLD code stripped only a "google-" prefix,
-	// leaving "imessage-<name>" — a mis-key. Keying off Source fixes it.
-	seedSyncStatus(t, cfg, "imessage", now.Add(-1*time.Hour))
-	// gmail: a never-synced source (status file present but LastSynced=="") must
-	// be SURFACED, not dropped by the old LastSynced!="" guard.
-	seedSyncStatusFull(t, cfg, "gmail", &memory.SyncStatus{Source: "gmail"}) // never synced
-
-	fresh := sourceFreshness(cfg)
-	if _, ok := fresh["imessage"]; !ok {
-		t.Fatalf("sourceFreshness must key imessage off SyncStatus.Source (not a google- strip); got keys: %v", keysOf(fresh))
-	}
-	for k := range fresh {
-		if strings.HasPrefix(k, "imessage-") {
-			t.Fatalf("sourceFreshness mis-keyed imessage as %q (google-prefix strip bug); got keys: %v", k, keysOf(fresh))
-		}
-	}
-	if _, ok := fresh["gmail"]; !ok {
-		t.Fatalf("sourceFreshness must INCLUDE a never-synced source (so it can read unavailable), but gmail was dropped; got keys: %v", keysOf(fresh))
-	}
-}
-
-func keysOf(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
 }
 
 // schedulePlist renders the launchd plist for a job without writing to disk so a

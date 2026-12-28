@@ -22,7 +22,8 @@ import (
 // This is a large CONSTANT-FACTOR win, not an asymptotic one: ~59× faster than a
 // full rebuild at ~1k memories (BenchmarkIndexUpsert1k vs BenchmarkRebuildIndex1k),
 // dominated by the fsync/commit. It is NOT O(1) per write — `DELETE FROM
-// memories_fts WHERE id=?` is a full FTS vtable SCAN and `SELECT COUNT(*) FROM
+// memories_fts WHERE id=?` is a full FTS vtable SCAN (skipped for a new id, see
+// clearRowsForUpsert) and `SELECT COUNT(*) FROM
 // memories` walks the PK index (both EXPLAIN QUERY PLAN-verified), so the per-write
 // cost still grows linearly with vault size, just with a tiny constant. The win is
 // that it skips the whole vault's re-parse / graph-rebuild / re-embed work.
@@ -259,7 +260,7 @@ func indexMutateOnce(ctx context.Context, cfg Config, allowEmpty bool, fallback 
 // searchable tables, mirroring rebuild's DeletedAt skip — authored writes are
 // never tombstones, so this is defensive.
 func stageUpsert(ctx context.Context, cfg Config, tx *sql.Tx, m Memory) error {
-	if err := deleteMemoryRows(ctx, tx, m.ID); err != nil {
+	if err := clearRowsForUpsert(ctx, tx, m.ID); err != nil {
 		return err
 	}
 	if m.DeletedAt == "" {
@@ -302,6 +303,26 @@ func stageUpsert(ctx context.Context, cfg Config, tx *sql.Tx, m Memory) error {
 		}
 	}
 	return nil
+}
+
+// clearRowsForUpsert makes room for one memory's new rows. A brand-new id has no
+// rows to remove, but memories_fts and the Gmail-segment tables have no index on
+// it, so each of those deletes reads a whole table to find nothing: seconds when
+// the file is not in memory. Every writer puts those rows beside a memories row
+// in the same transaction, so an id with no memories row has none.
+//
+// Only the upsert may skip. A delete always runs deleteMemoryRows in full, so
+// removed text is scrubbed even if that pairing were ever broken.
+func clearRowsForUpsert(ctx context.Context, tx *sql.Tx, id string) error {
+	var known bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memories WHERE id=?)`, id).Scan(&known); err != nil {
+		return err
+	}
+	if known {
+		return deleteMemoryRows(ctx, tx, id)
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM activity_stamps WHERE memory_id=?`, id)
+	return err
 }
 
 // deleteMemoryRows removes one memory id from the memories table, its FTS row

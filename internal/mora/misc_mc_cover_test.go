@@ -154,15 +154,8 @@ func TestMc_OsascriptRunner(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// embed_ollama.go — Dim, Embed error arm, probe error arms
+// embed_ollama.go — Embed error arm, probe error arms
 // ---------------------------------------------------------------------------
-
-// TestMc_OllamaDim locks the trivial dimension accessor.
-func TestMc_OllamaDim(t *testing.T) {
-	if got := (ollamaEmbedder{dim: 768}).Dim(); got != 768 {
-		t.Fatalf("Dim() = %d, want 768", got)
-	}
-}
 
 // TestMc_OllamaEmbedDecodeError: a daemon that answers /api/embeddings with a
 // bad body (undecodable, or an empty embedding) FAILS CLOSED — Embed returns
