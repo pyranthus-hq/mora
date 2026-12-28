@@ -288,7 +288,7 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 			return true, nil, err
 		}
 		before = authoredMarkerStates(ops)
-		if _, err := rebuildIndex(ctx, cfg); err != nil {
+		if _, err := refreshIndex(ctx, cfg); err != nil {
 			return true, nil, fmt.Errorf("reconciling authored write projections: %w", err)
 		}
 		if ops, err = listPendingOps(cfg); err != nil {

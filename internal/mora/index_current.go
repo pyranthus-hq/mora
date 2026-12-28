@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	ingestpkg "github.com/pyranthus-hq/mora/internal/ingest"
 )
 
@@ -261,14 +263,13 @@ func vaultManifestNow(cfg Config) (digest string, unreadable int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	lines := make([]string, 0, len(files))
-	for _, p := range files {
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			unreadable++ // mirror the rebuild loop: an unreadable file gets no line
-			continue
+	lines := make([]string, len(files))
+	genericutil.ParallelEach(len(files), func(i int) {
+		if b, rerr := os.ReadFile(files[i]); rerr == nil {
+			lines[i] = manifestLine(cfg, files[i], sha256.Sum256(b))
 		}
-		lines = append(lines, manifestLine(cfg, p, sha256.Sum256(b)))
-	}
-	return manifestDigestOf(lines), unreadable, nil
+	})
+	// Mirror the rebuild loop: an unreadable file gets no line.
+	lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" })
+	return manifestDigestOf(lines), len(files) - len(lines), nil
 }

@@ -434,7 +434,7 @@ func sourceRunCoordinator(ctx context.Context, req sourceRunRequest) (sourceRunR
 	}})
 	var rebuildErr error
 	if sourceOutcomesMaterialized(result.Outcomes) > 0 && ctx.Err() == nil {
-		_, rebuildErr = rebuildIndex(ctx, req.Config)
+		_, rebuildErr = refreshIndex(ctx, req.Config)
 	}
 	for _, notice := range notices {
 		warnf(output, "source health notice: %s is %s", notice.Source, notice.Status)
