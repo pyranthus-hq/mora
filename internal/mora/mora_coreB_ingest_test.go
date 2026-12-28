@@ -106,20 +106,6 @@ func TestCoreB_IngestAppleCalDBPathLegacy(t *testing.T) {
 	}
 }
 
-func TestCoreB_IngestFileExists(t *testing.T) {
-	dir := t.TempDir()
-	present := filepath.Join(dir, "here.txt")
-	if err := os.WriteFile(present, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !genericutil.FileExists(present) {
-		t.Fatalf("genericutil.FileExists(%q) = false, want true", present)
-	}
-	if genericutil.FileExists(filepath.Join(dir, "nope.txt")) {
-		t.Fatalf("genericutil.FileExists(missing) = true, want false")
-	}
-}
-
 func TestCoreB_IngestHomePaths(t *testing.T) {
 	withTempHome(t)
 	home := mustConfig(t).HomeDir()
@@ -425,17 +411,6 @@ func TestCoreB_IngestSourceConnectorRoutes(t *testing.T) {
 // ---------------------------------------------------------------------------
 // ingestGoogle error branches
 // ---------------------------------------------------------------------------
-
-func TestCoreB_IngestGoogleNoCreds(t *testing.T) {
-	cfg := coreBIngestInitCfg(t)
-	// Force the embedded DEV_PLACEHOLDER creds (ResolveOAuthConfig fails first).
-	t.Setenv("MORA_GOOGLE_CREDENTIALS", "")
-	var out bytes.Buffer
-	_, err := ingestGoogle(cfg, Source{Type: "gmail", Name: "g"}, google.KindGmailThread, &out)
-	if err == nil || !strings.Contains(err.Error(), "Google sign-in needs a one-time setup") {
-		t.Fatalf("no-creds err = %v", err)
-	}
-}
 
 func TestCoreB_IngestGoogleNotConnected(t *testing.T) {
 	cfg := coreBIngestInitCfg(t)

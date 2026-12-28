@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/pyranthus-hq/mora/internal/graph"
-	"github.com/pyranthus-hq/mora/internal/graphstore"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 type Resolution struct {
@@ -17,58 +17,93 @@ type Resolution struct {
 	Ambiguous []string
 }
 type candidate struct {
-	id, display, aliasesJSON string
-	aliases                  []string
+	id, display string
+	aliases     []string
 }
 
+// ResolveEntity resolves one name. A caller with many names must load one
+// Resolver and reuse it, because each load reads the whole entities table.
 func ResolveEntity(ctx context.Context, db *sql.DB, name string) (Resolution, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return Resolution{}, nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id, display_name, aliases, mention_count FROM entities WHERE id NOT LIKE 'memory:%'`)
+	r, err := LoadResolver(ctx, db)
 	if err != nil {
 		return Resolution{}, err
 	}
-	isAddr := strings.Contains(name, "@") || strings.HasPrefix(name, "+")
-	wantID := graph.PersonID(name)
-	var aliasHit *candidate
-	var byName []candidate
+	return r.Resolve(name), nil
+}
+
+// Resolver answers name lookups from one read of the entities table.
+type Resolver struct {
+	entities []candidate
+	byID     map[string]int   // address or handle id -> last entity that carries it
+	byName   map[string][]int // case-folded display name or alias -> entities
+}
+
+// LoadResolver reads every non-memory entity once.
+func LoadResolver(ctx context.Context, db *sql.DB) (*Resolver, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, display_name, aliases FROM entities WHERE id NOT LIKE 'memory:%'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	r := &Resolver{byID: map[string]int{}, byName: map[string][]int{}}
 	for rows.Next() {
 		var c candidate
-		var mention int
-		if err := rows.Scan(&c.id, &c.display, &c.aliasesJSON, &mention); err != nil {
-			rows.Close()
-			return Resolution{}, err
+		var aliasesJSON string
+		if err := rows.Scan(&c.id, &c.display, &aliasesJSON); err != nil {
+			return nil, err
 		}
-		if c.aliasesJSON != "" {
-			_ = json.Unmarshal([]byte(c.aliasesJSON), &c.aliases)
+		aliasesOK := aliasesJSON != "" && json.Unmarshal([]byte(aliasesJSON), &c.aliases) == nil
+		i := len(r.entities)
+		r.entities = append(r.entities, c)
+		for id := range AliasIDSet(c.id, c.aliases) {
+			r.byID[id] = i
 		}
-		if isAddr && AliasIDSet(c.id, c.aliases)[wantID] {
-			cc := c
-			aliasHit = &cc
-		}
-		if strings.EqualFold(c.display, name) || graphstore.AliasMatches(c.aliasesJSON, name) {
-			byName = append(byName, c)
+		r.byName[foldKey(c.display)] = append(r.byName[foldKey(c.display)], i)
+		if aliasesOK {
+			for _, alias := range c.aliases {
+				r.byName[foldKey(alias)] = append(r.byName[foldKey(alias)], i)
+			}
 		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return Resolution{}, err
+	return r, rows.Err()
+}
+
+// foldKey maps two strings to one key exactly when strings.EqualFold holds.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		low := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			low = min(low, f)
+		}
+		return low
+	}, s)
+}
+
+// Resolve matches an address or handle first, then a display name or alias.
+func (r *Resolver) Resolve(name string) Resolution {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Resolution{}
 	}
-	if aliasHit != nil {
-		return Resolution{Canonical: aliasHit.id, IDSet: AliasIDSet(aliasHit.id, aliasHit.aliases), OK: true}, nil
+	if strings.Contains(name, "@") || strings.HasPrefix(name, "+") {
+		if i, ok := r.byID[graph.PersonID(name)]; ok {
+			c := r.entities[i]
+			return Resolution{Canonical: c.id, IDSet: AliasIDSet(c.id, c.aliases), OK: true}
+		}
 	}
 	uniq := map[string]candidate{}
-	for _, c := range byName {
-		uniq[c.id] = c
+	for _, i := range r.byName[foldKey(name)] {
+		uniq[r.entities[i].id] = r.entities[i]
 	}
 	switch len(uniq) {
 	case 0:
-		return Resolution{}, nil
+		return Resolution{}
 	case 1:
 		for _, c := range uniq {
-			return Resolution{Canonical: c.id, IDSet: AliasIDSet(c.id, c.aliases), OK: true}, nil
+			return Resolution{Canonical: c.id, IDSet: AliasIDSet(c.id, c.aliases), OK: true}
 		}
 	}
 	ids := make([]string, 0, len(uniq))
@@ -84,5 +119,5 @@ func ResolveEntity(ctx context.Context, db *sql.DB, name string) (Resolution, er
 		}
 		ambiguous = append(ambiguous, display+" <"+strings.TrimPrefix(id, "person:")+">")
 	}
-	return Resolution{Ambiguous: ambiguous}, nil
+	return Resolution{Ambiguous: ambiguous}
 }

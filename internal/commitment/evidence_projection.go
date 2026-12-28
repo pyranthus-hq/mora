@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/pyranthus-hq/mora/internal/evidence"
 	"github.com/pyranthus-hq/mora/internal/evidencetext"
+	"github.com/pyranthus-hq/mora/internal/genericutil"
 	"github.com/pyranthus-hq/mora/internal/graph"
 	"github.com/pyranthus-hq/mora/internal/identity"
 	"github.com/pyranthus-hq/mora/internal/imessage"
@@ -89,82 +90,15 @@ func SourceOf(m memory.Memory) string {
 
 // EvidenceFromMemories projects eligible caller-filtered memories into deterministic lifecycle evidence.
 func EvidenceFromMemories(mems []memory.Memory, selfEmails map[string]bool) []Evidence {
-	out := []Evidence{}
 	self := CanonicalSelf(selfEmails, "")
-	for _, m := range mems {
-		if m.DeletedAt != "" {
-			continue
-		}
-		at := graph.ValidFrom(m)
-		citation, err := evidence.ForMemory(m, SourceOf(m), at)
-		if err != nil {
-			continue
-		}
-		counterparty, _ := Counterparty(m, selfEmails)
-		keys := CounterpartyKeys(m, counterparty)
-		appendEvidence := func(text, messageRef, blockRef, occurredAt string, party Party) {
-			evidenceCitation := citation
-			if IsConversation(m) && messageRef != "" {
-				// Connector admission already proved the message timestamp and the base citation proved identity/source fields.
-				evidenceCitation, _ = evidence.ForMemory(m, SourceOf(m), occurredAt)
-			}
-			for _, segment := range ClosureSegments(text) {
-				out = append(out, Evidence{MemoryID: m.ID, MessageRef: messageRef, BlockRef: blockRef, Text: segment, OccurredAt: occurredAt, Party: party, Authored: true, Citation: evidenceCitation, Source: SourceOf(m), CounterpartyKeys: append([]string(nil), keys...)})
-			}
-		}
-		switch {
-		case IsGmail(m):
-			messages := GmailMessages(m)
-			parts := GmailBodyParts(m)
-			if len(messages) > 0 && len(messages) == len(parts) {
-				for i, message := range messages {
-					author := Atom{Kind: AtomAddress, Value: identity.Normalize(AtomAddress, message.Sender)}
-					party := PartyUnknown
-					switch {
-					case EqualAtom(author, self):
-						party = PartySelf
-					case EqualAtom(author, counterparty):
-						party = PartyCounterparty
-					}
-					if party == PartyUnknown {
-						continue
-					}
-					appendEvidence(parts[i], message.MessageRef, GmailAuthoredBlockRef(message, parts[i]), message.At, party)
-				}
-				continue
-			}
-			sender := Atom{Kind: AtomAddress, Value: identity.Normalize(AtomAddress, FirstGmailSender(m))}
-			party := PartyUnknown
-			switch {
-			case EqualAtom(sender, self):
-				party = PartySelf
-			case EqualAtom(sender, counterparty):
-				party = PartyCounterparty
-			}
-			if party != PartyUnknown && len(parts) > 0 {
-				appendEvidence(parts[0], "", "", at, party)
-			}
-		case IsConversation(m):
-			if messages, present := imessage.CommitmentMessages(m); present {
-				for _, message := range messages {
-					party := PartyCounterparty
-					if message.Self {
-						party = PartySelf
-					}
-					appendEvidence(message.Body, message.MessageRef, message.BlockRef, message.At, party)
-				}
-				continue
-			}
-			for _, turn := range ConversationTurns(m.Text) {
-				party := PartyCounterparty
-				if turn.Self {
-					party = PartySelf
-				}
-				appendEvidence(turn.Body, "", "", at, party)
-			}
-		case m.Provider == "" && (m.Source == "manual" || m.Source == "mcp"):
-			appendEvidence(m.Text, "", "", at, PartySelf)
-		}
+	parts := make([][]Evidence, len(mems))
+	genericutil.ParallelEach(len(mems), func(i int) { parts[i] = memoryEvidence(mems[i], self, selfEmails) })
+	// Sort once, over the whole list in the order of the memories. The sort is not
+	// stable, so sorting each part first would change which of two equal messages
+	// closes a commitment and is cited.
+	out := []Evidence{}
+	for _, part := range parts {
+		out = append(out, part...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].OccurredAt != out[j].OccurredAt {
@@ -175,5 +109,84 @@ func EvidenceFromMemories(mems []memory.Memory, selfEmails map[string]bool) []Ev
 		}
 		return out[i].Text < out[j].Text
 	})
+	return out
+}
+
+// memoryEvidence returns the evidence of one memory in message order.
+func memoryEvidence(m memory.Memory, self Atom, selfEmails map[string]bool) []Evidence {
+	if m.DeletedAt != "" {
+		return nil
+	}
+	var out []Evidence
+	at := graph.ValidFrom(m)
+	citation, err := evidence.ForMemory(m, SourceOf(m), at)
+	if err != nil {
+		return out
+	}
+	counterparty, _ := Counterparty(m, selfEmails)
+	keys := CounterpartyKeys(m, counterparty)
+	appendEvidence := func(text, messageRef, blockRef, occurredAt string, party Party) {
+		evidenceCitation := citation
+		if IsConversation(m) && messageRef != "" {
+			// Connector admission already proved the message timestamp and the base citation proved identity/source fields.
+			evidenceCitation, _ = evidence.ForMemory(m, SourceOf(m), occurredAt)
+		}
+		for _, segment := range ClosureSegments(text) {
+			out = append(out, Evidence{MemoryID: m.ID, MessageRef: messageRef, BlockRef: blockRef, Text: segment, OccurredAt: occurredAt, Party: party, Authored: true, Citation: evidenceCitation, Source: SourceOf(m), CounterpartyKeys: append([]string(nil), keys...)})
+		}
+	}
+	switch {
+	case IsGmail(m):
+		messages := GmailMessages(m)
+		parts := GmailBodyParts(m)
+		if len(messages) > 0 && len(messages) == len(parts) {
+			for i, message := range messages {
+				author := Atom{Kind: AtomAddress, Value: identity.Normalize(AtomAddress, message.Sender)}
+				party := PartyUnknown
+				switch {
+				case EqualAtom(author, self):
+					party = PartySelf
+				case EqualAtom(author, counterparty):
+					party = PartyCounterparty
+				}
+				if party == PartyUnknown {
+					continue
+				}
+				appendEvidence(parts[i], message.MessageRef, GmailAuthoredBlockRef(message, parts[i]), message.At, party)
+			}
+			return out
+		}
+		sender := Atom{Kind: AtomAddress, Value: identity.Normalize(AtomAddress, FirstGmailSender(m))}
+		party := PartyUnknown
+		switch {
+		case EqualAtom(sender, self):
+			party = PartySelf
+		case EqualAtom(sender, counterparty):
+			party = PartyCounterparty
+		}
+		if party != PartyUnknown && len(parts) > 0 {
+			appendEvidence(parts[0], "", "", at, party)
+		}
+	case IsConversation(m):
+		if messages, present := imessage.CommitmentMessages(m); present {
+			for _, message := range messages {
+				party := PartyCounterparty
+				if message.Self {
+					party = PartySelf
+				}
+				appendEvidence(message.Body, message.MessageRef, message.BlockRef, message.At, party)
+			}
+			return out
+		}
+		for _, turn := range ConversationTurns(m.Text) {
+			party := PartyCounterparty
+			if turn.Self {
+				party = PartySelf
+			}
+			appendEvidence(turn.Body, "", "", at, party)
+		}
+	case m.Provider == "" && (m.Source == "manual" || m.Source == "mcp"):
+		appendEvidence(m.Text, "", "", at, PartySelf)
+	}
 	return out
 }

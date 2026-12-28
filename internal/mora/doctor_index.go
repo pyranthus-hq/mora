@@ -1,13 +1,10 @@
 package mora
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"github.com/pyranthus-hq/mora/internal/genericutil"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 )
 
@@ -117,19 +114,11 @@ func indexMatchesVault(cfg Config) (ok bool, critical bool) {
 	if storedDigest == "" || meta["vault_manifest_algo"] != indexManifestAlgo {
 		return true, false // absent / unknown format => unverified, not red-on-upgrade
 	}
-	files, err := allMemoryFiles(cfg)
+	digest, _, err := vaultManifestNow(cfg)
 	if err != nil {
 		return false, true // cannot walk the vault => fail closed
 	}
-	lines := make([]string, len(files))
-	genericutil.ParallelEach(len(files), func(i int) {
-		if b, rerr := os.ReadFile(files[i]); rerr == nil {
-			lines[i] = manifestLine(cfg, files[i], sha256.Sum256(b))
-		}
-	})
-	// Mirror the rebuild loop: an unreadable file gets no line.
-	lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" })
-	if manifestDigestOf(lines) == storedDigest {
+	if digest == storedDigest {
 		return true, false
 	}
 	return false, true

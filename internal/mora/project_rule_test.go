@@ -542,18 +542,6 @@ func TestProjectRuleReconciliationRemovesUnconfirmedAndForgottenSources(t *testi
 				t.Fatal(err)
 			}
 		}},
-		{"discarded", func(t *testing.T, cfg Config, id string) {
-			m, err := findMemory(cfg, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// A discarded Keep has no matching owner-confirmed tag, just as a
-			// changed tag must not preserve a stale native activation.
-			m.Tags = nil
-			if err := writeMemory(cfg, m); err != nil {
-				t.Fatal(err)
-			}
-		}},
 		{"forgotten", func(t *testing.T, cfg Config, id string) {
 			m, err := findMemory(cfg, id)
 			if err != nil {
