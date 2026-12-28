@@ -412,7 +412,9 @@ func ProjectDuplicates(items []Item) []DedupResult {
 			continue
 		}
 		for j := i + 1; j < len(out); j++ {
-			if out[j].Item.ID == "" || out[j].Item.DuplicateOf != "" || !dedupCandidate(out[i].Item, out[j].Item) || !strongProvenance(out[i].Item, out[j].Item) || !sameLifecycle(out[i].Item, out[j].Item) {
+			// strongProvenance first: it is cheap and almost always false, and
+			// dedupCandidate tokenizes both summaries for every pair.
+			if out[j].Item.ID == "" || out[j].Item.DuplicateOf != "" || !strongProvenance(out[i].Item, out[j].Item) || !dedupCandidate(out[i].Item, out[j].Item) || !sameLifecycle(out[i].Item, out[j].Item) {
 				continue
 			}
 			out[j].Item.DuplicateOf = out[i].Item.ID
