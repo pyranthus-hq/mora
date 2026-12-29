@@ -164,8 +164,7 @@ func refreshTextRows(ctx context.Context, tx *sql.Tx, live []Memory, insert func
 // refreshVectors makes mem_vectors equal to what clearing it and calling
 // writeVectors gives, but touches only the rows that differ. It computes every
 // vector again, so it fits only the static embedder, which is local and cheap.
-// A stored vector does not say which text it came from, so a semantic model's
-// vectors cannot be kept on trust.
+// A semantic model's vectors take the path in vector_reuse.go.
 func refreshVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory) error {
 	vecs := make([][]byte, len(mems))
 	errs := make([]error, len(mems))
