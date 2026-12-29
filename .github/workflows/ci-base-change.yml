@@ -15,7 +15,9 @@ permissions:
 concurrency:
   # A newer base change supersedes an older one. A title or body edit gets a
   # group of its own, so it never cancels a full run.
-  group: ci-base-change-${{ github.event.changes.base && github.ref || github.run_id }}
+  # This name must differ from every group ci.yml can make. The called run uses
+  # `ci-base-change-<ref>`; the same name here is a deadlock and no job starts.
+  group: retarget-${{ github.event.changes.base && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # The called run's jobs are named `full / <job>`, not `<job>`. ci.yml gives the
