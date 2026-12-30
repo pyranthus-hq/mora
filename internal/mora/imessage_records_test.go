@@ -116,8 +116,14 @@ func imessageFiles(t *testing.T, cfg Config) map[string]string {
 	return out
 }
 
+// changedFiles names the files that are new, different or gone.
 func changedFiles(before, after map[string]string) []string {
 	var out []string
+	for name := range before {
+		if _, ok := after[name]; !ok {
+			out = append(out, name)
+		}
+	}
 	for name, text := range after {
 		if before[name] != text {
 			out = append(out, name)
