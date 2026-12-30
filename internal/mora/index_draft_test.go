@@ -263,13 +263,13 @@ func TestRebuildRetiresAMarkerWithAnotherCase(t *testing.T) {
 	cfg := gate2Vault(t)
 	ctx := testCtx(t)
 	project := filepath.Join(memoriesRoot(cfg), "project")
-	if err := os.MkdirAll(filepath.Join(project, "Experiments"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(project, "Sample"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(project, "experiments")); err != nil {
+	if _, err := os.Stat(filepath.Join(project, "sample")); err != nil {
 		t.Skip("this file system tells the two folders apart")
 	}
-	m, op, err := createMemory(ctx, cfg, coreBIdxmem("", "project:experiments", "insight", "Case", "casebody"))
+	m, op, err := createMemory(ctx, cfg, coreBIdxmem("", "project:sample", "insight", "Case", "casebody"))
 	if err != nil {
 		t.Fatal(err)
 	}
