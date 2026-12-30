@@ -192,12 +192,42 @@ transaction**:
 
   The mechanism was proven by shrinking the DSN's `busy_timeout` to 150 ms under
   the stress test, which reproduces the CI failure verbatim, and then re-running
-  it with the retry in place: the `write_memory` lock errors disappear. Full
-  rebuilds are deliberately NOT retried — they never surfaced this at the real
-  timeout, and repeating whole-vault work under contention would add load to the
-  thing already contending.
+  it with the retry in place: the `write_memory` lock errors disappear.
+
+  One 5s budget is too short while a rebuild of a large vault runs. So a write that
+  still finds the lock taken asks whether a rebuild is alive (`otherRebuildAlive`,
+  from the operation receipts, which every Mora version writes, and from the turn
+  below, which processes with other state folders see too) and then tries
+  again. It starts no new try after 40s (`writeWaitLimit`), so with the last try it
+  answers within about a minute: the note is in the vault, and the answer says
+  that search does not have it yet. The limit is one moment for the whole write: a
+  rebuild that the write itself starts, on a cold index, keeps it too.
+- **Rebuilds take turns outside SQLite** (`takeRebuildTurn`, `index_turn.go`). An
+  operating-system file lock beside `index.db` puts them in line, so none of them
+  spends its SQLite wait on another one. The system frees the lock when its owner
+  dies. On a file system without locks, such as some network folders, a rebuild goes
+  on without the turn and without staged tables, and only SQLite's lock protects
+  the index. A rebuild waits up to 15 minutes for its turn. The one that ends a
+  `mora write` waits 15s (`catchUpWaitLimit`) and starts no further pass after
+  that, because the note is already in search by then; its marker stays for the
+  next write or scheduled rebuild.
+- **The slow work comes before the lock** (`draftRebuild`, `index_draft.go`). The
+  rebuild reads and parses the vault, embeds, and derives graph and commitments
+  first. When it has to refill the text tables, it fills staged ones
+  (`rebuild_*`) in short transactions with a pause between them for writers. The
+  draft decides nothing: under the lock the rebuild lists and hashes the vault
+  again and takes from the draft only what its inputs prove unchanged. It then
+  gives the staged tables their real names and edits the rows that differ. A
+  rebuild that dies leaves the live tables as they were, and the next one drops
+  the staged ones. While both sets exist, the index file needs room for both.
+  When a note changed after the draft, a rebuild of a large vault gives the lock
+  back, derives graph and commitments again, and lists again, at most twice; if
+  notes keep changing, it then derives them under the lock.
+  When another process publishes many notes after the draft, a rebuild with a
+  model embedder gives the lock back, embeds them, and lists again; it does so at
+  most four times, and embeds what is left under the lock.
 - **List the vault INSIDE the tx** (`listRebuildFiles`, after the lock is held).
-  Listing before the lock let two rebuilds interleave: rebuild A lists, rebuild B
+  The draft's own earlier listing never decides what is indexed. Listing before the lock let two rebuilds interleave: rebuild A lists, rebuild B
   (fired by a newer write) lists + commits, then A commits LAST carrying its
   OLDER snapshot — silently dropping the just-written memory. Because the lock
   serializes rebuilds, whichever commits later necessarily listed later, so a
@@ -218,7 +248,8 @@ on-disk memory (it re-lists the vault from disk under the lock), and a write's
 `indexUpsert` either lands before the rebuild's listing (included) or is blocked
 on the writer lock and commits after the rebuild (re-added) — so every written
 memory survives every interleaving. Pinned by `mora_rebuild_atomic_test.go` (the
-lock is held at listing time) and the G4 assertion in the contract stress test.
+lock is held at listing time), `index_draft_test.go` (a write, an edit and a delete
+between the draft and the lock) and the G4 assertion in the contract stress test.
 
 ## 5. The `sources.json` lease
 

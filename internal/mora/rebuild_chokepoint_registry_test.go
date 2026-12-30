@@ -80,12 +80,16 @@ func TestRebuildChokepointRegistry(t *testing.T) {
 	if !strings.Contains(fn, "chooseEmbedderFor(cfg)") {
 		t.Fatal("rebuildIndexWithPolicy must resolve the embedder via chooseEmbedderFor")
 	}
-	// The resolution must sit BEFORE the write tx is opened (BeginTx), so a doomed
-	// rebuild never takes the writer lock, and must return on error.
+	// The resolution must sit BEFORE the first write tx, so a doomed rebuild never
+	// takes the writer lock, and must return on error. The draft opens the first ones,
+	// for the staged tables; lockVault opens the one that replaces the index.
 	embIdx := strings.Index(fn, "chooseEmbedderFor(cfg)")
-	txIdx := strings.Index(fn, "BeginTx(")
-	if embIdx < 0 || txIdx < 0 || embIdx > txIdx {
-		t.Fatal("the embedder gate must be resolved BEFORE BeginTx in rebuildIndexWithPolicy")
+	txIdx := strings.Index(fn, "draftRebuild(")
+	if embIdx < 0 || txIdx < 0 || embIdx > txIdx || txIdx > strings.Index(fn, "lockVault(") {
+		t.Fatal("the embedder gate must be resolved BEFORE draftRebuild and lockVault in rebuildIndexWithPolicy")
+	}
+	if strings.Contains(fn, "BeginTx(") || !strings.Contains(funcBody(t, index, "func lockVault("), "BeginTx(") {
+		t.Fatal("only lockVault may open the write tx of rebuildIndexWithPolicy")
 	}
 	gate := fn[embIdx:txIdx]
 	if !strings.Contains(gate, "return 0, err") {

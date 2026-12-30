@@ -58,6 +58,24 @@ func textRowOf(m Memory) textRow {
 		providerToType(m.Provider), m.Account, createdAtUnix(m.CreatedAt)}
 }
 
+// refreshTextTables makes the text and message tables equal to live.
+func refreshTextTables(ctx context.Context, tx *sql.Tx, live []Memory) error {
+	text, err := newTextInserter(ctx, tx, "")
+	if err != nil {
+		return err
+	}
+	defer text.Close()
+	segs, err := prepareGmailSegStmts(ctx, tx)
+	if err != nil {
+		return err
+	}
+	defer segs.Close()
+	if err := refreshTextRows(ctx, tx, live, func(m Memory) error { return text.insert(ctx, m) }); err != nil {
+		return err
+	}
+	return segs.Refresh(ctx, tx, live)
+}
+
 // refreshTextRows makes memories and memories_fts equal to what clearing them
 // and inserting live gives, but touches only the rows that differ. A memory is
 // kept only when both tables hold it exactly once with the wanted values.
@@ -169,7 +187,7 @@ func refreshVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory
 	vecs := make([][]byte, len(mems))
 	errs := make([]error, len(mems))
 	genericutil.ParallelEach(len(mems), func(i int) {
-		vec, err := emb.Embed(mems[i].Title + "\n" + mems[i].Text)
+		vec, err := emb.Embed(embeddedText(mems[i]))
 		vecs[i], errs[i] = encodeVec(vec), err
 	})
 	want := make(map[string]int, len(mems))

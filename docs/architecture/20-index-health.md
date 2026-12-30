@@ -63,7 +63,7 @@ mutate(memory m):
 
 A committed rebuild retires only the ops it **demonstrably** covered. Just before it lists the vault it snapshots the marker list, each journal's identity and size, and `listing_started_at`. A marker or journal line made after that snapshot stays for the next rebuild, even if its path was parsed. The rebuild also keeps a path-to-hash map of every file `parseMemory` succeeded on.
 
-A write marker stores `content_sha256`, the hash of the exact bytes it publishes, and `owner_pid`. A delete marker stores the hash of the file it removes, and renames to its second form (`<id>.fts.json`) once the unlink finished. Older binaries already list and retire that name. First match wins, and no rule uses age alone:
+A write marker stores `content_sha256`, the hash of the exact bytes it publishes, and `owner_pid`. A delete marker stores the hash of the file it removes, and renames to its second form (`<id>.fts.json`) once the unlink finished. Older binaries already list and retire that name. The marker's path names the folder after the scope. When a file system that ignores case has that folder in another case, the marker matches the listed file by file identity, never by lower-casing. First match wins, and no rule uses age alone:
 
 | Kind | Facts | Result | Why |
 |---|---|---|---|
