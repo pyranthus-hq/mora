@@ -116,7 +116,7 @@ func otherRebuildAlive(cfg Config, ownRun string) bool {
 }
 
 func rebuildTurnTaken(cfg Config) bool {
-	f, err := os.OpenFile(rebuildTurnPath(cfg), os.O_RDWR, 0o600)
+	f, err := os.Open(rebuildTurnPath(cfg))
 	if err != nil {
 		return false
 	}
