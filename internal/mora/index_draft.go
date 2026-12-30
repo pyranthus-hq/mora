@@ -357,7 +357,10 @@ const stagePrefix = "rebuild_"
 var stagedTables = []string{"memories", "memories_fts", "gmail_segments", "gmail_segments_fts", "gmail_segment_diagnostics"}
 
 const (
-	stageBatch = 2000
+	// A batch ends at either limit, so that it keeps the writer lock for about half
+	// a second, with many short notes or with a few long ones.
+	stageBatch     = 2000
+	stageBatchText = 8 << 20
 	// stagePause lets a waiting writer in between two batches: SQLite looks for
 	// the lock again after at most 100 ms.
 	stagePause = 110 * time.Millisecond
@@ -386,6 +389,17 @@ func inIndexTx(ctx context.Context, cfg Config, limit time.Duration, db *sql.DB,
 	})
 }
 
+// stageBatchLen returns how many of mems the next batch takes, at least one.
+func stageBatchLen(mems []Memory) int {
+	text := 0
+	for i, m := range mems {
+		if text += len(m.Title) + len(m.Text); i == stageBatch || (i > 0 && text > stageBatchText) {
+			return i
+		}
+	}
+	return len(mems)
+}
+
 func stageTextTables(ctx context.Context, cfg Config, db *sql.DB, runID string, live []Memory) error {
 	if err := inIndexTx(ctx, cfg, rebuildWaitLimit, db, runID, func(tx *sql.Tx) error {
 		if err := dropStagedTables(ctx, tx); err != nil {
@@ -400,15 +414,16 @@ func stageTextTables(ctx context.Context, cfg Config, db *sql.DB, runID string, 
 	}); err != nil {
 		return err
 	}
-	for start := 0; start < len(live); start += stageBatch {
-		if start > 0 {
+	for rest := live; len(rest) > 0; {
+		if len(rest) < len(live) {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(stagePause):
 			}
 		}
-		batch := live[start:min(start+stageBatch, len(live))]
+		batch := rest[:stageBatchLen(rest)]
+		rest = rest[len(batch):]
 		if err := inIndexTx(ctx, cfg, rebuildWaitLimit, db, runID, func(tx *sql.Tx) error { return insertTextRows(ctx, tx, stagePrefix, batch) }); err != nil {
 			return err
 		}

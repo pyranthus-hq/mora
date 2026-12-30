@@ -565,3 +565,23 @@ func TestRefreshSurvivesAnIndexThatGoesAwayDuringItsDraft(t *testing.T) {
 		}
 	}
 }
+
+// A batch holds the writer lock until all of its text is in, so long notes must
+// make it shorter.
+func TestStageBatchesAreLimitedByText(t *testing.T) {
+	notes := func(n, size int) []Memory {
+		mems := make([]Memory, n)
+		for i := range mems {
+			mems[i].Text = strings.Repeat("x", size)
+		}
+		return mems
+	}
+	for _, c := range []struct{ n, size, want int }{
+		{0, 0, 0}, {3, 10, 3}, {stageBatch, 10, stageBatch}, {stageBatch + 1, 10, stageBatch},
+		{100, stageBatchText / 4, 4}, {3, stageBatchText + 1, 1},
+	} {
+		if got := stageBatchLen(notes(c.n, c.size)); got != c.want {
+			t.Errorf("%d notes of %d bytes: a batch of %d, want %d", c.n, c.size, got, c.want)
+		}
+	}
+}
