@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/pyranthus-hq/mora/internal/genericutil"
 	"github.com/pyranthus-hq/mora/internal/memory"
 	"github.com/pyranthus-hq/mora/internal/readable"
@@ -46,9 +47,14 @@ func WinnerQuery(ctx context.Context, db *sql.DB, query, scope string, pool int,
 		encoded, _ := json.Marshal(parentIDs)
 		args = append(args, string(encoded))
 	}
-	s := winnerSearch{db: db, match: match, where: where, args: args, vaultDir: filter.VaultDir}
+	// One read transaction: every query of this search must see the same index.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	s := winnerSearch{db: tx, match: match, where: where, args: args, vaultDir: filter.VaultDir}
 	var winners []winner
-	var err error
 	if len(parentIDs) > 0 {
 		winners, err = s.all(ctx, pool) // the caller named the records it wants
 	} else {
@@ -77,14 +83,15 @@ type winner struct {
 }
 
 type winnerSearch struct {
-	db              *sql.DB
+	db              *sql.Tx
 	match, vaultDir string
 	where           string // filters on gs and m
 	args            []any
 }
 
-// messageChunk is how many ranked messages best looks up at a time.
-const messageChunk = 1000
+// firstChunk is how many ranked messages best looks up first, for each place in the
+// pool. Each later chunk is twice as long.
+const firstChunk = 4
 
 // best finds the first pool winners, with a limit on the records of one conversation.
 // A common word matches a large part of all messages. So best reads the ranking from
@@ -124,7 +131,7 @@ func (s winnerSearch) best(ctx context.Context, pool int) ([]winner, error) {
 		clear(scores)
 		return nil
 	}
-	last := 0.0
+	last, chunk := 0.0, max(100, pool*firstChunk)
 	for len(winners) < pool && ranking.Next() {
 		var ref string
 		var score float64
@@ -133,10 +140,11 @@ func (s winnerSearch) best(ctx context.Context, pool int) ([]winner, error) {
 		}
 		// Messages with one score stay in one chunk, because their reference decides
 		// the order.
-		if len(scores) >= messageChunk && score != last {
+		if len(scores) >= chunk && score != last {
 			if err := pick(); err != nil {
 				return nil, err
 			}
+			chunk *= 2
 		}
 		last = score
 		if conversation, _, _ := strings.Cut(ref, "#"); !taken.Full(conversation) {
@@ -256,37 +264,47 @@ func AdmitCandidates(ctx context.Context, db *sql.DB, candidates []memory.Memory
 	if len(missing) == 0 {
 		return candidates, nil
 	}
-	ph := make([]string, len(missing))
-	args := make([]any, len(missing))
-	for i, id := range missing {
-		ph[i] = "?"
-		args[i] = id
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id, scope, type, title, tags, source, created_at, path, text FROM memories WHERE id IN (`+strings.Join(ph, ",")+`)`, args...)
+	encoded, _ := json.Marshal(missing)
+	rows, err := db.QueryContext(ctx, `SELECT id, scope, type, title, tags, source, created_at, path FROM memories WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return candidates, err
 	}
 	defer rows.Close()
-	loaded := map[string]memory.Memory{}
+	var found []memory.Memory
 	for rows.Next() {
 		var m memory.Memory
 		var tags string
-		if err := rows.Scan(&m.ID, &m.Scope, &m.Type, &m.Title, &tags, &m.Source, &m.CreatedAt, &m.Path, &m.Text); err != nil {
+		if err := rows.Scan(&m.ID, &m.Scope, &m.Type, &m.Title, &tags, &m.Source, &m.CreatedAt, &m.Path); err != nil {
 			return candidates, err
 		}
 		m.Tags = genericutil.SplitCSV(tags)
-		if hydrate != nil {
-			if full, ferr := hydrate(m.Path); ferr == nil {
-				m = full
-			} else {
-				// The row was not verified against the live file.
-				m = memory.WithoutOwnerConfirmedTags(m)
-			}
-		}
-		loaded[m.ID] = m
+		found = append(found, m)
 	}
 	if err := rows.Err(); err != nil {
 		return candidates, err
+	}
+	// Read the files together: one long chat can bring several large records.
+	errs := make([]error, len(found))
+	genericutil.ParallelEach(len(found), func(i int) {
+		if hydrate != nil {
+			if full, ferr := hydrate(found[i].Path); ferr == nil {
+				found[i] = full
+				return
+			}
+			// The row was not verified against the live file.
+			found[i] = memory.WithoutOwnerConfirmedTags(found[i])
+		}
+		errs[i] = db.QueryRowContext(ctx, `SELECT text FROM memories WHERE id = ?`, found[i].ID).Scan(&found[i].Text)
+	})
+	loaded := map[string]memory.Memory{}
+	for i, m := range found {
+		if errors.Is(errs[i], sql.ErrNoRows) {
+			continue // removed from the index in the meantime
+		}
+		if errs[i] != nil {
+			return candidates, errs[i]
+		}
+		loaded[m.ID] = m
 	}
 	out := append([]memory.Memory(nil), candidates...)
 	for _, id := range missing {

@@ -8,7 +8,8 @@ const (
 	// fill the pool and hide every other result.
 	conversationRows = 3
 	// crowdedPoolFactor is how much longer the ranked list is that a pool is cut from.
-	crowdedPoolFactor = 6
+	// It holds IDs only, so a long list costs little.
+	crowdedPoolFactor = 40
 	// conversationRefs is how many other records of a conversation a result names.
 	conversationRefs = 4
 )

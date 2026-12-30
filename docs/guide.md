@@ -493,7 +493,8 @@ mora connect imessage --all-chats
 
 `mora doctor`, `mora sources list` and the health that agents see show how many
 chats Mora copies, for example "7 of 60 chats". The second number counts the
-chats with a message in the last 30 days. Mora warns when more than half of them
+chats with a message in the last 30 days. A forgotten chat counts as not copied.
+Mora warns when more than half of them
 are not copied. The count comes from the last clean sync. Mora shows no count
 when that sync failed, is too old, or used other chat settings.
 

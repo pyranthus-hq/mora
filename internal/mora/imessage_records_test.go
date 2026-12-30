@@ -317,6 +317,13 @@ func TestIMessageChatCoverage(t *testing.T) {
 	check("7 of 60 chats", true)
 	run(t, "connect", "imessage", "--all-chats")
 	check("60 of 60 chats", false)
+	// A forgotten chat is active and not copied. An empty message makes no chat active.
+	withTestVerifiedOwnerAction(t)
+	run(t, "forget", "--chat", "imessage_chat/chat-9", "--yes")
+	db.chat(62)
+	db.message(62, time.Now().Add(-time.Minute), "")
+	run(t, "sync", "imessage")
+	check("59 of 60 chats", false)
 
 	// Without the permission there is no count at all, not an old one.
 	// The failure stamp has a grain of one second, so move the last attempt back.

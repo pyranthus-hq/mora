@@ -50,7 +50,11 @@ func TestBestWinnersEqualAllWinners(t *testing.T) {
 	exec("COMMIT")
 	for _, where := range []string{"", " AND m.scope = 'global'", " AND m.scope = 'none'"} {
 		for _, pool := range []int{1, 7, 50, 500} {
-			s := winnerSearch{db: db, match: `"river" OR "stone"`, where: where, vaultDir: "/v"}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := winnerSearch{db: tx, match: `"river" OR "stone"`, where: where, vaultDir: "/v"}
 			got, err := s.best(context.Background(), pool)
 			if err != nil {
 				t.Fatal(err)
@@ -59,6 +63,7 @@ func TestBestWinnersEqualAllWinners(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			_ = tx.Rollback()
 			want := searchpkg.CapConversations(all, func(w winner) string { return w.id }, pool)
 			if len(got) != len(want) || len(got) > 0 && !reflect.DeepEqual(got, want) {
 				t.Fatalf("pool %d%s: best has %d winners, all has %d", pool, where, len(got), len(want))

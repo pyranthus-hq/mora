@@ -72,7 +72,11 @@ func PlanRecords(mm memory.MappedMemory, existing []memory.Memory, budget int) (
 	c, r := plan.conv, plan.resolver
 
 	fresh, silent := liveBlocks(c.messages, r)
-	parts := mergeStored(fresh, existing, mm.StableID)
+	current := map[string]bool{selfLabel: true, r.Resolve(c.chat.identifier): true}
+	for _, handle := range c.chat.participants {
+		current[r.Resolve(handle)] = true
+	}
+	parts := mergeStored(fresh, existing, mm.StableID, current)
 	order := settle(parts, budget)
 
 	title := renderTitle(c.chat, r)
@@ -114,8 +118,8 @@ func localDay(t time.Time) string { return t.Local().Format("2006-01-02") }
 
 // mergeStored joins the chat.db messages with the stored ones and groups them by the
 // record that must hold them. The homeNew group holds text without identity that must
-// leave the newest record.
-func mergeStored(fresh []block, existing []memory.Memory, base string) map[int][]block {
+// leave the newest record. current holds the names that people in the chat have now.
+func mergeStored(fresh []block, existing []memory.Memory, base string, current map[string]bool) map[int][]block {
 	// Archive records first, highest number first. A move always goes to a new, higher
 	// number. So when a stopped run left a message in two records, the higher one wins.
 	files := append([]memory.Memory(nil), existing...)
@@ -173,7 +177,11 @@ func mergeStored(fresh []block, existing []memory.Memory, base string) map[int][
 	// rest once.
 	seenLoose := map[string]int{}
 	var looseKept []block
+	for _, b := range merged {
+		current[b.sender] = true
+	}
 	for _, pool := range pools {
+		pool.findRenames(merged, current)
 		for pass := looseExact; pass <= looseNearDay; pass++ {
 			for i := range merged {
 				if pool.take(i, &merged[i], pass) && merged[i].home == homeNew {
@@ -224,7 +232,7 @@ func mergeStored(fresh []block, existing []memory.Memory, base string) map[int][
 		}
 		merged[i].home = 0
 		at := merged[i].at.Unix()
-		if k := sort.Search(len(spans), func(k int) bool { return spans[k].to >= at }); k < len(spans) {
+		if k := sort.Search(len(spans), func(k int) bool { return spans[k].to > at }); k < len(spans) {
 			merged[i].home = spans[k].part
 		}
 	}
@@ -552,11 +560,12 @@ func looseLines(out []looseLine, text, day string) ([]looseLine, string) {
 
 // loosePool matches the loose lines of one stored record with identified messages.
 type loosePool struct {
-	home  int
-	lines []looseLine
-	used  []bool
-	index map[string][]int // pass, day and line text to positions
-	taken map[int]bool     // messages that already found their lines
+	home    int
+	lines   []looseLine
+	used    []bool
+	index   map[string][]int  // pass, day and line text to positions
+	taken   map[int]bool      // messages that already found their lines
+	renamed map[string]string // a name in this record to the name the person has now
 }
 
 const (
@@ -573,6 +582,56 @@ func newLoosePool(home int, lines []looseLine) *loosePool {
 		p.index[label] = append(p.index[label], i)
 	}
 	return p
+}
+
+func labelOf(line string) string {
+	label, _, ok := strings.Cut(line, ": ")
+	if !ok {
+		return ""
+	}
+	return label
+}
+
+// findRenames decides which old names stand for a name of today. The same text on the
+// same day is not enough, because two people can both write "Yes": then one of them
+// would lose a message. So the old name must be gone from the chat, the new name must
+// be new to this record, and most lines under the old name must fit the new one.
+func (p *loosePool) findRenames(messages []block, current map[string]bool) {
+	lines, votes := map[string]int{}, map[string]map[string]int{}
+	for _, l := range p.lines {
+		lines[labelOf(l.text)]++
+	}
+	seen := map[string]bool{}
+	for _, b := range messages {
+		first, _, _ := strings.Cut(b.text, "\n")
+		key := "l" + b.day + "\x00" + afterLabel(first)
+		if lines[b.sender] > 0 || seen[key+"\x00"+b.sender] {
+			continue
+		}
+		seen[key+"\x00"+b.sender] = true
+		for _, at := range p.index[key] {
+			if old := labelOf(p.lines[at].text); old != "" && !current[old] {
+				if votes[old] == nil {
+					votes[old] = map[string]int{}
+				}
+				votes[old][b.sender]++
+			}
+		}
+	}
+	p.renamed = map[string]string{}
+	for old, names := range votes {
+		for name, n := range names {
+			if n*2 > lines[old] {
+				p.renamed[old] = name
+			}
+		}
+	}
+}
+
+// sameSpeaker reports whether a stored line can be the words of sender.
+func (p *loosePool) sameSpeaker(line, sender string) bool {
+	old := labelOf(line)
+	return old == sender || p.renamed[old] == sender && sender != ""
 }
 
 func afterLabel(line string) string {
@@ -606,8 +665,13 @@ func (p *loosePool) take(id int, b *block, pass int) bool {
 			if at+len(want) > len(p.lines) {
 				continue
 			}
+			if pass != looseExact && b.sender != "" && labelOf(want[0]) != "" && !p.sameSpeaker(p.lines[at].text, b.sender) {
+				continue
+			}
 			for i := range want {
-				if p.used[at+i] || i > 0 && strings.TrimRight(p.lines[at+i].text, " \t\r") != strings.TrimRight(want[i], " \t\r") {
+				have, line := strings.TrimRight(p.lines[at+i].text, " \t\r"), strings.TrimRight(want[i], " \t\r")
+				renamed := pass != looseExact && labelOf(line) == b.sender && p.sameSpeaker(have, b.sender) && afterLabel(have) == afterLabel(line)
+				if p.used[at+i] || i > 0 && have != line && !renamed {
 					continue next
 				}
 			}

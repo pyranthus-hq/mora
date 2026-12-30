@@ -307,3 +307,39 @@ func TestRandomHistoriesLoseNothing(t *testing.T) {
 		}
 	}
 }
+
+// Two people can write the same words on one day. Text of an old record without
+// message identity belongs to one of them only.
+func TestLooseTextOfAnotherPersonIsKept(t *testing.T) {
+	at := time.Date(2026, 5, 4, 12, 0, 0, 0, time.Local)
+	old := memory.Memory{ID: "imessage_chat/g", Provider: "imessage", Type: "imessage", Text: "## 2026-05-04\nalice@example.com: Yes\nold-name: Hello"}
+	c := convInput{guid: "g", chat: conversation{isGroup: true, participants: []string{"alice@example.com", "bob@example.com", "new-name"}},
+		messages: []renderMessage{{guid: "1", date: at, sender: "bob@example.com", text: "Yes"}, {guid: "2", date: at.Add(time.Minute), sender: "new-name", text: "Hello"}}}
+	all := ""
+	for _, r := range plan(c, nil, []memory.Memory{old}, testBudget) {
+		all += r.Body + "\n"
+	}
+	for text, want := range map[string]int{"alice@example.com: Yes": 1, "bob@example.com: Yes": 1, "new-name: Hello": 1, "old-name: Hello": 0} {
+		if got := strings.Count(all, text); got != want {
+			t.Errorf("%q is there %d times, want %d:\n%s", text, got, want, all)
+		}
+	}
+}
+
+// The newest message stays in the main record, also inside the second in which an
+// archive record ends.
+func TestNewestMessageOfASharedSecondStaysInTheMainRecord(t *testing.T) {
+	at := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
+	var c convInput
+	c.guid = "g"
+	for i := range 40 {
+		c.messages = append(c.messages, renderMessage{guid: fmt.Sprint(i), date: at, fromMe: true, text: strings.Repeat("word ", 20)})
+	}
+	v := &vaultSim{}
+	v.sync(c, nil, 1000, -1)
+	c.messages = append(c.messages, renderMessage{guid: "last", date: at.Add(900 * time.Millisecond), fromMe: true, text: "newest"})
+	v.sync(c, nil, 1000, -1)
+	if body := v.files["imessage_chat/g"].Body; !strings.Contains(body, "newest") {
+		t.Fatalf("the newest message is not in the main record:\n%s", body)
+	}
+}

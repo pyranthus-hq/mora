@@ -114,7 +114,7 @@ func writeIMessageConversationRecords(cfg Config, archives imessageArchives, mm 
 const activeChatWindow = 30 * 24 * time.Hour
 
 type chatCounter interface {
-	ActiveChats(ctx context.Context, activeSince, windowSince time.Time) (copied, active int, err error)
+	ActiveChats(ctx context.Context, activeSince, windowSince time.Time) (eligible []string, active int, err error)
 }
 
 // iMessageChoice fingerprints every setting that decides which chats are copied.
@@ -124,15 +124,26 @@ func iMessageChoice(s Source) string {
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-// countActiveChats returns nil when the fetcher cannot count.
-func countActiveChats(ctx context.Context, fetcher any, s Source, window memory.FetchWindow) (*memory.ChatCoverage, error) {
+// countActiveChats counts a chat as copied when its record exists, so a chat that
+// `mora forget` keeps out is not counted. It returns nil when the fetcher cannot count.
+func countActiveChats(ctx context.Context, cfg Config, fetcher any, s Source, window memory.FetchWindow) (*memory.ChatCoverage, error) {
 	counter, ok := fetcher.(chatCounter)
 	if !ok {
 		return nil, nil
 	}
-	copied, active, err := counter.ActiveChats(ctx, time.Now().Add(-activeChatWindow), window.Since)
+	eligible, active, err := counter.ActiveChats(ctx, time.Now().Add(-activeChatWindow), window.Since)
 	if err != nil {
 		return nil, err
+	}
+	copied := 0
+	for _, id := range eligible {
+		_, err := os.Stat(ingestpkg.MappedTargetPath(cfg, memory.MappedMemory{Provider: "imessage", StableID: id}))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if err == nil {
+			copied++
+		}
 	}
 	return &memory.ChatCoverage{Copied: copied, Active: active, Choice: iMessageChoice(s)}, nil
 }
