@@ -212,8 +212,8 @@ type Coverage struct {
 
 // listedAs returns the spelling under which the rebuild listed the file at path.
 // A marker names the folder after the scope, and on a file system that ignores
-// case the folder on disk can differ: project/experiments finds
-// project/Experiments. Without this the marker matches no listed path, and no
+// case the folder on disk can differ: project/sample finds
+// project/Sample. Without this the marker matches no listed path, and no
 // rebuild ever retires it. Only file identity decides, because on Linux the two
 // are different folders. A path that is not on disk keeps its spelling.
 func (c Coverage) listedAs(path string) string {
