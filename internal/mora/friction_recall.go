@@ -125,10 +125,12 @@ var frictionCommonWords = func() map[string]bool {
 // rankFriction orders rows by the rare words they share with the query and
 // drops weak matches. A match needs one rare word that is not a trifle in the
 // query, or at least two uncommon words that carry half of the query's weight.
-// It must also come near the best match: a long query shares some word with
-// most reports.
+// A query with exactly the words of the problem always matches, also when all
+// of them are common. A match must also come near the best match: a long query
+// shares some word with most reports.
 func rankFriction(rows []frictionRecallRow, query string) []frictionRecallRow {
 	terms := hookspkg.RecallTokens(query)
+	exact := slices.Sorted(slices.Values(terms))
 	words := make([]map[string]bool, len(rows))
 	df := map[string]int{}
 	for i, row := range rows {
@@ -168,7 +170,8 @@ func rankFriction(rows []frictionRecallRow, query string) []frictionRecallRow {
 				uncommon++
 			}
 		}
-		if (strong && score >= total*0.15) || (uncommon >= 2 && score >= total/2) {
+		same := slices.Equal(slices.Sorted(slices.Values(hookspkg.RecallTokens(row.Report.Symptom))), exact)
+		if same || (strong && score >= total*0.15) || (uncommon >= 2 && score >= total/2) {
 			hits = append(hits, scored{row, score})
 		}
 	}

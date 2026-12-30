@@ -358,10 +358,8 @@ func cmdReview(ctx context.Context, args []string, stdout, stderr io.Writer, std
 	if err != nil {
 		return err
 	}
-	imported, err := importedFrictionPaths(cfg)
-	if err != nil {
-		return err
-	}
+	imported, bad := importedFrictionPaths(cfg)
+	warnBadFrictionRuns(cfg, bad, stderr)
 	if *list {
 		return printReviewList(notes, len(imported), *jsonOut, stdout)
 	}

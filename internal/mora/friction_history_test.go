@@ -1,6 +1,7 @@
 package mora
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -46,12 +47,22 @@ func (s dronaStore) digest(fields map[string]any) string {
 
 func (s dronaStore) report(scope, summary string, refs ...string) string {
 	s.t.Helper()
+	return s.facetReport(scope, summary, "", "", "", refs...)
+}
+
+func (s dronaStore) facetReport(scope, summary, tool, errorClass, resource string, refs ...string) string {
+	s.t.Helper()
 	if refs == nil {
 		refs = []string{"session:s1"}
 	}
 	f := map[string]any{"kind": "tool-fault", "subject": "tool: x", "summary": summary, "expected": nil, "source_refs": refs, "trust": "observed"}
 	if scope != "" {
 		f["context"] = map[string]any{"scope": scope, "task": "a made-up task"}
+	}
+	for k, v := range map[string]string{"tool": tool, "error_class": errorClass, "resource": resource} {
+		if v != "" {
+			f[k] = v
+		}
 	}
 	id := "feedback-" + s.digest(f)[:16]
 	f["feedback_id"], f["observed_at"], f["reporter"], f["v"] = id, "2026-03-01T10:00:00Z", "agent", 1
@@ -272,10 +283,6 @@ func TestDronaHistoryImportAndUndo(t *testing.T) {
 	confirmed := edit(frictionID("project:two", "report", assigned), memory.TentativeTag, "kept")
 	if notes := review(); len(notes) != 1 || notes[0].ID != changed {
 		t.Fatalf("an edited record must come back to the review list: %+v", notes)
-	}
-	run(t, "index", "rebuild")
-	if saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg); err != nil || saved != 1 {
-		t.Fatalf("the notice must count the edited record: %d %v", saved, err)
 	}
 	var undone frictionUndoResult
 	b.decode(b.ok(b.out, "undo", first.RunID, "--apply"), &undone)
@@ -542,4 +549,127 @@ func TestFrictionUndoLeavesAFileInPlaceOfItsFolder(t *testing.T) {
 	}
 	put(func() error { return os.WriteFile(dir, []byte("mine"), 0o600) })
 	put(func() error { return os.Mkdir(dir, 0o755) })
+}
+
+// A receipt that cannot be used must never hide an agent's note, and must not
+// stop the review.
+func TestBadImportReceiptHidesNothing(t *testing.T) {
+	b := newFrictionBench(t)
+	cfg := mustConfig(t)
+	s := newDronaStore(t)
+	s.report("project:one", "Quokka importer drops rows")
+	good := b.importStore(b.out, s)
+	s.report("project:one", "Marmot exporter stops")
+	lost := b.importStore(b.out, s)
+	if _, err := callMCPTool(testCtx(t), "write_memory", map[string]any{"scope": "project:one", "type": "fact", "title": "real", "text": "An agent wrote this"}); err != nil {
+		t.Fatal(err)
+	}
+	run(t, "index", "rebuild")
+	receipt := filepath.Join(frictionRunDir(cfg), lost.RunID+".json")
+	whole, err := os.ReadFile(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name, file string, want int) {
+		t.Helper()
+		saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg)
+		if err != nil || saved != want {
+			t.Errorf("%s: the notice counts %d (%v), want %d", name, saved, err, want)
+		}
+		if reviewNotice(testCtx(t), cfg) == "" {
+			t.Errorf("%s: no notice", name)
+		}
+		for _, args := range [][]string{{"review", "--list", "--json"}, {"confirm", "--list", "--json"}} {
+			var out, stderr bytes.Buffer
+			if err := Run(testCtx(t), args, &out, &stderr, strings.NewReader("")); err != nil {
+				t.Errorf("%s: %v: %v", name, args, err)
+				continue
+			}
+			var r struct{ Notes, Tentative []json.RawMessage }
+			b.decode(out.String(), &r)
+			if n := len(r.Notes) + len(r.Tentative); n != want {
+				t.Errorf("%s: %v lists %d, want %d", name, args, n, want)
+			}
+			if (file != "") != strings.Contains(stderr.String(), "not a readable import receipt") || !strings.Contains(stderr.String(), file) {
+				t.Errorf("%s: %v warned %q", name, args, stderr.String())
+			}
+		}
+	}
+	check("healthy", "", 1)
+	stray := filepath.Join(frictionRunDir(cfg), "notes.json")
+	put(stray, "{}")
+	check("stray file", "notes.json", 1)
+	if err := os.Remove(stray); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"cut short":  string(whole[:len(whole)/2]),
+		"other run":  strings.Replace(string(whole), lost.RunID, good.RunID, 1),
+		"bad scope":  strings.Replace(string(whole), "project:one", "../../x", 1),
+		"not a list": `{"version":1,"id":"` + lost.RunID + `","records":3}`,
+	} {
+		put(receipt, body)
+		check(name, lost.RunID, 2)
+	}
+	// The damaged receipt could be the newer owner of the same records.
+	if _, err := b.try(b.out, "", "undo", good.RunID, "--apply"); err == nil {
+		t.Error("undo ran beside a damaged receipt")
+	}
+	put(receipt, string(whole))
+	check("repaired", "", 1)
+	if r := b.undo(b.out, good.RunID, "--apply"); r.Counts["removed"] != 1 {
+		t.Errorf("undo after the repair: %+v", r.Counts)
+	}
+}
+
+// The notice goes out with each write, brief and hook, so it opens no imported
+// file: it gives the same count when the files are gone.
+func TestReviewNoticeOpensNoImportedFile(t *testing.T) {
+	b := newFrictionBench(t)
+	cfg := mustConfig(t)
+	s := newDronaStore(t)
+	id := s.report("project:one", "Quokka importer drops rows")
+	run(t, "write", "--title", "plain", "--text", "an ordinary note")
+	b.importStore(b.out, s)
+	if err := os.Remove(mustMemoryPath(t, cfg, Memory{Scope: "project:one", ID: frictionID("project:one", "report", id)})); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg); err != nil || saved != 1 { // the plain note
+		t.Fatalf("the notice read the file: %d %v", saved, err)
+	}
+}
+
+func TestDronaImportKeepsRecordedRepeatKeys(t *testing.T) {
+	b := newFrictionBench(t)
+	s := newDronaStore(t)
+	s.facetReport("project:one", "Quokka upload stops", "Quokka CLI", "quota_reached", "")
+	s.facetReport("project:one", "Quokka upload stops again", "quokka cli", "quota_reached", "")
+	s.facetReport("project:one", "Marmot page is blank", "marmot", "blank-page", "app/Main.ts")
+	s.facetReport("project:one", "Quokka is slow", "quokka cli", "", "") // a tool alone names no problem
+	s.report("project:one", "Walrus quota_reached")                      // no guess from the text
+	held := s.facetReport("project:one", "Zebrafish helper closes", "zebrafish", "passport-scan", "")
+	if r := b.importStore(b.out, s); r.Added != 6 {
+		t.Fatalf("import: %+v", r)
+	}
+	var r struct {
+		Results []frictionRepeat
+		Without int `json:"without_signature"`
+	}
+	b.decode(b.ok(b.one, "repeats"), &r)
+	got := map[string]int{}
+	for _, x := range r.Results {
+		got[x.Signature] = x.Count
+	}
+	if len(got) != 2 || got["quokka-cli:quota_reached"] != 2 || got["marmot:blank-page:app/main.ts"] != 1 || r.Without != 3 {
+		t.Fatalf("repeats: %+v, %d without", got, r.Without)
+	}
+	if rows := b.recall(b.one, held); len(rows) != 1 || rows[0].Report.Signature != "" {
+		t.Fatalf("a key that a safety check stops must cost the key only: %+v", rows)
+	}
 }

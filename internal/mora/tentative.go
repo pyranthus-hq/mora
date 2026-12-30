@@ -104,10 +104,8 @@ func cmdConfirm(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		if err != nil {
 			return err
 		}
-		imported, err := importedFrictionPaths(cfg)
-		if err != nil {
-			return err
-		}
+		imported, bad := importedFrictionPaths(cfg)
+		warnBadFrictionRuns(cfg, bad, stderr)
 		if *jsonOut {
 			return emitReceipt(stdout, "mora.confirm", 1, confirmReceipt{Tentative: rows, ImportedHistory: len(imported)})
 		}
@@ -360,10 +358,7 @@ func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	imported, err := importedFrictionPaths(cfg)
-	if err != nil {
-		return nil, err
-	}
+	imported, _ := importedFrictionPaths(cfg)
 	rows := []tentativeRow{}
 	eachVaultMemory(cfg, files, func(m Memory, perr error) {
 		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) || imported[cleanVaultPath(m.Path)] {

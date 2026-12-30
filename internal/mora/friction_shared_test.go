@@ -225,3 +225,19 @@ func TestFrictionTakesDronaArguments(t *testing.T) {
 		t.Fatal("saved a credential")
 	}
 }
+
+func TestRecallFindsAReportOfCommonWordsByItsText(t *testing.T) {
+	b := newFrictionBench(t)
+	id := b.log(b.one, "Tests fail on build", "--expected", "green")
+	b.log(b.one, "Build tool fails the release")
+	for _, q := range []string{"tests fail on build", "build: failed test"} {
+		if rows := b.recall(b.one, q); len(rows) != 1 || rows[0].ID != id {
+			t.Errorf("%q: %+v", q, rows)
+		}
+	}
+	for _, q := range []string{"tests fail", "tests fail on build in review"} {
+		if rows := b.recall(b.one, q); len(rows) != 0 {
+			t.Errorf("%q is a weak match: %+v", q, rows)
+		}
+	}
+}

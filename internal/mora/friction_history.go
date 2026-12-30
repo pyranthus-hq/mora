@@ -70,93 +70,121 @@ type frictionRunRecord struct {
 }
 
 var frictionRunID = regexp.MustCompile(`^frun_[A-Za-z0-9_]{1,64}$`)
+var frictionMemoryID = regexp.MustCompile(`^mem_friction_(report|recovery)_[0-9a-f]{32}$`)
 
 func frictionRunDir(cfg Config) string { return filepath.Join(cfg.StateDir, "friction-imports") }
+
+// frictionRunMaxBytes is far above the receipt of any store the import accepts.
+const frictionRunMaxBytes = 32 << 20
 
 func readFrictionRun(cfg Config, id string) (frictionRun, error) {
 	var run frictionRun
 	if !frictionRunID.MatchString(id) {
 		return run, errors.New("invalid friction import run ID")
 	}
-	raw, err := os.ReadFile(filepath.Join(frictionRunDir(cfg), id+".json"))
+	path := filepath.Join(frictionRunDir(cfg), id+".json")
+	st, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return run, fmt.Errorf("no friction import run %s", id)
 	}
 	if err != nil {
 		return run, err
 	}
+	damaged := fmt.Errorf("friction import run %s is damaged", id)
+	if !st.Mode().IsRegular() || st.Size() > frictionRunMaxBytes {
+		return run, damaged
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return run, err
+	}
 	if err := json.Unmarshal(raw, &run); err != nil || run.Version != 1 || run.ID != id {
-		return run, fmt.Errorf("friction import run %s is damaged", id)
+		return run, damaged
+	}
+	for _, r := range run.Records {
+		if !frictionMemoryID.MatchString(r.MemoryID) || !validFrictionScope(r.Scope) {
+			return run, damaged
+		}
 	}
 	return run, nil
 }
 
-func listFrictionRuns(cfg Config) ([]frictionRun, error) {
+// listFrictionRuns reads the receipts. One it cannot use does not stop the
+// others: its file name goes into bad. The records of a bad receipt count as
+// normal agent notes, so damage can only make the review list longer.
+func listFrictionRuns(cfg Config) (runs []frictionRun, bad []string) {
 	entries, err := os.ReadDir(frictionRunDir(cfg))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, []string{filepath.Base(frictionRunDir(cfg))}
 	}
-	if err != nil {
-		return nil, err
-	}
-	var runs []frictionRun
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !e.Type().IsRegular() {
+		if !ok {
 			continue
 		}
 		run, err := readFrictionRun(cfg, id)
 		if err != nil {
-			return nil, err
+			bad = append(bad, e.Name())
+			continue
 		}
 		runs = append(runs, run)
 	}
-	return runs, nil
+	return runs, bad
+}
+
+func warnBadFrictionRuns(cfg Config, bad []string, stderr io.Writer) {
+	for _, name := range bad {
+		fmt.Fprintf(stderr, "warning: %q in %s is not a readable import receipt; records that only it lists are in the review list\n", name, frictionRunDir(cfg))
+	}
 }
 
 // importedFrictionPaths returns the files that are still, byte for byte, what an
 // import wrote. The review list leaves these out and counts them. A record that
-// was edited or confirmed since is not among them.
-func importedFrictionPaths(cfg Config) (map[string]bool, error) {
-	runs, err := listFrictionRuns(cfg)
-	if err != nil {
-		return nil, err
-	}
-	paths := map[string]bool{}
+// was edited or confirmed since is not among them. bad names unusable receipts.
+func importedFrictionPaths(cfg Config) (paths map[string]bool, bad []string) {
+	runs, bad := listFrictionRuns(cfg)
+	paths = map[string]bool{}
 	for _, run := range runs {
 		for _, r := range run.Records {
 			path, err := memoryPath(cfg, Memory{Scope: r.Scope, ID: r.MemoryID})
 			if err != nil {
-				return nil, err
+				continue // not left out, so it shows
 			}
 			if raw, err := os.ReadFile(path); err == nil && indexstore.ContentSHA256(raw) == r.SHA256 {
 				paths[cleanVaultPath(path)] = true
 			}
 		}
 	}
-	return paths, nil
+	return paths, bad
 }
 
-// indexedImportedFriction counts the tentative index rows of the records that
-// importedFrictionPaths leaves out of the review list, so the notice and the
-// list agree.
+// indexedImportedFriction counts the tentative index rows whose ID and scope an
+// import receipt lists. It runs for every notice, so it opens no memory file.
+// Therefore it still counts a record that somebody edited after the import. The
+// review list compares hashes and shows that record.
 func indexedImportedFriction(ctx context.Context, cfg Config, db *sql.DB) (int, error) {
-	paths, err := importedFrictionPaths(cfg)
-	if err != nil || len(paths) == 0 {
-		return 0, err
+	runs, _ := listFrictionRuns(cfg)
+	if len(runs) == 0 {
+		return 0, nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT path FROM memories WHERE id LIKE 'mem_friction_%' AND instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",")
+	listed := map[[2]string]bool{}
+	for _, run := range runs {
+		for _, r := range run.Records {
+			listed[[2]string{r.MemoryID, r.Scope}] = true
+		}
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, scope FROM memories WHERE id LIKE 'mem_friction_%' AND instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",")
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	n := 0
 	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
+		var key [2]string
+		if err := rows.Scan(&key[0], &key[1]); err != nil {
 			return 0, err
 		}
-		if paths[cleanVaultPath(path)] {
+		if listed[key] {
 			n++
 		}
 	}
@@ -183,6 +211,9 @@ type dronaReport struct {
 	Reporter   string   `json:"reporter"`
 	ObservedAt string   `json:"observed_at"`
 	SourceRefs []string `json:"source_refs"`
+	Tool       string   `json:"tool"`
+	ErrorClass string   `json:"error_class"`
+	Resource   string   `json:"resource"`
 	Context    struct {
 		Scope       string `json:"scope"`
 		Task        string `json:"task"`
@@ -258,6 +289,29 @@ func readDronaFile(path string, target any) (map[string]any, error) {
 	return fields, d.Decode(&fields)
 }
 
+// dronaSignature builds the repeat key from the fields Drona recorded for it. A
+// tool or a resource alone does not name a problem, so without an error class
+// there is no key.
+func dronaSignature(d dronaReport) string {
+	if d.ErrorClass == "" {
+		return ""
+	}
+	var parts []string
+	for _, field := range []string{d.Tool, d.ErrorClass, d.Resource} {
+		words := strings.FieldsFunc(strings.ToLower(field), func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9') && !strings.ContainsRune("_./", r)
+		})
+		if len(words) > 0 {
+			parts = append(parts, strings.Join(words, "-"))
+		}
+	}
+	key := strings.TrimLeft(strings.Join(parts, ":"), "_./:")
+	if !frictionSignature.MatchString(key) {
+		return ""
+	}
+	return key
+}
+
 func dronaReportIDOK(id string, fields map[string]any) bool {
 	identity := map[string]any{}
 	for _, k := range []string{"kind", "subject", "summary", "expected", "source_refs", "trust"} {
@@ -313,9 +367,16 @@ func historyMemory(scope string, r frictionRecord, refs []string) (Memory, strin
 		}
 		return m, strings.Join(tentativeHoldReasons(m), ", ")
 	}
+	key := r.Signature
+	r.Signature = ""
 	m, reason := check(r)
 	if reason != "" {
 		return m, reason
+	}
+	// The key is an extra: one that a safety check stops must not cost the report.
+	r.Signature = key
+	if _, reason := check(r); reason != "" {
+		r.Signature = ""
 	}
 	for _, ref := range refs {
 		next := r
@@ -487,7 +548,7 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 			continue
 		}
 		ok, err := plan(scope, frictionRecord{Kind: "report", SourceID: id, Author: d.Reporter, Source: "drona", At: d.ObservedAt,
-			Symptom: d.Summary, Expected: d.Expected, Category: dronaFeedbackCategory[d.Kind],
+			Symptom: d.Summary, Expected: d.Expected, Category: dronaFeedbackCategory[d.Kind], Signature: dronaSignature(d),
 			Task: d.Context.Task, Environment: d.Context.Environment}, d.SourceRefs)
 		if err != nil {
 			return nil, nil, err
@@ -539,13 +600,11 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 // and a second import adds the rest under a run of its own.
 func writeDronaImport(ctx context.Context, cfg Config, res *frictionImportResult, planned []Memory) error {
 	now := time.Now().UTC()
-	runs, err := listFrictionRuns(cfg)
-	if err != nil {
-		return err
-	}
-	run := frictionRun{Version: 1, ID: "frun_" + newID(), Seq: 1, StartedAt: now.Format(time.RFC3339)}
+	// A bad receipt may hold a number of its own, so leave room for it.
+	runs, bad := listFrictionRuns(cfg)
+	run := frictionRun{Version: 1, ID: "frun_" + newID(), Seq: 1 + len(bad), StartedAt: now.Format(time.RFC3339)}
 	for _, old := range runs {
-		run.Seq = max(run.Seq, old.Seq+1)
+		run.Seq = max(run.Seq, old.Seq+1+len(bad))
 	}
 	for _, m := range planned {
 		saved := m
@@ -649,14 +708,15 @@ func undoFrictionRun(ctx context.Context, cfg Config, f frictionFlags, stderr io
 		return only == nil || !slices.ContainsFunc(run.Records, func(r frictionRunRecord) bool { return !slices.Contains(only, r.Scope) })
 	}
 	if len(f.args) == 0 {
-		runs, err := listFrictionRuns(cfg)
+		runs, bad := listFrictionRuns(cfg)
+		warnBadFrictionRuns(cfg, bad, stderr)
 		res := &frictionUndoResult{Runs: []map[string]any{}}
 		for _, run := range runs {
 			if inReach(run) {
 				res.Runs = append(res.Runs, map[string]any{"run_id": run.ID, "started_at": run.StartedAt, "records": len(run.Records)})
 			}
 		}
-		return res, err
+		return res, nil
 	}
 	run, err := readFrictionRun(cfg, f.args[0])
 	if err != nil {
@@ -682,9 +742,10 @@ func undoFrictionRun(ctx context.Context, cfg Config, f frictionFlags, stderr io
 }
 
 func undoFrictionRecords(ctx context.Context, cfg Config, run frictionRun, apply bool, stderr io.Writer) (*frictionUndoResult, error) {
-	runs, err := listFrictionRuns(cfg)
-	if err != nil {
-		return nil, err
+	runs, bad := listFrictionRuns(cfg)
+	warnBadFrictionRuns(cfg, bad, stderr)
+	if apply && slices.ContainsFunc(bad, func(name string) bool { return strings.HasPrefix(name, "frun_") }) {
+		return nil, errors.New("friction undo refused: a damaged receipt could belong to a newer import of the same records; move it out of the folder first")
 	}
 	newer := map[frictionRunRecord]bool{}
 	var created []string // by any import: undoing two of them in any order leaves no folder
@@ -697,6 +758,7 @@ func undoFrictionRecords(ctx context.Context, cfg Config, run frictionRun, apply
 		}
 	}
 	res := &frictionUndoResult{RunID: run.ID, Applied: apply, Counts: map[string]int{}, Records: []frictionUndoRecord{}}
+	var err error
 	reconcile := false
 	emptied := map[string]bool{} // folders that lost a record now, and their parents
 	for _, r := range run.Records {

@@ -1081,7 +1081,7 @@ records use it that way: a normal note in that scope does not appear in recall.
 - **recall** returns your project and `project:tooling`. Each result has its
   scope, the problem, every recovery, and `fix`: `worked`, `worked once, later
   failed or disproved`, or `no fix known`. Results rank by the rare words that they
-  share with the query. One common word is not a match. An ID returns its report.
+  share with the query. One common word is not a match, but the full words of a report are. An ID returns its report.
 - **repeats** counts reports for each signature, with the first and last date.
 
 Capture honors the vault's MCP write policy. A pending proposal becomes visible
@@ -1112,6 +1112,11 @@ imports every project. From a bound folder it imports that project and
 - **Review.** `mora review` and `mora confirm --list` leave unchanged imported
   records out and print how many there are. An edited record comes back into the
   list. The mark is a receipt in the state directory, so no tag or text can set it.
+  Mora warns about a receipt that it cannot read, and shows its records in the
+  list. The short review notice opens no file, so it does not count an edited
+  record until you open the list.
+- **Repeat key.** A report gets the key `tool:error-class:resource` from the
+  fields that Drona recorded. Without an error class it gets no key.
 - **Repeat.** A second import adds only what is new. A later recovery joins its
   report. Different content for a saved ID is refused.
 - **Undo.** `mora friction undo` lists the imports. `mora friction undo RUN-ID`
