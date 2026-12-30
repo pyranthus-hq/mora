@@ -70,7 +70,7 @@ func indexUpsert(ctx context.Context, cfg Config, m Memory) error {
 // busy_timeout rather than replacing it: an attempt can itself block for that
 // long inside SQLite's busy handler, so the worst-case surfacing latency is
 // this deadline plus one wait, not this deadline.
-const indexUpsertBusyDeadline = 5 * time.Second
+var indexUpsertBusyDeadline = 5 * time.Second // a variable only so that a test can shorten it
 
 // retryWhileIndexBusy re-runs op while it reports SQLite contention, until the
 // deadline. It exists because busy_timeout is a per-WAIT budget, not a

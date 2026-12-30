@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pyranthus-hq/mora/internal/config"
 	_ "modernc.org/sqlite"
@@ -81,9 +82,13 @@ func ReadOnlyDSN(cfg config.Config) string {
 //     even mode=ro connections read-write, so a reader can create the -wal/-shm
 //     sidecars — there is no read-only-WAL breakage here.
 
+// WriterBusyTimeout is how long SQLite itself waits for the writer lock before it
+// answers SQLITE_BUSY. It is a variable only so that a test can shorten the wait.
+var WriterBusyTimeout = 15 * time.Second
+
 // ReadWriteDSN returns the serialized WAL-writer SQLite DSN.
 func ReadWriteDSN(cfg config.Config) string {
-	return Path(cfg) + "?_txlock=immediate&_pragma=busy_timeout(15000)&_pragma=journal_mode(WAL)"
+	return fmt.Sprintf("%s?_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)", Path(cfg), WriterBusyTimeout.Milliseconds())
 }
 
 // openIndexRO opens the index read-only, refusing to serve a schema this
