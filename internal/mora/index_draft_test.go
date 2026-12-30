@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +36,29 @@ func afterDraft(t *testing.T, hook func(Config)) *bool {
 	}
 	t.Cleanup(func() { testHookRebuildDrafted = nil })
 	return &ran
+}
+
+func stagedTableNames(t *testing.T, cfg Config) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", roIndexDSN(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE name LIKE 'rebuild\_%' ESCAPE '\'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	return names
 }
 
 func searchIDs(t *testing.T, cfg Config, word string) []string {
@@ -143,12 +168,19 @@ func TestStagedRebuildEqualsAPlainOne(t *testing.T) {
 	t.Cleanup(func() { stageMinimum = old })
 	for step := range 20 {
 		change(step)
-		if step%3 != 0 {
-			afterDraft(t, func(Config) { change(step + 100) })
-		}
+		staging := false
+		afterDraft(t, func(Config) {
+			staging = step > 0 && slices.Contains(stagedTableNames(t, cfg), "rebuild_memories_fts")
+			if step%3 != 0 {
+				change(step + 100)
+			}
+		})
 		stageMinimum = 0
 		if _, err := rebuildIndex(ctx, cfg); err != nil {
 			t.Fatal(err)
+		}
+		if !staging && step > 0 { // the first one builds the schema and stages nothing
+			t.Fatalf("step %d staged no tables", step)
 		}
 		staged := indexContents(t, cfg)
 		stageMinimum = 1 << 30
@@ -169,27 +201,6 @@ func TestDeadRebuildLeavesTheIndexUsable(t *testing.T) {
 	if _, err := rebuildIndex(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	stagedNames := func() []string {
-		db, err := sql.Open("sqlite", roIndexDSN(cfg))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		rows, err := db.Query(`SELECT name FROM sqlite_master WHERE name LIKE 'rebuild\_%' ESCAPE '\'`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var names []string
-		for rows.Next() {
-			var n string
-			if err := rows.Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			names = append(names, n)
-		}
-		return names
-	}
 	leave := func() {
 		db, err := sql.Open("sqlite", rwIndexDSN(cfg))
 		if err != nil {
@@ -199,7 +210,7 @@ func TestDeadRebuildLeavesTheIndexUsable(t *testing.T) {
 		if err := stageTextTables(ctx, cfg, db, "", []Memory{coreBIdxmem("mem_x", "global", "insight", "Half", "halfbody")}); err != nil {
 			t.Fatal(err)
 		}
-		if names := stagedNames(); !slices.Contains(names, "rebuild_memories_fts") {
+		if names := stagedTableNames(t, cfg); !slices.Contains(names, "rebuild_memories_fts") {
 			t.Fatalf("precondition: staged tables = %v", names)
 		}
 	}
@@ -217,7 +228,7 @@ func TestDeadRebuildLeavesTheIndexUsable(t *testing.T) {
 		if _, err := rebuild(); err != nil {
 			t.Fatal(err)
 		}
-		if names := stagedNames(); len(names) != 0 {
+		if names := stagedTableNames(t, cfg); len(names) != 0 {
 			t.Fatalf("%s left staged tables: %v", name, names)
 		}
 	}
@@ -235,7 +246,7 @@ func TestRebuildTurnHonoursCancellation(t *testing.T) {
 	if _, err := rebuildIndex(ctx, cfg); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a rebuild without its turn returned %v", err)
 	}
-	if _, err := rebuildIndex(withTurnLimit(context.Background(), time.Millisecond), cfg); err == nil || isIndexBusyErr(err) {
+	if _, err := rebuildIndex(withWaitLimit(context.Background(), time.Millisecond), cfg); err == nil || isIndexBusyErr(err) {
 		t.Fatalf("a rebuild past its limit returned %v", err)
 	}
 	release()
@@ -273,5 +284,132 @@ func TestRebuildRetiresAMarkerWithAnotherCase(t *testing.T) {
 	}
 	if got := searchIDs(t, cfg, "casebody"); len(got) != 1 {
 		t.Fatalf("search: %v", got)
+	}
+}
+
+// Notes that another process publishes after the draft must not send the slow model
+// to work while the rebuild keeps every writer out.
+func TestRebuildEmbedsLateNotesWithoutTheWriterLock(t *testing.T) {
+	var cfg Config
+	watch, underLock := false, 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"models":[{"name":"nomic-embed-text","digest":"d"}]}`))
+	})
+	mux.HandleFunc("/api/embeddings", func(w http.ResponseWriter, _ *http.Request) {
+		if watch {
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath(cfg))+"?_txlock=immediate&_pragma=busy_timeout(0)")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer db.Close()
+			if tx, err := db.Begin(); err != nil {
+				underLock++
+			} else {
+				_ = tx.Rollback()
+			}
+		}
+		_, _ = w.Write([]byte(`{"embedding":[1,0,0,0]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cfg = gate2Vault(t)
+	t.Setenv("MORA_EMBEDDER", "ollama")
+	t.Setenv("MORA_OLLAMA_URL", srv.URL)
+	t.Setenv("MORA_OLLAMA_MODEL", "nomic-embed-text")
+	add := func(name string, n int) {
+		for i := range n {
+			if err := writeMemory(cfg, Memory{ID: fmt.Sprint(name, i), Scope: "global", Type: "note", Title: name, Text: fmt.Sprint(name, " body ", i), CreatedAt: "2026-10-01T00:00:00Z"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("early", 3)
+	for name, rebuild := range map[string]func() (int, error){
+		"full":    func() (int, error) { return rebuildIndex(testCtx(t), cfg) },
+		"refresh": func() (int, error) { return refreshIndex(testCtx(t), cfg) },
+	} {
+		if _, err := rebuildIndex(testCtx(t), cfg); err != nil {
+			t.Fatal(err)
+		}
+		afterDraft(t, func(Config) { add("late"+name, 4*lateEmbeds); watch = true })
+		n, err := rebuild()
+		if err != nil {
+			t.Fatal(err)
+		}
+		watch = false
+		if underLock > 0 {
+			t.Errorf("%s: %d of %d late notes were embedded under the writer lock", name, underLock, 4*lateEmbeds)
+		}
+		db, err := sql.Open("sqlite", roIndexDSN(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var vectors int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM mem_vectors`).Scan(&vectors); err != nil || vectors != n {
+			t.Errorf("%s: %d vectors for %d notes, %v", name, vectors, n, err)
+		}
+		_ = db.Close()
+	}
+}
+
+// Without a usable index a write runs a rebuild itself. Its wait for the rebuild of
+// another process must keep the limit of a write.
+func TestWriteOnAColdIndexKeepsItsLimit(t *testing.T) {
+	old := writeWaitLimit
+	writeWaitLimit = 200 * time.Millisecond
+	t.Cleanup(func() { writeWaitLimit = old })
+	cfg := gate2Vault(t)
+	m := gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "Cold", "coldbody"))
+	if err := os.Remove(dbPath(cfg)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	release, err := takeRebuildTurn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := indexUpsert(ctx, cfg, m); err == nil || ctx.Err() != nil {
+		t.Fatalf("the write did not stop at its limit: %v", err)
+	}
+	if _, err := indexDelete(ctx, cfg, m.ID); err == nil || ctx.Err() != nil {
+		t.Fatalf("the delete did not stop at its limit: %v", err)
+	}
+}
+
+// Two processes can share an index and keep their state apart.
+func TestRebuildIsSeenFromAnotherStateFolder(t *testing.T) {
+	cfg := gate2Vault(t)
+	other := cfg
+	other.StateDir = t.TempDir()
+	release, err := takeRebuildTurn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !otherRebuildAlive(other, "") {
+		t.Error("a live rebuild was not seen")
+	}
+	release()
+	if otherRebuildAlive(other, "") {
+		t.Error("a rebuild was seen after its end")
+	}
+}
+
+// Commitments say whether a source was stale. A draft from before a source went
+// stale must not be stored after it.
+func TestDraftCommitmentsNeedTheSameSourceState(t *testing.T) {
+	cfg := gate2Vault(t)
+	now := indexClock().UTC()
+	sure := commitmentSnapshotUncertain(cfg, now)
+	d := &rebuildDraft{key: "k", at: now, uncertain: sure, commitments: []Commitment{{Summary: "from the draft"}}}
+	if got := d.commitmentsFor("k", governance{}, corpus{}, cfg, now); len(got) != 1 {
+		t.Fatalf("an unchanged draft was not used: %v", got)
+	}
+	d.uncertain = !sure
+	if got := d.commitmentsFor("k", governance{}, corpus{}, cfg, now); len(got) != 0 {
+		t.Fatalf("a draft with another source state was used: %v", got)
 	}
 }

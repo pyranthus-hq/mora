@@ -98,10 +98,11 @@ func scheduleAuthoredReconciliation(cfg Config) {
 // catch-up, so callers must leave their pending op in place and health remains
 // honestly dirty until that committed rebuild covers it.
 //
-// The note is already in search, so the caller does not wait long for the rebuild
-// of another process. If that one outlasts the limit, the marker stays.
+// The note is already in search, so the caller waits at most catchUpWaitLimit for
+// the rebuilds of other processes, and starts no further rebuild of its own after
+// that. What is left keeps its marker.
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
-	ctx = withTurnLimit(ctx, writeWaitLimit)
+	ctx = withWaitLimit(ctx, catchUpWaitLimit)
 	for range authoredReconcileElections {
 		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
 		if err != nil || !elected {
@@ -117,6 +118,9 @@ func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 		}
 		if !authoredMarkersMoved(ops, before) {
 			return nil
+		}
+		if waitLimitPassed(ctx) {
+			break
 		}
 	}
 	return errAuthoredWritesKeepArriving
@@ -301,6 +305,9 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		// A marker that did not move had its chance: another pass cannot retire it.
 		if !authoredMarkersMoved(ops, before) {
 			return true, before, nil
+		}
+		if waitLimitPassed(ctx) {
+			break
 		}
 	}
 	// A writer raced the final snapshot. Its durable marker remains;

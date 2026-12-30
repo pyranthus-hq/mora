@@ -21,10 +21,14 @@ func rebuildTurnPath(cfg Config) string {
 	return filepath.Join(cfg.DataDir, "index-rebuild.lock")
 }
 
-const (
+var ( // variables only so that a test can shorten them
 	// rebuildWaitLimit ends a rebuild's wait for another one that lives but does
 	// not move. A rebuild of a large vault on a slow disk has taken four minutes.
 	rebuildWaitLimit = 15 * time.Minute
+	// catchUpWaitLimit is the same for the rebuild that a write command runs after
+	// its note is in search. That rebuild only brings the graph, the vectors and the
+	// commitments up to date, and a later one can do it too.
+	catchUpWaitLimit = 15 * time.Second
 	// writeWaitLimit is after how long a write starts no new try. An agent waits
 	// for that write. With the last try the write ends within a minute, and the
 	// note is then in the vault but not yet in search. A rebuild of this version
@@ -32,12 +36,26 @@ const (
 	writeWaitLimit = 40 * time.Second
 )
 
-type turnLimitKey struct{}
+type waitDeadlineKey struct{}
 
-// withTurnLimit shortens the wait for the rebuild turn for a command that an
-// agent waits for, such as mora write.
-func withTurnLimit(ctx context.Context, limit time.Duration) context.Context {
-	return context.WithValue(ctx, turnLimitKey{}, limit)
+// withWaitLimit sets one moment after which nothing below ctx starts another wait
+// for a rebuild. An earlier moment that is already set stays.
+func withWaitLimit(ctx context.Context, limit time.Duration) context.Context {
+	at := time.Now().Add(limit)
+	if set, ok := waitDeadline(ctx); ok && set.Before(at) {
+		return ctx
+	}
+	return context.WithValue(ctx, waitDeadlineKey{}, at)
+}
+
+func waitDeadline(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(waitDeadlineKey{}).(time.Time)
+	return at, ok
+}
+
+func waitLimitPassed(ctx context.Context) bool {
+	at, ok := waitDeadline(ctx)
+	return ok && time.Now().After(at)
 }
 
 // takeRebuildTurn waits until no other rebuild of this index runs.
@@ -46,20 +64,17 @@ func takeRebuildTurn(ctx context.Context, cfg Config) (release func(), err error
 	if err != nil {
 		return nil, err
 	}
-	limit, ok := ctx.Value(turnLimitKey{}).(time.Duration)
-	if !ok {
-		limit = rebuildWaitLimit
-	}
-	for deadline := time.Now().Add(limit); ; {
+	ctx = withWaitLimit(ctx, rebuildWaitLimit)
+	for start := time.Now(); ; {
 		// The lock call names contention differently on each system, so every
 		// error is retried; one that is not contention ends at the limit.
 		lockErr := leasefile.TryLock(f)
 		if lockErr == nil {
 			return func() { _ = leasefile.Unlock(f); _ = f.Close() }, nil
 		}
-		if time.Now().After(deadline) {
+		if waitLimitPassed(ctx) {
 			_ = f.Close()
-			return nil, fmt.Errorf("another index rebuild did not finish in %s: %w", limit, lockErr)
+			return nil, fmt.Errorf("another index rebuild did not finish in %s: %w", time.Since(start).Round(time.Second), lockErr)
 		}
 		select {
 		case <-ctx.Done():
@@ -71,25 +86,44 @@ func takeRebuildTurn(ctx context.Context, cfg Config) (release func(), err error
 }
 
 // outwaitRebuilds is retryWhileIndexBusy for a caller that meets a live rebuild:
-// it tries again while that rebuild lives, until limit. ownRun is the caller's own
-// rebuild, for which it must not wait.
-func outwaitRebuilds(ctx context.Context, cfg Config, limit time.Duration, ownRun string, op func() error) error {
-	for deadline := time.Now().Add(limit); ; {
-		err := retryWhileIndexBusy(ctx, op)
-		if !isIndexBusyErr(err) || ctx.Err() != nil || time.Now().After(deadline) || !otherRebuildAlive(cfg, ownRun) {
+// it tries again while that rebuild lives, until limit. The same limit holds for a
+// rebuild that op itself starts. ownRun is the caller's own rebuild, which has the
+// turn and for which it must not wait.
+func outwaitRebuilds(ctx context.Context, cfg Config, limit time.Duration, ownRun string, op func(context.Context) error) error {
+	ctx = withWaitLimit(ctx, limit)
+	for {
+		err := retryWhileIndexBusy(ctx, func() error { return op(ctx) })
+		if !isIndexBusyErr(err) || ctx.Err() != nil || waitLimitPassed(ctx) || !otherRebuildAlive(cfg, ownRun) {
 			return err
 		}
 	}
 }
 
 // otherRebuildAlive reports whether a rebuild other than ownRun runs now, in any
-// process and from any Mora version: each one keeps a receipt with its process id
-// and a heartbeat.
+// process. Every Mora version keeps a receipt with its process id and a heartbeat,
+// but in its own state folder. A rebuild of this version also has the turn, which
+// a process with another state folder sees too.
 func otherRebuildAlive(cfg Config, ownRun string) bool {
+	if ownRun == "" && rebuildTurnTaken(cfg) {
+		return true
+	}
 	for _, a := range operationActivities(cfg, cfg.OperationClock(), operationProcessAlive) {
 		if a.Kind == operationKindIndexRebuild && a.State == operationRunning && a.RunID != ownRun {
 			return true
 		}
 	}
+	return false
+}
+
+func rebuildTurnTaken(cfg Config) bool {
+	f, err := os.OpenFile(rebuildTurnPath(cfg), os.O_RDWR, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if leasefile.TryLock(f) != nil {
+		return true
+	}
+	_ = leasefile.Unlock(f)
 	return false
 }

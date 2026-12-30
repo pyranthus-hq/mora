@@ -29,6 +29,7 @@ type rebuildDraft struct {
 	review      string
 	graph       graphpkg.Result
 	commitments []Commitment
+	uncertain   bool                            // some source was not fresh at the draft
 	vecs        map[[sha256.Size]byte][]float32 // by embedded text
 	staged      int                             // memories in the staged tables; 0 means none
 	stagedKey   string                          // liveKey of those memories
@@ -129,7 +130,8 @@ func (d *rebuildDraft) graphFor(key string, g governance, c corpus) graphpkg.Res
 
 // commitmentsFor is graphFor for commitments, which also depend on the clock.
 func (d *rebuildDraft) commitmentsFor(key string, g governance, c corpus, cfg Config, now time.Time) []Commitment {
-	if d != nil && d.key != "" && d.key == key && !now.Before(d.at) {
+	// The key holds the source state at the listing; it can change until now.
+	if d != nil && d.key != "" && d.key == key && !now.Before(d.at) && d.uncertain == commitmentSnapshotUncertain(cfg, now) {
 		review, err := time.Parse(time.RFC3339Nano, d.review)
 		if d.review == "" || (err == nil && review.After(now)) {
 			return d.commitments
@@ -172,6 +174,7 @@ func (e draftEmbedder) Embed(text string) ([]float32, error) {
 // draftRebuild does the slow work of a rebuild. The caller has the rebuild turn,
 // so no other process uses the staged tables.
 func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, policy rebuildPolicy, emb Embedder) (*rebuildDraft, error) {
+	uncertain := commitmentSnapshotUncertain(cfg, indexClock())
 	inputs, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
 	paths, err := allMemoryFiles(cfg)
 	if err != nil {
@@ -182,7 +185,7 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 		return nil, err
 	}
 	files := readVaultFiles(cfg, paths, nil)
-	d := &rebuildDraft{at: indexClock().UTC(), files: make(map[string]vaultFile, len(files))}
+	d := &rebuildDraft{at: indexClock().UTC(), uncertain: uncertain, vecs: map[[sha256.Size]byte][]float32{}, files: make(map[string]vaultFile, len(files))}
 	for _, f := range files {
 		d.files[f.path] = f
 	}
@@ -215,6 +218,25 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 	return d, nil
 }
 
+// lateEmbeds is how many texts a rebuild may still send to a model while it holds
+// the writer lock, and embedPasses how often it lets the lock go to embed more
+// than that first. Each pass meets only what arrived during the one before.
+const (
+	lateEmbeds  = 8
+	embedPasses = 4
+)
+
+// notEmbedded lists the memories in live that need a vector the draft lacks.
+func (d *rebuildDraft) notEmbedded(live []Memory, kept map[string]bool) []Memory {
+	var out []Memory
+	for _, m := range live {
+		if _, ok := d.vecs[sha256.Sum256([]byte(embeddedText(m)))]; !ok && !kept[m.ID] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (d *rebuildDraft) embedAll(cfg Config, emb Embedder, mems []Memory) error {
 	vecs, errs := make([][]float32, len(mems)), make([]error, len(mems))
 	if embedderIsSemantic(emb) {
@@ -227,7 +249,6 @@ func (d *rebuildDraft) embedAll(cfg Config, emb Embedder, mems []Memory) error {
 	} else {
 		genericutil.ParallelEach(len(mems), func(i int) { vecs[i], errs[i] = emb.Embed(embeddedText(mems[i])) })
 	}
-	d.vecs = make(map[[sha256.Size]byte][]float32, len(mems))
 	for i, m := range mems {
 		if errs[i] != nil {
 			return errs[i]
@@ -332,7 +353,7 @@ func dropStagedTables(ctx context.Context, tx *sql.Tx) error {
 }
 
 func inIndexTx(ctx context.Context, cfg Config, limit time.Duration, db *sql.DB, runID string, do func(*sql.Tx) error) error {
-	return outwaitRebuilds(ctx, cfg, limit, runID, func() error {
+	return outwaitRebuilds(ctx, cfg, limit, runID, func(ctx context.Context) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

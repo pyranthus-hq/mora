@@ -390,61 +390,33 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if testHookRebuildDrafted != nil {
 		testHookRebuildDrafted(cfg)
 	}
-	var tx *sql.Tx
-	err = outwaitRebuilds(ctx, cfg, rebuildWaitLimit, activity.RunID, func() (err error) {
-		tx, err = db.BeginTx(ctx, nil)
-		return err
-	})
-	if err != nil {
-		return 0, err
+	var held *lockedVault
+	defer func() {
+		if held != nil {
+			held.tx.Rollback() //nolint:errcheck // no-op once Commit succeeds; the safety net on any early return
+		}
+	}()
+	for pass := 1; ; pass++ {
+		if held, err = lockVault(ctx, cfg, db, activity.RunID, policy, emb, draft, progress); err != nil {
+			return 0, err
+		}
+		if !embedderIsSemantic(emb) || pass > embedPasses {
+			break
+		}
+		late := draft.notEmbedded(held.vault.live, held.kept)
+		if len(late) <= lateEmbeds {
+			break
+		}
+		// Another process published many notes since the draft. The model is slow, so
+		// let the writers in while it works, and look at the vault again.
+		_ = held.tx.Rollback()
+		if err := draft.embedAll(cfg, emb, late); err != nil {
+			return 0, err
+		}
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op once Commit succeeds; the safety net on any early return
-
-	// List the vault only AFTER BeginTx has taken the immediate write lock, so the
-	// snapshot is serialized against every other rebuild. Listing BEFORE the lock
-	// let two concurrent rebuilds interleave: rebuild A lists, rebuild B (fired by
-	// a newer write) lists+commits, then A commits LAST carrying its OLDER list,
-	// silently dropping the just-written memory until a later rebuild. Because the
-	// lock serializes rebuilds, whichever commits later necessarily listed later,
-	// so a committed index can no longer be clobbered by an older rebuild's stale
-	// snapshot (a memory written AFTER the surviving rebuild's listing is ordinary
-	// until-next-rebuild staleness, not this race). Routed through listRebuildFiles
-	// so a test can assert the lock is held at listing time (allMemoryFiles is a
-	// pure filesystem walk — it takes no DB lock, so it cannot deadlock this tx).
-	// Snapshot the wall clock the instant BEFORE listing (A3): a pending op whose
-	// marked_at is at or before this instant is demonstrably covered by this
-	// rebuild's listing; one marked AFTER it raced in and is NOT cleared here.
-	if err := progress.Update("listing", operationCounts{}); err != nil {
-		return 0, err
-	}
-	// Snapshot the markers and journals first: only what exists before listing can
-	// be covered by it, and cleanup below may retire nothing else.
-	pendingSnapshot, err := listPendingOps(cfg)
-	if err != nil {
-		return 0, err
-	}
-	journalSnapshot, err := ingestpkg.SnapshotJournals(cfg, ingestRecoverySeams())
-	if err != nil {
-		return 0, err
-	}
-	listingStartedAt := indexClock()
-	files, err := listRebuildFiles(cfg)
-	if err != nil {
-		return 0, err
-	}
-
-	// Content manifest (B1a): one sha256 line per readable file, from the SAME bytes
-	// the parse uses — zero extra I/O. The draft saves the parse of a file whose
-	// bytes did not change since.
-	if err := progress.Update("parsing", operationCounts{Files: len(files)}); err != nil {
-		return 0, err
-	}
-	inputsBefore, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
-	governance, err := loadGovernance(cfg)
-	if err != nil {
-		return 0, err
-	}
-	vault := corpusOf(cfg, readVaultFiles(cfg, files, draft.files), governance)
+	tx, vault, files, governance := held.tx, held.vault, held.files, held.governance
+	pendingSnapshot, journalSnapshot, listingStartedAt := held.pending, held.journals, held.listingStartedAt
+	inputsBefore, keepUnchanged, kept := held.inputs, held.keepUnchanged, held.kept
 	parsed, live := vault.parsed, vault.live
 	key := draftKey(vault, inputsBefore)
 
@@ -455,15 +427,6 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	indexID := ""
 	_ = tx.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key='vault_id'`).Scan(&indexID)
 
-	// Decided before any statement below touches the schema.
-	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
-	var kept map[string]bool // memories whose stored semantic vector is still theirs
-	if keepUnchanged && embedderIsSemantic(emb) {
-		// Read before the text rows below move to the new text.
-		if kept, err = vectorsStillValid(ctx, tx, emb, live); err != nil {
-			return 0, rowRefreshError(ctx, err)
-		}
-	}
 	useStaged := stagedTablesIntact(ctx, tx, draft)
 	if useStaged {
 		if err := useStagedTables(ctx, tx); err != nil {
@@ -789,7 +752,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// retired, does this success supersede an earlier failure stamp. A failure
 	// stamped after this rebuild listed belongs to another attempt and stays.
 	// Best-effort: a stale diagnosis must not turn a good rebuild into a failure.
-	if cerr := outwaitRebuilds(ctx, cfg, rebuildWaitLimit, activity.RunID, func() error {
+	if cerr := outwaitRebuilds(ctx, cfg, rebuildWaitLimit, activity.RunID, func(ctx context.Context) error {
 		return indexstore.ClearAttemptFailure(ctx, db, listingStartedAt)
 	}); cerr != nil {
 		fmt.Fprintf(os.Stderr, "warn: could not clear the previous index failure stamp: %v\n", cerr)
@@ -812,6 +775,96 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	}
 	activityCompleted = true
 	return count, nil
+}
+
+// lockedVault is the vault as one rebuild sees it under SQLite's writer lock.
+type lockedVault struct {
+	tx               *sql.Tx
+	pending          []pendingOp
+	journals         map[string]os.FileInfo
+	listingStartedAt time.Time
+	files            []string
+	inputs           string // rebuildInputs before the vault was read
+	governance       governance
+	vault            corpus
+	keepUnchanged    bool
+	kept             map[string]bool // memories whose stored semantic vector is still theirs
+}
+
+// lockVault takes the writer lock, then lists and reads the vault. The caller ends
+// the transaction it returns.
+func lockVault(ctx context.Context, cfg Config, db *sql.DB, runID string, policy rebuildPolicy, emb Embedder, draft *rebuildDraft, progress *operationProgress) (held *lockedVault, err error) {
+	var tx *sql.Tx
+	// The transaction lives as long as the ctx it began with, so it gets the outer one.
+	if err := outwaitRebuilds(ctx, cfg, rebuildWaitLimit, runID, func(context.Context) (err error) {
+		tx, err = db.BeginTx(ctx, nil)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	// List the vault only AFTER BeginTx has taken the immediate write lock, so the
+	// snapshot is serialized against every other rebuild. Listing BEFORE the lock
+	// let two concurrent rebuilds interleave: rebuild A lists, rebuild B (fired by
+	// a newer write) lists+commits, then A commits LAST carrying its OLDER list,
+	// silently dropping the just-written memory until a later rebuild. Because the
+	// lock serializes rebuilds, whichever commits later necessarily listed later,
+	// so a committed index can no longer be clobbered by an older rebuild's stale
+	// snapshot (a memory written AFTER the surviving rebuild's listing is ordinary
+	// until-next-rebuild staleness, not this race). Routed through listRebuildFiles
+	// so a test can assert the lock is held at listing time (allMemoryFiles is a
+	// pure filesystem walk — it takes no DB lock, so it cannot deadlock this tx).
+	// Snapshot the wall clock the instant BEFORE listing (A3): a pending op whose
+	// marked_at is at or before this instant is demonstrably covered by this
+	// rebuild's listing; one marked AFTER it raced in and is NOT cleared here.
+	if err := progress.Update("listing", operationCounts{}); err != nil {
+		return nil, err
+	}
+	// Snapshot the markers and journals first: only what exists before listing can
+	// be covered by it, and cleanup below may retire nothing else.
+	pendingSnapshot, err := listPendingOps(cfg)
+	if err != nil {
+		return nil, err
+	}
+	journalSnapshot, err := ingestpkg.SnapshotJournals(cfg, ingestRecoverySeams())
+	if err != nil {
+		return nil, err
+	}
+	listingStartedAt := indexClock()
+	files, err := listRebuildFiles(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	// Content manifest (B1a): one sha256 line per readable file, from the SAME bytes
+	// the parse uses — zero extra I/O. The draft saves the parse of a file whose
+	// bytes did not change since.
+	if err := progress.Update("parsing", operationCounts{Files: len(files)}); err != nil {
+		return nil, err
+	}
+	inputs, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
+	governance, err := loadGovernance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	vault := corpusOf(cfg, readVaultFiles(cfg, files, draft.files), governance)
+
+	// Decided before any statement below touches the schema.
+	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
+	var kept map[string]bool // memories whose stored semantic vector is still theirs
+	if keepUnchanged && embedderIsSemantic(emb) {
+		// Read before the text rows below move to the new text.
+		if kept, err = vectorsStillValid(ctx, tx, emb, vault.live); err != nil {
+			return nil, rowRefreshError(ctx, err)
+		}
+	}
+	return &lockedVault{tx: tx, pending: pendingSnapshot, journals: journalSnapshot, listingStartedAt: listingStartedAt, files: files,
+		inputs: inputs, governance: governance, vault: vault, keepUnchanged: keepUnchanged, kept: kept}, nil
 }
 
 // graphOf derives the structural entity graph from the indexed memories.
