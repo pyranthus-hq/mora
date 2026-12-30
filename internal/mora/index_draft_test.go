@@ -427,8 +427,7 @@ func TestLateNoteIsDerivedWithoutTheWriterLock(t *testing.T) {
 	}
 	for _, late := range []int{1, 100} {
 		drafts := 0
-		var again func(Config)
-		again = func(c Config) {
+		testHookRebuildDrafted = func(c Config) {
 			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath(c))+"?_txlock=immediate&_pragma=busy_timeout(0)")
 			if err != nil {
 				t.Fatal(err)
@@ -443,7 +442,6 @@ func TestLateNoteIsDerivedWithoutTheWriterLock(t *testing.T) {
 				gate2Write(t, c, coreBIdxmem("", "global", "insight", fmt.Sprint("Late ", late, drafts), fmt.Sprint("latebody", late, "x", drafts)))
 			}
 		}
-		testHookRebuildDrafted = again
 		_, err := rebuildIndex(ctx, cfg)
 		testHookRebuildDrafted = nil
 		if err != nil {
