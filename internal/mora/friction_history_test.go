@@ -440,6 +440,9 @@ func TestFrictionStaysOutOfNormalSearch(t *testing.T) {
 	run(t, "index", "rebuild")
 	check("switched on", 3)
 	setFrictionSearch(t, "")
+	if r, err := verifyRetentionIntegrity(testCtx(t), mustConfig(t)); err != nil || r.Healthy {
+		t.Errorf("an index row that should not be there is no orphan: %+v %v", r, err)
+	}
 	run(t, "write", "--title", "plain", "--text", "one more note")
 	check("after the first write on an older index", 1)
 }
