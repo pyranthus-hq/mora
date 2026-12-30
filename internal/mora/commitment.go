@@ -294,8 +294,11 @@ func attachCommitment(line *CitedBriefLine, commitment Commitment) {
 	line.CommitmentCitations = append([]CommitmentCitation(nil), commitment.Citations...)
 }
 
-func writeCommitments(ctx context.Context, tx *sql.Tx, generation string, mems []Memory, cfg Config, now time.Time, governance governance) error {
-	commitments := applyTeachCommitments(materializeCommitments(mems, cfg, now), governance, cfg)
+func deriveCommitments(mems []Memory, cfg Config, now time.Time, governance governance) []Commitment {
+	return applyTeachCommitments(materializeCommitments(mems, cfg, now), governance, cfg)
+}
+
+func storeCommitments(ctx context.Context, tx *sql.Tx, generation string, commitments []Commitment, mems []Memory) error {
 	memByID := make(map[string]Memory, len(mems))
 	for _, m := range mems {
 		memByID[m.ID] = m

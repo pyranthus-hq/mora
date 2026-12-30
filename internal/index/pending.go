@@ -210,6 +210,31 @@ type Coverage struct {
 	Abandoned        func(PendingOp) // told when a retired delete brings its memory back
 }
 
+// listedAs returns the spelling under which the rebuild listed the file at path.
+// A marker names the folder after the scope, and on a file system that ignores
+// case the folder on disk can differ: project/experiments finds
+// project/Experiments. Without this the marker matches no listed path, and no
+// rebuild ever retires it. Only file identity decides, because on Linux the two
+// are different folders. A path that is not on disk keeps its spelling.
+func (c Coverage) listedAs(path string) string {
+	if path == "" || c.Files[path] {
+		return path
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return path
+	}
+	for listed, ok := range c.Files {
+		if !ok || !strings.EqualFold(filepath.Base(listed), filepath.Base(path)) {
+			continue
+		}
+		if other, err := os.Stat(listed); err == nil && os.SameFile(info, other) {
+			return listed
+		}
+	}
+	return path
+}
+
 // ContentSHA256 is the hash a marker stores and a rebuild compares.
 func ContentSHA256(b []byte) string {
 	sum := sha256.Sum256(b)
@@ -367,6 +392,7 @@ func MarkDirty(ctx context.Context, cfg config.Config, op PendingOp, seams MarkS
 func ClearCovered(cfg config.Config, ops []PendingOp, c Coverage, unmark func(config.Config, string) error) error {
 	var clearErr error
 	for _, op := range ops {
+		op.Path = c.listedAs(op.Path)
 		clear, abandoned := decide(op, c)
 		if clear || foreignToVault(cfg, op) {
 			if err := unmark(cfg, op.OpID); err != nil {

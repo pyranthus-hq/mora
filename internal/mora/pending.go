@@ -27,6 +27,9 @@ var testHookPostMarkerWrite func()
 // testHookRebuildCommitted runs between a rebuild's commit and its marker cleanup.
 var testHookRebuildCommitted func(Config)
 
+// testHookRebuildDrafted runs between a rebuild's draft and its write transaction.
+var testHookRebuildDrafted func(Config)
+
 func pendingOpPath(cfg Config, opID string) string { return indexstore.PendingPath(cfg, opID) }
 func cleanVaultPath(path string) string            { return indexstore.CleanVaultPath(path) }
 func markIndexDirty(ctx context.Context, cfg Config, op pendingOp) (pendingOp, error) {

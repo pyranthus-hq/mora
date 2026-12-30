@@ -2,9 +2,7 @@ package mora
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -309,6 +307,11 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return 0, err
 	}
+	release, err := takeRebuildTurn(ctx, cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	// A4 — the rebuild marks ITSELF before opening the writer tx. A rebuild that
 	// fails, is killed, or is blocked leaves this op, so the index reads dirty and
 	// every surface reddens, while the prior committed index is preserved (the
@@ -347,7 +350,6 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	for _, u := range used {
 		*u = emb
 	}
-	inputsBefore, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
 	// _txlock=immediate acquires the write lock at BeginTx instead of lazily
 	// upgrading a deferred read lock mid-transaction — two concurrent rebuilds
 	// would otherwise both start, then one hits SQLITE_BUSY on the first write and
@@ -366,7 +368,33 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// rolls back to the prior committed index instead of leaving a half-empty
 	// one (the DELETE-then-reinsert is destructive). Every write — schema,
 	// DELETEs, memories, and FTS — must go through this same tx.
-	tx, err := db.BeginTx(ctx, nil)
+	//
+	// The transaction holds SQLite's only writer lock, so the slow work comes
+	// first, in the draft. What follows trusts nothing in the draft that it has not
+	// compared with the vault as it is under the lock.
+	if err := progress.Update("drafting", operationCounts{}); err != nil {
+		return 0, err
+	}
+	draft, err := draftRebuild(ctx, cfg, db, activity.RunID, policy, emb)
+	if err != nil {
+		return 0, err
+	}
+	if draft.staged > 0 {
+		defer func() {
+			if !committed { // best effort: the next rebuild drops them too
+				ctx := context.WithoutCancel(ctx)
+				_ = inIndexTx(ctx, cfg, writeWaitLimit, db, activity.RunID, func(tx *sql.Tx) error { return dropStagedTables(ctx, tx) })
+			}
+		}()
+	}
+	if testHookRebuildDrafted != nil {
+		testHookRebuildDrafted(cfg)
+	}
+	var tx *sql.Tx
+	err = outwaitRebuilds(ctx, cfg, rebuildWaitLimit, activity.RunID, func() (err error) {
+		tx, err = db.BeginTx(ctx, nil)
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -405,6 +433,21 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return 0, err
 	}
 
+	// Content manifest (B1a): one sha256 line per readable file, from the SAME bytes
+	// the parse uses — zero extra I/O. The draft saves the parse of a file whose
+	// bytes did not change since.
+	if err := progress.Update("parsing", operationCounts{Files: len(files)}); err != nil {
+		return 0, err
+	}
+	inputsBefore, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
+	governance, err := loadGovernance(cfg)
+	if err != nil {
+		return 0, err
+	}
+	vault := corpusOf(cfg, readVaultFiles(cfg, files, draft.files), governance)
+	parsed, live := vault.parsed, vault.live
+	key := draftKey(vault, inputsBefore)
+
 	// Capture old state BEFORE the destructive DELETEs run — on a fresh db the
 	// tables do not exist yet, so ignore errors and keep the zero values.
 	oldCount := 0
@@ -414,9 +457,29 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 
 	// Decided before any statement below touches the schema.
 	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
-	if !keepUnchanged {
-		if err := dropFTSTables(ctx, tx); err != nil {
+	var kept map[string]bool // memories whose stored semantic vector is still theirs
+	if keepUnchanged && embedderIsSemantic(emb) {
+		// Read before the text rows below move to the new text.
+		if kept, err = vectorsStillValid(ctx, tx, emb, live); err != nil {
+			return 0, rowRefreshError(ctx, err)
+		}
+	}
+	useStaged := stagedTablesIntact(ctx, tx, draft)
+	if useStaged {
+		if err := useStagedTables(ctx, tx); err != nil {
+			if policy == policyRefresh {
+				err = rowRefreshError(ctx, err)
+			}
 			return 0, err
+		}
+	} else {
+		if err := dropStagedTables(ctx, tx); err != nil { // a dead rebuild may have left some
+			return 0, err
+		}
+		if !keepUnchanged {
+			if err := dropFTSTables(ctx, tx); err != nil {
+				return 0, err
+			}
 		}
 	}
 
@@ -434,7 +497,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		// compare, never string comparison. A FRESH db gets all three from this
 		// CREATE; an EXISTING pre-column db gets them from the additive ALTERs
 		// below (CREATE TABLE IF NOT EXISTS is a no-op once the table exists).
-		`CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT, type TEXT, title TEXT, tags TEXT, source TEXT, created_at TEXT, path TEXT, text TEXT, provider TEXT, account TEXT, created_at_unix INTEGER)`,
+		memoriesSchema,
 		memoriesFTSSchema,
 		// Entity graph (I1): rebuildable from the vault Markdown, never the only home of state.
 		// salience_micros (Phase 14): the frozen person-ranking sort key. A FRESH db gets it
@@ -486,7 +549,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// and cleared inside this SAME transaction as every other derived table
 	// (frozen interface #1).
 	stmts = append(stmts, gmailSegSchemaStmts...)
-	if !keepUnchanged {
+	if !keepUnchanged && !useStaged {
 		stmts = append(stmts, `DELETE FROM memories`, `DELETE FROM memories_fts`)
 		stmts = append(stmts, gmailSegDeleteStmts...)
 	}
@@ -516,120 +579,28 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 			return 0, newCodedError(sqliteErrorCode(err), err, "%v", err)
 		}
 	}
-	memStmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return 0, err
-	}
-	defer memStmt.Close()
-	ftsStmt, err := tx.PrepareContext(ctx, `INSERT INTO memories_fts VALUES (?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return 0, err
-	}
-	defer ftsStmt.Close()
-	// Issue #243 — prepared once, reused for every live memory below, mirroring
-	// memStmt/ftsStmt's own prepare-once discipline.
-	gsegStmts, err := prepareGmailSegStmts(ctx, tx)
-	if err != nil {
-		return 0, err
-	}
-	defer gsegStmts.Close()
+	count = len(live)
 	stampStmt, err := prepareActivityStampStmt(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
 	defer stampStmt.Close()
-	insertRow := func(m Memory) error {
-		// #241: provider canonicalized (providerToType) and CreatedAt parsed to
-		// Unix seconds ONCE here, at write time — the arms compare against
-		// these precomputed columns, never a live file or a lexical string.
-		if _, err := memStmt.ExecContext(ctx,
-			m.ID, m.Scope, m.Type, m.Title, strings.Join(m.Tags, ","), m.Source, m.CreatedAt, m.Path, m.Text,
-			providerToType(m.Provider), m.Account, createdAtUnix(m.CreatedAt)); err != nil {
-			return err
-		}
-		if _, err := ftsStmt.ExecContext(ctx,
-			m.ID, m.Scope, m.Title, strings.Join(m.Tags, ","), m.Source, m.Text); err != nil {
-			return err
-		}
-		return nil
-	}
-	count = 0
-	var parsed []Memory // ALL memories (incl. tombstones) — feeds the graph
-	var live []Memory   // non-tombstoned only — the searchable corpus + vectors
-	parsedCount := 0    // includes governed historical revisions; only parse failures count as unparseable
-	governance, err := loadGovernance(cfg)
-	if err != nil {
-		return 0, err
-	}
-	// Content manifest (B1a): one sha256 line per readable file, from the SAME bytes
-	// the parse uses (parseMemoryBytes) — zero extra I/O. An unreadable file is
-	// skipped here and counts toward `unparseable` (listed − parsed) below.
-	var manifestLines []string
-	parsedSHA256 := make(map[string]string, len(files))
-	if err := progress.Update("parsing", operationCounts{Files: len(files)}); err != nil {
-		return 0, err
-	}
-	for _, path := range files {
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			continue
-		}
-		sum := sha256.Sum256(b)
-		manifestLines = append(manifestLines, manifestLine(cfg, path, sum))
-		m, err := parseVaultMemoryBytes(cfg, path, b)
-		if err != nil {
-			continue
-		}
-		parsedCount++
-		parsedSHA256[cleanVaultPath(path)] = hex.EncodeToString(sum[:])
-		// Teach keeps superseded/retracted authored Markdown as auditable evidence
-		// while excluding it from the current index, graph, vectors, and
-		// commitments. Undo changes only the ledger; the next rebuild restores it.
-		if !governance.memoryVisible(m.ID) {
-			continue
-		}
-		parsed = append(parsed, m)
-		// Tombstones (connector-produced deleted_at, e.g. a cancelled calendar
-		// event — `mora delete` hard-removes the file instead) must NOT be
-		// retrievable. Keep them out of memories / memories_fts (and mem_vectors
-		// below), the single chokepoint every search arm JOINs through, so they
-		// can't leak into search_memory, think, or the recall hook. Mirrors the
-		// DeletedAt skip in graph/digest/salience. The graph still receives them
-		// via `parsed` so it can emit their (invalidated) edges.
-		if m.DeletedAt != "" {
-			continue
-		}
-		if !keepUnchanged {
-			if err := insertRow(m); err != nil {
-				return count, err
-			}
-			// Issue #243 — derive this memory's evidence-segment projection (or
-			// its fail-closed diagnostic) in the SAME transaction, over the SAME
-			// live corpus memories/memories_fts just indexed.
-			if err := writeGmailSegments(ctx, gsegStmts, m); err != nil {
-				return count, err
-			}
-		}
+	for _, m := range live {
 		if err := writeActivityStamp(ctx, stampStmt, m); err != nil {
 			return count, err
 		}
-		live = append(live, m)
-		count++
 	}
-
-	var kept map[string]bool // memories whose stored semantic vector is still theirs
-	if keepUnchanged {
-		// Read before the text rows below move to the new text.
-		if embedderIsSemantic(emb) {
-			if kept, err = vectorsStillValid(ctx, tx, emb, live); err != nil {
-				return count, rowRefreshError(ctx, err)
-			}
-		}
-		if err := refreshTextRows(ctx, tx, live, insertRow); err != nil {
+	switch {
+	case useStaged && draft.stagedKey == vault.liveKey:
+		// The staged tables hold exactly this corpus.
+	case useStaged || keepUnchanged:
+		// Either way the tables hold an earlier corpus: write only what differs.
+		if err := refreshTextTables(ctx, tx, live); err != nil {
 			return count, rowRefreshError(ctx, err)
 		}
-		if err := gsegStmts.Refresh(ctx, tx, live); err != nil {
-			return count, rowRefreshError(ctx, err)
+	default:
+		if err := insertTextRows(ctx, tx, "", live); err != nil {
+			return count, err
 		}
 	}
 
@@ -640,7 +611,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := progress.Update("graph", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
 	}
-	if err := writeGraph(ctx, tx, governance, withoutTentative(parsed)); err != nil {
+	if err := storeGraph(ctx, tx, draft.graphFor(key, governance, vault)); err != nil {
 		return count, err
 	}
 
@@ -655,7 +626,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return count, err
 	}
 	if keepUnchanged && !embedderIsSemantic(emb) {
-		if err := refreshVectors(ctx, tx, emb, live); err != nil {
+		if err := refreshVectors(ctx, tx, draft.embedder(emb), live); err != nil {
 			return count, rowRefreshError(ctx, err)
 		}
 	} else {
@@ -666,7 +637,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 			}
 			return count, err
 		}
-		if err := writeVectors(ctx, tx, guardRebuildModel(cfg, emb), missing); err != nil {
+		if err := writeVectors(ctx, tx, draft.embedder(guardRebuildModel(cfg, emb)), missing); err != nil {
 			return count, err
 		}
 	}
@@ -682,8 +653,8 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		return count, err
 	}
 	stampNow := indexClock().UTC()
-	commitmentGeneration := commitmentGenerationOf(manifestLines, cfg, stampNow)
-	if err := writeCommitments(ctx, tx, commitmentGeneration, parsed, cfg, stampNow, governance); err != nil {
+	commitmentGeneration := commitmentGenerationOf(vault.manifestLines, cfg, stampNow)
+	if err := storeCommitments(ctx, tx, commitmentGeneration, draft.commitmentsFor(key, governance, vault, cfg, stampNow), parsed); err != nil {
 		return count, err
 	}
 
@@ -710,8 +681,8 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 		stampNowText, stampNowText, stampNowText, stampNowText, commitmentGeneration,
 		emb.ModelID(), fmt.Sprintf("%d", emb.Dim()), embedderDigestOf(emb),
-		indexManifestAlgo, manifestDigestOf(manifestLines),
-		fmt.Sprintf("%d", len(files)), fmt.Sprintf("%d", len(files)-parsedCount)); err != nil {
+		indexManifestAlgo, manifestDigestOf(vault.manifestLines),
+		fmt.Sprintf("%d", len(files)), fmt.Sprintf("%d", len(files)-vault.parsedCount)); err != nil {
 		return count, err
 	}
 	if !keepUnchanged {
@@ -790,12 +761,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if testHookRebuildCommitted != nil {
 		testHookRebuildCommitted(cfg)
 	}
-	// A full rebuild reinserts the entire index into the WAL in one transaction, so
-	// the -wal file is now ~db-sized. Fold it back into index.db and reset the -wal
-	// to keep it from staying huge between the periodic auto-checkpoints. Best-effort:
-	// a busy checkpoint (a reader still attached) is harmless — auto-checkpoint will
-	// catch up — and must never fail a committed rebuild.
-	_, _ = db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	foldWAL(ctx, db)
 	_ = clearBlockRecord(cfg) // best-effort: a stale block record must not fail a good rebuild
 
 	// A3 — terminal success is forbidden until every covered pending marker and
@@ -805,7 +771,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := progress.Update("retiring_markers", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
 	}
-	coverage := indexstore.Coverage{ListingStartedAt: listingStartedAt, Files: cleanPathSet(files), Parsed: cleanPathSet(memoryPaths(parsed)), ParsedSHA256: parsedSHA256, OwnerAlive: processAlive, Abandoned: warnAbandonedDelete}
+	coverage := indexstore.Coverage{ListingStartedAt: listingStartedAt, Files: cleanPathSet(files), Parsed: cleanPathSet(memoryPaths(parsed)), ParsedSHA256: vault.parsedSHA256, OwnerAlive: processAlive, Abandoned: warnAbandonedDelete}
 	if err := clearCoveredPendingOps(cfg, pendingSnapshot, coverage); err != nil {
 		return count, fmt.Errorf("index committed but pending-marker retirement failed: %w", err)
 	}
@@ -823,7 +789,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// retired, does this success supersede an earlier failure stamp. A failure
 	// stamped after this rebuild listed belongs to another attempt and stays.
 	// Best-effort: a stale diagnosis must not turn a good rebuild into a failure.
-	if cerr := indexstore.ClearAttemptFailure(ctx, db, listingStartedAt); cerr != nil {
+	if cerr := outwaitRebuilds(ctx, cfg, rebuildWaitLimit, activity.RunID, func() error {
+		return indexstore.ClearAttemptFailure(ctx, db, listingStartedAt)
+	}); cerr != nil {
 		fmt.Fprintf(os.Stderr, "warn: could not clear the previous index failure stamp: %v\n", cerr)
 	}
 
@@ -846,17 +814,20 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	return count, nil
 }
 
-// writeGraph derives the structural entity graph from the indexed memories and
-// inserts the entity + edge rows on the given transaction. Empty bi-temporal
-// timestamps persist as SQL NULL. Statements are prepared once and reused — a
-// real vault is ~10^5 edges, so per-row SQL re-parsing dominated the rebuild.
-func writeGraph(ctx context.Context, tx *sql.Tx, g governance, mems []Memory) error {
+// graphOf derives the structural entity graph from the indexed memories.
+func graphOf(g governance, mems []Memory) graphpkg.Result {
 	confirmed, _ := g.mergeDecisions()
 	merges := make([]graphpkg.ConfirmedMerge, len(confirmed))
 	for i, m := range confirmed {
 		merges[i] = graphpkg.ConfirmedMerge{A: m.A, B: m.B, GovID: m.GovID}
 	}
-	result := graphpkg.Build(mems, merges)
+	return graphpkg.Build(mems, merges)
+}
+
+// storeGraph inserts the entity + edge rows on the given transaction. Empty bi-temporal
+// timestamps persist as SQL NULL. Statements are prepared once and reused — a
+// real vault is ~10^5 edges, so per-row SQL re-parsing dominated the rebuild.
+func storeGraph(ctx context.Context, tx *sql.Tx, result graphpkg.Result) error {
 	for _, warning := range result.Warnings {
 		fmt.Fprintln(os.Stderr, warning)
 	}
@@ -878,7 +849,7 @@ func writeVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory) 
 		// tx.Rollback). It NEVER falls through to persist a zero/substitute vector —
 		// HEALTH-12: a daemon that dies mid-rebuild must not commit degraded vectors
 		// stamped with the real model id while the rebuild exits 0.
-		vec, err := emb.Embed(m.Title + "\n" + m.Text)
+		vec, err := emb.Embed(embeddedText(m))
 		if err != nil {
 			return err
 		}
@@ -893,6 +864,9 @@ func writeVectors(ctx context.Context, tx *sql.Tx, emb Embedder, mems []Memory) 
 // via an optional Digest() method so the Embedder interface stays minimal. The
 // static floor has no digest and returns "".
 func embedderDigestOf(emb Embedder) string { return embedpkg.DigestOf(emb) }
+
+// memoriesSchema creates the memories table. The staged tables use the same text.
+const memoriesSchema = `CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT, type TEXT, title TEXT, tags TEXT, source TEXT, created_at TEXT, path TEXT, text TEXT, provider TEXT, account TEXT, created_at_unix INTEGER)`
 
 // memoriesFTSSchema creates memories_fts. A refresh that rewrites the table
 // uses the same text.

@@ -97,7 +97,11 @@ func scheduleAuthoredReconciliation(cfg Config) {
 // A held live lease is not an error. Its owner is already responsible for the
 // catch-up, so callers must leave their pending op in place and health remains
 // honestly dirty until that committed rebuild covers it.
+//
+// The note is already in search, so the caller does not wait long for the rebuild
+// of another process. If that one outlasts the limit, the marker stays.
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
+	ctx = withTurnLimit(ctx, writeWaitLimit)
 	for range authoredReconcileElections {
 		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
 		if err != nil || !elected {

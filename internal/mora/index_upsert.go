@@ -62,7 +62,7 @@ import (
 // never isError). Cold-start and legacy/unbound states delegate to the full
 // rebuildIndex, which creates the complete schema and binds identity.
 func indexUpsert(ctx context.Context, cfg Config, m Memory) error {
-	return retryWhileIndexBusy(ctx, func() error { return indexUpsertOnce(ctx, cfg, m) })
+	return outwaitRebuilds(ctx, cfg, writeWaitLimit, "", func() error { return indexUpsertOnce(ctx, cfg, m) })
 }
 
 // indexUpsertBusyDeadline bounds how long indexUpsert keeps re-entering its
@@ -385,7 +385,7 @@ func deleteMemoryProjections(ctx context.Context, tx *sql.Tx, id string) error {
 // up in the deferred reconcile; the caller's pending-delete marker suppresses
 // the id on every read path until then.
 func indexDelete(ctx context.Context, cfg Config, id string) (remaining int, err error) {
-	err = retryWhileIndexBusy(ctx, func() error {
+	err = outwaitRebuilds(ctx, cfg, writeWaitLimit, "", func() error {
 		return indexMutateOnce(ctx, cfg, true,
 			func() error {
 				n, rerr := rebuildIndexWithPolicy(ctx, cfg, policyAllow)
