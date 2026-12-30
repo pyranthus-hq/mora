@@ -40,24 +40,26 @@ func ExecuteFTS(ctx context.Context, db *sql.DB, query, scope string, limit int,
 		args = append(args, fargs...)
 	}
 	sqlq += ` ORDER BY bm25(memories_fts, 0.0, 1.0, 5.0, 3.0, 1.0, 1.0), m.id LIMIT ?`
-	args = append(args, sqlLimit)
-	rows, err := db.QueryContext(ctx, sqlq, args...)
-	if err != nil {
-		return FTSResult{}, err
-	}
-	defer rows.Close()
-	var out []memory.Memory
-	for rows.Next() {
-		var m memory.Memory
-		var tags string
-		if err := rows.Scan(&m.ID, &m.Scope, &m.Type, &m.Title, &tags, &m.Source, &m.CreatedAt, &m.Path, &m.Text, &m.Score); err != nil {
-			return FTSResult{}, err
+	out, err := ConversationPool(sqlLimit, func(m memory.Memory) string { return m.ID }, func(n int) ([]memory.Memory, error) {
+		rows, err := db.QueryContext(ctx, sqlq, append(args[:len(args):len(args)], n)...)
+		if err != nil {
+			return nil, err
 		}
-		m.Tags = genericutil.SplitCSV(tags)
-		m.VaultDir = filter.VaultDir
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
+		defer rows.Close()
+		var out []memory.Memory
+		for rows.Next() {
+			var m memory.Memory
+			var tags string
+			if err := rows.Scan(&m.ID, &m.Scope, &m.Type, &m.Title, &tags, &m.Source, &m.CreatedAt, &m.Path, &m.Text, &m.Score); err != nil {
+				return nil, err
+			}
+			m.Tags = genericutil.SplitCSV(tags)
+			m.VaultDir = filter.VaultDir
+			out = append(out, m)
+		}
+		return out, rows.Err()
+	})
+	if err != nil {
 		return FTSResult{}, err
 	}
 	ids := make([]string, len(out))

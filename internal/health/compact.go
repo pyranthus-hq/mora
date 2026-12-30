@@ -17,8 +17,11 @@ type Compact struct {
 	Sources        string            `json:"sources"`
 	PerSource      map[string]string `json:"per_source,omitempty"`
 	SourcesOmitted int               `json:"sources_omitted,omitempty"`
-	Index          string            `json:"index"`
-	Banner         string            `json:"banner,omitempty"`
+	// Chats is the chat count of a message source, for example "7 of 60 chats". It
+	// says so when most active chats are not copied, because a search then misses them.
+	Chats  string `json:"chats,omitempty"`
+	Index  string `json:"index"`
+	Banner string `json:"banner,omitempty"`
 }
 
 // ProjectCompact projects a canonical snapshot without consulting time or storage.
@@ -59,7 +62,17 @@ func ProjectCompact(h Health) Compact {
 			perSource = candidate
 		}
 	}
-	return Compact{State: h.State, Sources: sources, PerSource: perSource, SourcesOmitted: omitted, Index: h.Index.State, Banner: BannerAll(h)}
+	chats := ""
+	for _, src := range h.Sources {
+		if src.Chats == nil {
+			continue
+		}
+		chats = src.Chats.String()
+		if src.Chats.MostLeftOut() {
+			chats += "; most are not copied"
+		}
+	}
+	return Compact{Chats: chats, State: h.State, Sources: sources, PerSource: perSource, SourcesOmitted: omitted, Index: h.Index.State, Banner: BannerAll(h)}
 }
 
 // FromParts assembles and aggregates a canonical snapshot from already-pinned arms.

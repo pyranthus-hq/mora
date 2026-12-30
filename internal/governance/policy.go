@@ -128,6 +128,8 @@ func ParentContext(meta map[string]any) (provider, stableID string, atoms []Atom
 }
 func DecideSuppress(g Ledger, provider, stableID string, meta map[string]any) (bool, string) {
 	item := ItemAtom(provider, stableID)
+	// One decision on a conversation covers each record it is stored in.
+	whole := ItemAtom(provider, memory.ConversationID(stableID))
 	cps := CounterpartyAtoms(provider, meta)
 	sole := len(cps) == 1
 	pp, pid, pc := ParentContext(meta)
@@ -136,7 +138,7 @@ func DecideSuppress(g Ledger, provider, stableID string, meta map[string]any) (b
 		a := e.Atom
 		switch a.Kind {
 		case AtomStableID:
-			if ProviderMatches(a.Provider, provider) && a.Value == item.Value {
+			if ProviderMatches(a.Provider, provider) && (a.Value == item.Value || a.Value == whole.Value) {
 				return true, e.ID
 			}
 			if pid != "" && ProviderMatches(a.Provider, pp) && a.Value == pid {
@@ -261,7 +263,7 @@ func MemoryVisible(g Ledger, id string) bool {
 			active[e.ReplacementID] = true
 		}
 	}
-	return !hidden[id] && (!ever[id] || active[id])
+	return !hidden[id] && !hidden[memory.ConversationID(id)] && (!ever[id] || active[id])
 }
 func TeachingEntries(g Ledger) []Entry {
 	var out []Entry

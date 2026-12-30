@@ -11,6 +11,7 @@ import (
 	"github.com/pyranthus-hq/mora/internal/commitmentclassify"
 	"github.com/pyranthus-hq/mora/internal/genericutil"
 	meetingpkg "github.com/pyranthus-hq/mora/internal/meeting"
+	"github.com/pyranthus-hq/mora/internal/memory"
 	"os"
 	"sort"
 	"strings"
@@ -172,7 +173,7 @@ func containsStringFold(values []string, want string) bool {
 }
 func commitmentLifecycleEvidence(e commitmentEvidence) commitmentpkg.Evidence {
 	stableEvidenceRef := ""
-	if strings.HasPrefix(e.MemoryID, "imessage_chat/") && strings.HasPrefix(e.MessageRef, e.MemoryID+"#") {
+	if strings.HasPrefix(e.MemoryID, "imessage_chat/") && strings.HasPrefix(e.MessageRef, memory.ConversationID(e.MemoryID)+"#") {
 		stableEvidenceRef = e.MessageRef
 	}
 	return commitmentpkg.Evidence{MemoryID: e.MemoryID, MessageRef: e.MessageRef, Text: e.Text, OccurredAt: e.OccurredAt, Party: commitmentpkg.Party(e.Party), Authored: e.Authored, CounterpartyKeys: e.CounterpartyKeys, Citation: e.Citation, CitationEvidenceRef: stableEvidenceRef}
@@ -339,6 +340,9 @@ func insertCommitmentRows(ctx context.Context, tx *sql.Tx, generation string, co
 			prevMemID, dup := inserted[cid]
 			if dup && prevMemID == commitment.OpenedBy.MemoryID {
 				continue // same memory re-derived this id; keep the first derivation
+			}
+			if dup && memory.ConversationID(prevMemID) == memory.ConversationID(commitment.OpenedBy.MemoryID) {
+				continue // a stopped sync left one message in two records of its chat
 			}
 			if dup {
 				keep, drop, twin := canonicalInstanceTwin(memByID[prevMemID], memByID[commitment.OpenedBy.MemoryID])

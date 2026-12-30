@@ -30,6 +30,9 @@ type MappedMemory struct {
 	DeletedAt    string // RFC3339 when tombstoned, else ""
 	Attachments  []Attachment
 	Meta         map[string]any
+	// Payload carries a connector's structured item to the write step when one
+	// item can become several records. It is never persisted.
+	Payload any
 }
 
 // contentHashWithMeta folds the canonical Meta into the content hash only when it

@@ -425,8 +425,9 @@ func ftsSearchIDs(ctx context.Context, db *sql.DB, query, scope string, pool int
 	// Secondary sort by id makes ties deterministic — bm25 alone leaves equal-score
 	// rows in undefined order, which would jitter the pool boundary run-to-run.
 	q += ` ORDER BY bm25(memories_fts, 0.0, 1.0, 5.0, 3.0, 1.0, 1.0), m.id LIMIT ?`
-	args = append(args, pool)
-	return queryIDs(ctx, db, q, args...)
+	return searchpkg.ConversationPool(pool, func(id string) string { return id }, func(n int) ([]string, error) {
+		return queryIDs(ctx, db, q, append(args[:len(args):len(args)], n)...)
+	})
 }
 
 // vectorSearchIDs embeds the query and returns up to pool memory ids ranked by
@@ -492,9 +493,10 @@ func vectorSearchIDsForVector(ctx context.Context, db *sql.DB, model string, qv 
 		}
 		return cands[i].id < cands[j].id // deterministic tie-break
 	})
-	out := make([]string, 0, min(pool, len(cands)))
-	for i := 0; i < len(cands) && i < pool; i++ {
-		out = append(out, cands[i].id)
+	kept, _ := searchpkg.CapConversations(cands, func(c scored) string { return c.id }, max(pool, 0))
+	out := make([]string, 0, len(kept))
+	for _, c := range kept {
+		out = append(out, c.id)
 	}
 	return out, nil
 }

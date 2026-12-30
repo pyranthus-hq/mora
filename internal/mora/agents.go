@@ -417,6 +417,7 @@ func filterAgentResult(p agentProfile, name string, args map[string]any, value a
 			ref := rowRef(row)
 			kept = append(kept, ref)
 			keptIDs[ref.ID] = true
+			keptIDs[memory.ConversationID(ref.ID)] = true // evidence refs name the conversation
 		}
 		out[k] = filtered
 	}
@@ -461,6 +462,7 @@ func filterAgentResult(p agentProfile, name string, args map[string]any, value a
 		delete(out, "excluded_by_filter")
 		if health, ok := out["health"].(map[string]any); ok {
 			delete(health, "per_source")
+			delete(health, "chats")
 			delete(health, "sources_omitted")
 			delete(health, "banner")
 		}

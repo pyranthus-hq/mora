@@ -486,6 +486,15 @@ func sourceHealthDetailLine(h sourceHealth, now time.Time) string {
 	return line
 }
 
+// chatCoverageLine says how many of the active chats a source copies.
+func chatCoverageLine(h sourceHealth) string {
+	line := fmt.Sprintf("%-12s copies %s with a message in the last 30 days", h.Key, h.Chats)
+	if h.Chats.MostLeftOut() {
+		line += ". Your choice leaves out more than half. To copy all: mora connect imessage --all-chats"
+	}
+	return line
+}
+
 // cmdDoctorPulse is `mora doctor --pulse` (HEALTH-02 delivery): the freshness-
 // only health check meant to run on a schedule. It skips every other doctor
 // check, posts a best-effort native toast when unhealthy (notifyHealthAlarm —
@@ -629,6 +638,10 @@ func cmdDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	srcHealth := sourceHealthAll(cfg, now)
 	for _, h := range srcHealth {
 		checks = append(checks, doctorCheck{Name: "source_fresh:" + h.Key, OK: h.State == healthFresh, Critical: true})
+		// The user can choose a few chats on purpose, so this warns and does not fail.
+		if h.Chats != nil {
+			checks = append(checks, doctorCheck{Name: "chat_coverage:" + h.Key, OK: !h.Chats.MostLeftOut(), Critical: false})
+		}
 	}
 
 	// Gate 2 index arm (HEALTH-03 completion / HEALTH-09/-12 exposure): the index is
@@ -806,6 +819,9 @@ func cmdDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 	}
 	for _, h := range srcHealth {
+		if h.Chats != nil {
+			fmt.Fprintf(stdout, "     %s\n", chatCoverageLine(h))
+		}
 		if h.State == healthFresh {
 			continue
 		}

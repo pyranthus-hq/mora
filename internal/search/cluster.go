@@ -184,7 +184,9 @@ func ClusterAndTruncate(rawIDs []string, visible []memory.Memory, limit int, ann
 	idents := make([]map[string]bool, n)
 	occurred := make([]time.Time, n)
 	occurredOK := make([]bool, n)
+	conversations := make([]string, n)
 	for i, m := range visible {
+		conversations[i] = memory.ConversationID(m.ID)
 		idents[i] = clusterIdentitySet(m)
 		occurred[i], occurredOK[i] = clusterOccurredAt(m)
 	}
@@ -200,9 +202,17 @@ func ClusterAndTruncate(rawIDs []string, visible []memory.Memory, limit int, ann
 		if processed[i] {
 			continue
 		}
-		var candidates []int
+		// The records of one split conversation are one source. They always fold into
+		// the strongest one, and they do not count toward the refusal cap.
+		var candidates, siblings []int
 		for j := i + 1; j < n; j++ {
 			if processed[j] {
+				continue
+			}
+			if conversations[i] == conversations[j] && visible[i].ID != visible[j].ID {
+				siblings = append(siblings, j)
+				processed[j] = true
+				memberOf[j] = i
 				continue
 			}
 			if clusterProviderLinked(visible[i], visible[j]) ||
@@ -212,6 +222,9 @@ func ClusterAndTruncate(rawIDs []string, visible []memory.Memory, limit int, ann
 			}
 		}
 		processed[i] = true
+		if len(siblings) > 0 {
+			membersOfHead[i] = siblings[:min(len(siblings), conversationRefs)]
+		}
 		if len(candidates) == 0 {
 			continue // singleton
 		}
@@ -224,7 +237,7 @@ func ClusterAndTruncate(rawIDs []string, visible []memory.Memory, limit int, ann
 			continue
 		}
 		// Commit: i is the head, candidates are its corroborating members.
-		membersOfHead[i] = candidates
+		membersOfHead[i] = append(candidates[:len(candidates):len(candidates)], membersOfHead[i]...)
 		for _, j := range candidates {
 			processed[j] = true
 			memberOf[j] = i

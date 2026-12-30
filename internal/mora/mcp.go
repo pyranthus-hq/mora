@@ -551,6 +551,15 @@ func mcpReadMemory(ctx context.Context, cfg Config, args map[string]any) (any, e
 			recordMCPUsage(ctx, cfg, readUsageEvent(args, nil, false))
 			return nil, refErr
 		}
+		if evidenceSegment.MemoryID != m.ID {
+			// The message moved to an archive record of the same conversation.
+			if m, err = findMemory(cfg, evidenceSegment.MemoryID); err != nil {
+				return nil, err
+			}
+			if !mcpProjectAllowsMemory(ctx, m) {
+				return nil, fmt.Errorf("memory %q not found", strArg(args, "id", ""))
+			}
+		}
 	}
 	retrieval := time.Since(retrievalStarted)
 	assemblyStarted := time.Now()

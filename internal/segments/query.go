@@ -49,28 +49,43 @@ func WinnerQuery(ctx context.Context, db *sql.DB, query, scope string, pool int,
 		q += ` AND gs.memory_id IN (` + strings.Join(ph, ",") + `)`
 	}
 	q += `), parent_winners AS (SELECT evidence_ref, memory_id, sender, at, block_refs, text, segment_score, ROW_NUMBER() OVER (PARTITION BY memory_id ORDER BY segment_score, evidence_ref) AS parent_rank FROM ranked_segments) SELECT evidence_ref, memory_id, sender, at, block_refs, text FROM parent_winners WHERE parent_rank = 1 ORDER BY segment_score, evidence_ref, memory_id LIMIT ?`
-	args = append(args, pool)
-	rows, err := db.QueryContext(ctx, q, args...)
+	type winner struct{ ref, id, sender, at, refsJSON, text string }
+	run := func(n int) ([]winner, error) {
+		rows, err := db.QueryContext(ctx, q, append(args[:len(args):len(args)], n)...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []winner
+		for rows.Next() {
+			var w winner
+			if err := rows.Scan(&w.ref, &w.id, &w.sender, &w.at, &w.refsJSON, &w.text); err != nil {
+				return nil, err
+			}
+			out = append(out, w)
+		}
+		return out, rows.Err()
+	}
+	var winners []winner
+	var err error
+	if len(parentIDs) > 0 {
+		winners, err = run(pool) // the caller named the records it wants
+	} else {
+		winners, err = searchpkg.ConversationPool(pool, func(w winner) string { return w.id }, run)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	var ids []string
 	evidence := map[string]memory.GmailSegmentEvidence{}
-	for rows.Next() {
-		var ref, id, sender, at, refsJSON, text string
-		if err := rows.Scan(&ref, &id, &sender, &at, &refsJSON, &text); err != nil {
-			return nil, nil, err
-		}
+	for _, w := range winners {
+		ref, id, sender, at, refsJSON, text := w.ref, w.id, w.sender, w.at, w.refsJSON, w.text
 		var refs []string
 		_ = json.Unmarshal([]byte(refsJSON), &refs)
 		ev := memory.GmailSegmentEvidence{EvidenceRef: ref, Sender: sender, At: at, Direction: Direction(refs), Audience: Audience(refs), Snippet: searchpkg.MatchSnippet(text, query, snippetLen)}
 		AttachReadable(&ev, text, ReadableSearchRunes)
 		evidence[id] = ev
 		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
 	}
 	return ids, evidence, nil
 }

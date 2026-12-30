@@ -1,0 +1,403 @@
+package mora
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pyranthus-hq/mora/internal/imessage"
+	"github.com/pyranthus-hq/mora/internal/memory"
+)
+
+// chatDB is a made-up Messages database in the home folder of one test.
+type chatDB struct {
+	*sql.DB
+	t    *testing.T
+	next int
+}
+
+func newChatDB(t *testing.T, cfg Config) *chatDB {
+	t.Helper()
+	path := chatDBPath(cfg)
+	if !strings.HasPrefix(path, cfg.HomeDir()) || !strings.Contains(path, "Test") {
+		t.Fatalf("refusing a database outside the test folder: %s", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	c := &chatDB{DB: db, t: t}
+	c.exec(`CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, display_name TEXT, chat_identifier TEXT);
+		CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+		CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+		CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, date INTEGER, is_from_me INTEGER, text TEXT,
+			attributedBody BLOB, associated_message_type INTEGER, item_type INTEGER, date_retracted INTEGER, handle_id INTEGER);
+		CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+		CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT, total_bytes INTEGER);
+		CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);`)
+	return c
+}
+
+func (c *chatDB) exec(q string, args ...any) {
+	c.t.Helper()
+	if _, err := c.Exec(q, args...); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// chat adds a one-to-one chat; its contact handle is made up from the number.
+func (c *chatDB) chat(n int) {
+	handle := fmt.Sprintf("person%d@example.com", n)
+	c.exec(`INSERT INTO chat VALUES (?, ?, NULL, ?)`, n, fmt.Sprintf("chat-%d", n), handle)
+	c.exec(`INSERT INTO handle VALUES (?, ?)`, n, handle)
+	c.exec(`INSERT INTO chat_handle_join VALUES (?, ?)`, n, n)
+}
+
+func (c *chatDB) message(chat int, at time.Time, text string) string {
+	c.next++
+	guid := fmt.Sprintf("m-%d", c.next)
+	apple := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	c.exec(`INSERT INTO message VALUES (?, ?, ?, ?, ?, NULL, 0, 0, 0, ?)`, c.next, guid, at.Sub(apple).Nanoseconds(), c.next%2, text, chat)
+	c.exec(`INSERT INTO chat_message_join VALUES (?, ?)`, chat, c.next)
+	return guid
+}
+
+// longChat adds n messages that need several records, oldest first.
+func (c *chatDB) longChat(chat, n int, from time.Time, step time.Duration) {
+	c.exec("BEGIN")
+	for i := range n {
+		c.message(chat, from.Add(time.Duration(i)*step), fmt.Sprintf("note c%dword%d %s", chat, i, strings.Repeat("filler ", 12)))
+	}
+	c.exec("COMMIT")
+}
+
+func recordsTestSetup(t *testing.T) (Config, *chatDB) {
+	t.Helper()
+	withTempHome(t)
+	pinOperationClockForTest(t, time.Now())
+	run(t, "init")
+	t.Cleanup(stubIMessageReadiness(t, true))
+	cfg, err := loadConfigFor(testCtx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg, newChatDB(t, cfg)
+}
+
+// imessageFiles returns the content of every iMessage record by file name.
+func imessageFiles(t *testing.T, cfg Config) map[string]string {
+	t.Helper()
+	dir := filepath.Join(sourcesRoot(cfg), "imessage")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = string(b)
+	}
+	return out
+}
+
+func changedFiles(before, after map[string]string) []string {
+	var out []string
+	for name, text := range after {
+		if before[name] != text {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestIMessageKeepsEveryMessageOfALongChat(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	db.chat(1)
+	const n = 2500
+	from := time.Now().Add(-200 * 24 * time.Hour)
+	db.longChat(1, n, from, time.Hour)
+	run(t, "connect", "imessage")
+
+	files := imessageFiles(t, cfg)
+	if len(files) < 3 {
+		t.Fatalf("want several records, got %d", len(files))
+	}
+	all := ""
+	for _, text := range files {
+		all += text
+	}
+	for i := range n {
+		if got := strings.Count(all, fmt.Sprintf("c1word%d ", i)); got != 1 {
+			t.Fatalf("message %d is stored %d times", i, got)
+		}
+	}
+
+	// The first, a middle and the last message are found, and each reference opens.
+	for _, i := range []int{0, n / 2, n - 1} {
+		word := fmt.Sprintf("c1word%d", i)
+		hits, err := decodeMemoriesJSON(t, run(t, "search", word, "--json"))
+		if err != nil || len(hits) == 0 || !strings.Contains(hits[0].Text, word) {
+			t.Fatalf("search %s: %d hits, err=%v", word, len(hits), err)
+		}
+		// The reference names the chat, as in earlier versions, also when the message
+		// is in an archive record.
+		got, err := mcpReadMemory(testCtx(t), cfg, map[string]any{"id": "imessage_chat/chat-1", "evidence_ref": fmt.Sprintf("imessage_chat/chat-1#m-%d", i+1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(got)
+		if !strings.Contains(string(b), word) {
+			t.Fatalf("reference of message %d opened %.300s", i, b)
+		}
+	}
+
+	// A second sync with no new message changes nothing.
+	run(t, "sync", "imessage")
+	if changed := changedFiles(files, imessageFiles(t, cfg)); len(changed) != 0 {
+		t.Fatalf("a sync with no new message changed %v", changed)
+	}
+
+	// One new message changes the main record only.
+	db.message(1, time.Now().Add(-time.Minute), "freshword arrives")
+	run(t, "sync", "imessage")
+	after := imessageFiles(t, cfg)
+	if changed := changedFiles(files, after); len(changed) != 1 || strings.Contains(changed[0], memory.ConversationPartMark) {
+		t.Fatalf("one new message changed %v", changed)
+	}
+
+	// The people graph counts the chat once.
+	if _, err := rebuildIndex(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := openIndexRO(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var maxCount int
+	if err := ro.QueryRow(`SELECT MAX(mention_count) FROM entities`).Scan(&maxCount); err != nil {
+		t.Fatal(err)
+	}
+	if maxCount != 1 {
+		t.Fatalf("one chat counts as %d for a person", maxCount)
+	}
+
+	// Forget removes every record, and a later sync does not bring them back.
+	withTestVerifiedOwnerAction(t)
+	run(t, "forget", "--chat", "imessage_chat/chat-1", "--yes")
+	if left := imessageFiles(t, cfg); len(left) != 0 {
+		t.Fatalf("forget left %d records", len(left))
+	}
+	run(t, "sync", "imessage")
+	if left := imessageFiles(t, cfg); len(left) != 0 {
+		t.Fatalf("a sync brought back %d records of a forgotten chat", len(left))
+	}
+}
+
+// A chat that is denied, or outside the chosen chats, keeps its old records as they are.
+func TestIMessageUncopiedChatKeepsItsRecords(t *testing.T) {
+	for _, name := range []string{"denied", "not chosen"} {
+		subRun(t, name, func(t *testing.T) {
+			cfg, db := recordsTestSetup(t)
+			db.chat(1)
+			db.chat(2)
+			db.longChat(1, 1500, time.Now().Add(-100*24*time.Hour), time.Hour)
+			db.message(2, time.Now().Add(-time.Hour), "other chat")
+			run(t, "connect", "imessage")
+			before := imessageFiles(t, cfg)
+			if name == "denied" {
+				if err := mutateSources(cfg, func(s []Source) ([]Source, error) {
+					for i := range s {
+						if s[i].Type == "imessage" {
+							s[i].DenyContacts = []string{"person1@example.com"}
+						}
+					}
+					return s, nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				run(t, "connect", "imessage", "--chat-guid", "imessage_chat/chat-2")
+			}
+			db.message(1, time.Now().Add(-time.Minute), "must not be copied")
+			db.message(2, time.Now().Add(-time.Minute), "must be copied")
+			run(t, "sync", "imessage")
+			changed := changedFiles(before, imessageFiles(t, cfg))
+			if len(changed) != 1 || !strings.Contains(changed[0], "chat-2") {
+				t.Fatalf("changed %v, want the record of chat 2 only", changed)
+			}
+		})
+	}
+}
+
+// A record that cannot be read may hold messages that Messages no longer has.
+func TestIMessageUnreadableRecordIsNotReplaced(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	db.chat(1)
+	db.message(1, time.Now().Add(-time.Hour), "hello")
+	run(t, "connect", "imessage")
+	path := filepath.Join(sourcesRoot(cfg), "imessage", "imessage_chat_chat-1.md")
+	if err := os.WriteFile(path, []byte("---\nbroken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db.message(1, time.Now().Add(-time.Minute), "again")
+	sources, err := loadSources(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sources {
+		if s.Type == "imessage" {
+			_, err = ingestIMessageDetailed(testCtx(t), cfg, s, io.Discard)
+		}
+	}
+	if err == nil {
+		t.Fatal("the sync did not report the unreadable record")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "---\nbroken" {
+		t.Fatalf("the unreadable record was replaced: %q", b)
+	}
+}
+
+func TestIMessageChatCoverage(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	for i := 1; i <= 60; i++ {
+		db.chat(i)
+		db.message(i, time.Now().Add(-time.Duration(i)*time.Hour), "recent")
+	}
+	db.chat(61)
+	db.message(61, time.Now().Add(-90*24*time.Hour), "quiet for a long time")
+
+	surfaces := func() map[string]string {
+		health, err := json.Marshal(compactHealthOf(cfg, time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doctor strings.Builder
+		_ = Run(testCtx(t), []string{"doctor"}, &doctor, io.Discard, strings.NewReader(""))
+		return map[string]string{"doctor": doctor.String(), "sources": run(t, "sources", "list"), "sources json": run(t, "sources", "list", "--json"), "agents": string(health)}
+	}
+	check := func(count string, warns bool) {
+		t.Helper()
+		for name, text := range surfaces() {
+			if !strings.Contains(text, count) {
+				t.Errorf("%s does not show %q:\n%s", name, count, text)
+			}
+			warned := strings.Contains(text, "more than half") || strings.Contains(text, "most are not copied")
+			if warned != warns {
+				t.Errorf("%s warns = %v, want %v:\n%s", name, warned, warns, text)
+			}
+			if name != "sources" && name != "sources json" && strings.Contains(text, "chat-") {
+				t.Errorf("%s names a chat:\n%s", name, text)
+			}
+		}
+	}
+
+	args := []string{"connect", "imessage"}
+	for i := 1; i <= 7; i++ {
+		args = append(args, "--chat-guid", fmt.Sprintf("imessage_chat/chat-%d", i))
+	}
+	run(t, args...)
+	check("7 of 60 chats", true)
+	run(t, "connect", "imessage", "--all-chats")
+	check("60 of 60 chats", false)
+
+	// Without the permission there is no count at all, not an old one.
+	// The failure stamp has a grain of one second, so move the last attempt back.
+	statusPath := imessageStatusPath(cfg, "imessage")
+	status, err := memory.LoadStatus(statusPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status.LastAttemptAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if err := memory.SaveStatus(statusPath, status); err != nil {
+		t.Fatal(err)
+	}
+	orig := newIMessageFetcher
+	t.Cleanup(func() { newIMessageFetcher = orig })
+	newIMessageFetcher = func(string, imessage.DenyList) (iMessageFetcher, error) {
+		return nil, fmt.Errorf("operation not permitted")
+	}
+	_ = Run(testCtx(t), []string{"sync", "imessage"}, io.Discard, io.Discard, strings.NewReader(""))
+	for name, text := range surfaces() {
+		if strings.Contains(text, " of 60 chats") {
+			t.Errorf("%s shows a count without the permission:\n%s", name, text)
+		}
+	}
+}
+
+// Every reader treats the records of one chat as one chat.
+func TestIMessageRecordsOfOneChatReadAsOneChat(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	for i := 1; i <= 4; i++ {
+		db.chat(i)
+	}
+	db.longChat(1, 4000, time.Now().Add(-300*24*time.Hour), time.Hour)
+	for i := 2; i <= 4; i++ {
+		db.message(i, time.Now().Add(-time.Duration(i)*time.Hour), "one filler note here")
+	}
+	run(t, "connect", "imessage")
+	if n := len(imessageFiles(t, cfg)); n < 8 {
+		t.Fatalf("want a chat with many records, got %d files", n)
+	}
+
+	// Search: a long chat does not push the other chats out.
+	hits, err := decodeMemoriesJSON(t, run(t, "search", "filler note", "--json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]int{}
+	for _, m := range hits {
+		rows[memory.ConversationID(m.ID)]++
+	}
+	if len(rows) != 4 || rows["imessage_chat/chat-1"] > 3 {
+		t.Fatalf("search returned %v", rows)
+	}
+
+	// Brief: archive records are never news.
+	_, byInstance, _, _, err := digestInputs(cfg, time.Now(), briefOpts{sinceHours: 24 * 365})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(byInstance["imessage"]); got != 4 {
+		t.Fatalf("the brief reads %d iMessage records, want 4", got)
+	}
+
+	// Retention: a split chat is not a candidate, a small one is.
+	report, err := buildRetentionReport(cfg, time.Now().Add(800*24*time.Hour), 365, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range report.Candidates {
+		if memory.ConversationID(c.ID) == "imessage_chat/chat-1" {
+			t.Fatalf("retention offers %s", c.ID)
+		}
+	}
+	if len(report.Candidates) != 3 {
+		t.Fatalf("retention candidates = %d, want 3", len(report.Candidates))
+	}
+
+	// Shares: connector records, archives too, never leave with a share.
+	shared, err := collectShareMemories(cfg, "personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shared) != 0 {
+		t.Fatalf("a share holds %d iMessage records", len(shared))
+	}
+}

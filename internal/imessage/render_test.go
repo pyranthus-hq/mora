@@ -131,7 +131,7 @@ func TestAttachmentRender(t *testing.T) {
 		{date: localDate(2026, 6, 1, 10, 2), fromMe: false, sender: "+14155551234",
 			attachments: []Attachment{{Filename: "IMG_2031.HEIC", MimeType: "image/heic"}}},
 	}
-	body, _ := renderBody(msgs, r, 0)
+	body := renderBody(msgs, r)
 	goldenOrUpdate(t, "render_attachments", body)
 
 	if strings.Contains(body, "999999") {
@@ -157,7 +157,7 @@ func TestSpecialMessages(t *testing.T) {
 			{date: localDate(2026, 5, 29, 9, 0), kind: msgSystem, text: `Neil named the conversation "Wink Launch"`},
 			{date: localDate(2026, 5, 29, 9, 1), fromMe: true, text: "nice"},
 		}
-		body, _ := renderBody(msgs, r, 0)
+		body := renderBody(msgs, r)
 		if !strings.Contains(body, "*Neil named the conversation \"Wink Launch\"*") {
 			t.Fatalf("system event not italic:\n%s", body)
 		}
@@ -165,7 +165,7 @@ func TestSpecialMessages(t *testing.T) {
 
 	t.Run("retracted message", func(t *testing.T) {
 		msgs := []renderMessage{{date: localDate(2026, 5, 29, 9, 0), fromMe: false, sender: "+14155551234", kind: msgRetracted, text: "this should be hidden"}}
-		body, _ := renderBody(msgs, r, 0)
+		body := renderBody(msgs, r)
 		if !strings.Contains(body, "Neil Patel: [message removed]") {
 			t.Fatalf("retracted not rendered as [message removed]:\n%s", body)
 		}
@@ -176,7 +176,7 @@ func TestSpecialMessages(t *testing.T) {
 
 	t.Run("shared link inline as URL", func(t *testing.T) {
 		msgs := []renderMessage{{date: localDate(2026, 5, 29, 9, 0), fromMe: false, sender: "+14155551234", text: "https://wink.com/launch"}}
-		body, _ := renderBody(msgs, r, 0)
+		body := renderBody(msgs, r)
 		if !strings.Contains(body, "Neil Patel: https://wink.com/launch") {
 			t.Fatalf("link not inline:\n%s", body)
 		}
@@ -184,7 +184,7 @@ func TestSpecialMessages(t *testing.T) {
 
 	t.Run("skip/tapback produces no output and no empty day header", func(t *testing.T) {
 		msgs := []renderMessage{{date: localDate(2026, 5, 29, 9, 0), fromMe: false, sender: "+14155551234", kind: msgSkip, text: "Loved an image"}}
-		body, _ := renderBody(msgs, r, 0)
+		body := renderBody(msgs, r)
 		if strings.TrimSpace(body) != "" {
 			t.Fatalf("skip/tapback should produce empty body, got:\n%s", body)
 		}
@@ -205,10 +205,7 @@ func TestRender(t *testing.T) {
 			{date: localDate(2026, 5, 31, 8, 0), fromMe: false, sender: "+14155551234", text: "pushed to 4"},
 			{date: localDate(2026, 5, 31, 8, 5), fromMe: true, text: "works for me"},
 		}
-		body, res := renderBody(msgs, r, 0)
-		if res.Truncated {
-			t.Fatalf("unbounded render should not truncate")
-		}
+		body := renderBody(msgs, r)
 		goldenOrUpdate(t, "render_1to1_multiday", body)
 	})
 
@@ -218,42 +215,7 @@ func TestRender(t *testing.T) {
 			{date: localDate(2026, 6, 1, 10, 1), fromMe: false, sender: "+12025550104", text: "line one\nline two"},
 			{date: localDate(2026, 6, 1, 10, 2), fromMe: true, text: "🔥"},
 		}
-		body, _ := renderBody(msgs, r, 0)
+		body := renderBody(msgs, r)
 		goldenOrUpdate(t, "render_group_unknown", body)
-	})
-
-	t.Run("truncated keeps newest with marker at TOP", func(t *testing.T) {
-		// Three days; a small budget that forces dropping the oldest day(s).
-		msgs := []renderMessage{
-			{date: localDate(2026, 5, 28, 9, 0), fromMe: false, sender: "+14155551234", text: "OLDEST should be dropped from the body"},
-			{date: localDate(2026, 5, 29, 9, 0), fromMe: true, text: "middle filler message of moderate length here"},
-			{date: localDate(2026, 5, 30, 9, 0), fromMe: false, sender: "+14155551234", text: "NEWEST must remain in the body"},
-		}
-		// Budget chosen to fit only the newest day plus the marker.
-		body, res := renderBody(msgs, r, 80)
-		if !res.Truncated {
-			t.Fatalf("expected truncation at budget 80, got Truncated=false (body len=%d)", len(body))
-		}
-		marker := "Truncated — showing the most recent messages of this conversation; older messages were dropped to fit the size budget."
-		if !strings.Contains(body, marker) {
-			t.Fatalf("missing exact truncation marker copy.\nbody:\n%s", body)
-		}
-		// Marker must appear ABOVE the first day header.
-		mi := strings.Index(body, marker)
-		hi := strings.Index(body, "## ")
-		if mi < 0 || hi < 0 || mi > hi {
-			t.Fatalf("marker must be ABOVE the first '## ' header (marker at %d, header at %d)\nbody:\n%s", mi, hi, body)
-		}
-		// NEWEST kept, OLDEST dropped.
-		if !strings.Contains(body, "NEWEST must remain") {
-			t.Fatalf("newest message was dropped — recency-first truncation violated\nbody:\n%s", body)
-		}
-		if strings.Contains(body, "OLDEST should be dropped") {
-			t.Fatalf("oldest message survived — should have been dropped\nbody:\n%s", body)
-		}
-		// Marker is a blockquote.
-		if !strings.HasPrefix(body, "> "+marker) {
-			t.Fatalf("marker must be rendered as a `> ` blockquote at the top\nbody:\n%s", body)
-		}
 	})
 }

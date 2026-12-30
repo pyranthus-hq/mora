@@ -531,7 +531,7 @@ func cmdConnect(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return connectFilesystem(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) < 1 || args[0] != "google" {
-		return errors.New("usage: mora connect google [--since-days N] [--account <label>] | mora connect github [--repo owner/repo] | mora connect eywa --endpoint <url> --token-url <url> --client-id <id> | mora connect imessage [--since-days N] | mora connect filesystem <path> [--name <name>]")
+		return errors.New("usage: mora connect google [--since-days N] [--account <label>] | mora connect github [--repo owner/repo] | mora connect eywa --endpoint <url> --token-url <url> --client-id <id> | mora connect imessage [--since-days N] [--chat-guid <id>]... [--all-chats] | mora connect filesystem <path> [--name <name>]")
 	}
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -1962,6 +1962,7 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 			"cannot read your Messages database (Full Disk Access not granted?) — run `mora doctor`: %v", err)
 	}
 	defer fetcher.Close()
+	database := fetcher // the progress wrapper below hides the count
 
 	// Handle→name resolution; an unreadable AddressBook degrades to raw handles (D-09).
 	resolver, _ := imessage.NewResolver(addressBookRoot(cfg))
@@ -1972,6 +1973,10 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 		return sourceIngestResult{}, err
 	}
 	st.Source = s.Name
+	archives, err := loadIMessageArchives(cfg)
+	if err != nil {
+		return sourceIngestResult{}, err
+	}
 	selection := ""
 	if len(s.ChatGUIDs) > 0 {
 		encoded, _ := json.Marshal(s.ChatGUIDs)
@@ -2003,7 +2008,7 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 
 	prog := newProgress(out, s.Name, "conversations")
 	write := func(mm memory.MappedMemory) (bool, error) {
-		wrote, err := writeIMessageConversation(cfg, mm)
+		wrote, err := writeIMessageConversationRecords(cfg, archives, mm)
 		if err != nil {
 			return false, err
 		}
@@ -2033,6 +2038,16 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 		Map:        mapFn,
 	})
 	prog.done()
+	res.Status.ChatCoverage = nil
+	if ingErr == nil {
+		// The count is a side fact. A failure to count leaves it unknown and says so; it
+		// does not make a complete copy look like a failed one.
+		coverage, countErr := countActiveChats(ingestCtx, database, s, win)
+		if countErr != nil && out != nil {
+			warnf(out, "imessage: could not count active chats: %v", countErr)
+		}
+		res.Status.ChatCoverage = coverage
+	}
 	ingErr = persistSyncStatus(out, statusPath, res.Status, ingErr)
 	if ingErr != nil {
 		if out != nil {
@@ -2431,7 +2446,7 @@ func connectIMessage(ctx context.Context, args []string, stdout io.Writer, sink 
 	allChats := fs.Bool("all-chats", false, "clear the chat selection")
 	var chatGUIDs []string
 	fs.Func("chat-guid", "restrict iMessage sync to this exact chat GUID (repeatable)", func(value string) error {
-		guid := strings.TrimPrefix(strings.TrimSpace(value), "imessage_chat/")
+		guid := strings.TrimPrefix(memory.ConversationID(strings.TrimSpace(value)), "imessage_chat/")
 		if strings.TrimSpace(guid) == "" {
 			return errors.New("chat GUID must be non-empty")
 		}

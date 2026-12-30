@@ -19,7 +19,32 @@ import (
 // sourcesListPayload keeps the source-list contract deterministic and non-null:
 // [] on an empty vault, never null, so a JSON consumer never needs a nil-check.
 type sourcesListPayload struct {
-	Sources []Source `json:"sources"`
+	Sources []sourceListRow `json:"sources"`
+}
+
+// sourceListRow is a configured source plus what its last sync knows about it.
+type sourceListRow struct {
+	Source
+	// Chats says how many of the active chats are copied, for example "7 of 60 chats".
+	Chats   string `json:"chats,omitempty"`
+	Warning string `json:"warning,omitempty"`
+}
+
+func sourceListRows(cfg Config, sources []Source) []sourceListRow {
+	rows := make([]sourceListRow, 0, len(sources))
+	for _, s := range sources {
+		row := sourceListRow{Source: s}
+		if s.Type == "imessage" && s.IsEnabled() {
+			if h := sourceHealthFor(cfg, s, s.Type, time.Now()); h.Chats != nil {
+				row.Chats = h.Chats.String()
+				if h.Chats.MostLeftOut() {
+					row.Warning = "more than half of the active chats are not copied"
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // IsEnabled centralizes the nil-sentinel handling for Source.Enabled so no
@@ -58,8 +83,7 @@ func cmdSources(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			return err
 		}
 		if *jsonOut {
-			entries := make([]Source, 0, len(sources))
-			entries = append(entries, sources...)
+			entries := sourceListRows(cfg, sources)
 			sort.Slice(entries, func(i, j int) bool {
 				if entries[i].Name != entries[j].Name {
 					return entries[i].Name < entries[j].Name
@@ -68,7 +92,7 @@ func cmdSources(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			})
 			return emitReceipt(stdout, "mora.sources.list", 1, sourcesListPayload{Sources: entries})
 		}
-		return emit(stdout, sources, true)
+		return emit(stdout, sourceListRows(cfg, sources), true)
 	case "add":
 		return addSource(cfg, args[1:], stdout)
 	default:

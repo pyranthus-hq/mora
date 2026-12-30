@@ -33,7 +33,22 @@ type Source struct {
 	// Classify never sets it — the caller owns the error-code taxonomy.
 	ErrorCode            string `json:"error_code,omitempty"`
 	DiagnosticEvidenceID string `json:"diagnostic_evidence_id,omitempty"`
+	// Chats is the chat count of a message source, or nil when it is not known.
+	Chats *ChatCoverage `json:"chats,omitempty"`
 }
+
+// ChatCoverage says how many of the recently active chats a source copies.
+type ChatCoverage struct {
+	Copied int `json:"copied"`
+	Active int `json:"active"`
+}
+
+// MostLeftOut reports that more than half of the active chats are not copied.
+func (c ChatCoverage) MostLeftOut() bool { return c.Copied*2 < c.Active }
+
+// String is the short form for every surface, for example "7 of 60 chats".
+func (c ChatCoverage) String() string { return fmt.Sprintf("%d of %d chats", c.Copied, c.Active) }
+
 type Status struct {
 	LastSuccessAt          string
 	ObservedAt             string

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/pyranthus-hq/mora/internal/evidence"
 	"github.com/pyranthus-hq/mora/internal/identity"
+	"github.com/pyranthus-hq/mora/internal/memory"
 	"sort"
 	"strings"
 	"time"
@@ -239,7 +240,8 @@ func closureScore(c Item, e Evidence, tr string, voice transitionVoice) int {
 	if e.Party == PartyUnknown || !strictlyAfter(c.OpenedBy.OccurredAt, e.OccurredAt) {
 		return 0
 	}
-	if c.OpenedBy.MemoryID != e.MemoryID && !counterpartyLinked(c.CounterpartyKeys, e.CounterpartyKeys, e.Text) {
+	same := memory.ConversationID(c.OpenedBy.MemoryID) == memory.ConversationID(e.MemoryID)
+	if !same && !counterpartyLinked(c.CounterpartyKeys, e.CounterpartyKeys, e.Text) {
 		return 0
 	}
 	owner := PartyCounterparty
@@ -253,7 +255,6 @@ func closureScore(c Item, e Evidence, tr string, voice transitionVoice) int {
 		return 0
 	}
 	overlap := objectOverlap(c.Summary+" "+c.OpenedBy.Quote, e.Text)
-	same := c.OpenedBy.MemoryID == e.MemoryID
 	if overlap == 0 {
 		// Attendance/joining acknowledgements are broad thread noise (any
 		// commitment can share a MemoryID with a "thanks for coming"), so they

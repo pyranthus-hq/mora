@@ -183,6 +183,7 @@ func mcpProjectResult(ctx context.Context, value any) any {
 			filtered[key] = field
 		}
 		delete(filtered, "per_source")
+		delete(filtered, "chats")
 		delete(filtered, "sources_omitted")
 		delete(filtered, "banner")
 		copy["health"] = filtered

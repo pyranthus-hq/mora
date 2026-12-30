@@ -3,6 +3,7 @@ package memory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 )
 
@@ -76,4 +77,65 @@ func isWindowsReservedName(base string) bool {
 		return up[3] >= '1' && up[3] <= '9'
 	}
 	return false
+}
+
+// A long iMessage conversation is stored as several records. The record with the
+// plain conversation ID holds the newest messages. Older messages sit in archive
+// records whose ID adds "~p<number>" to that ID. Every record of a conversation
+// shares one identity for governance, evidence refs, people counts and ranking,
+// and ConversationID returns it.
+const (
+	conversationIDPrefix = "imessage_chat/"
+	// ConversationPartMark separates the conversation ID from the archive number.
+	ConversationPartMark = "~p"
+)
+
+// SplitConversationID returns the conversation ID and the archive number of a
+// record ID. The number is 0 for the newest-messages record and for every record
+// that is not an iMessage archive.
+func SplitConversationID(id string) (base string, part int) {
+	if !strings.HasPrefix(id, conversationIDPrefix) {
+		return id, 0
+	}
+	at := strings.LastIndex(id, ConversationPartMark)
+	if at <= len(conversationIDPrefix) {
+		return id, 0
+	}
+	digits := id[at+len(ConversationPartMark):]
+	if digits == "" || digits[0] == '0' || len(digits) > 9 {
+		return id, 0
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return id, 0
+		}
+		part = part*10 + int(r-'0')
+	}
+	return id[:at], part
+}
+
+// ConversationID returns the ID shared by every record of one conversation, and
+// returns any other record ID unchanged.
+func ConversationID(id string) string {
+	base, _ := SplitConversationID(id)
+	return base
+}
+
+// ConversationPartID names archive record n of a conversation. Zero names the
+// newest-messages record.
+func ConversationPartID(base string, n int) string {
+	if n <= 0 {
+		return base
+	}
+	return base + ConversationPartMark + strconv.Itoa(n)
+}
+
+// CountConversations counts record IDs, with the records of one conversation
+// counted once.
+func CountConversations(ids []string) int {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		seen[ConversationID(id)] = true
+	}
+	return len(seen)
 }

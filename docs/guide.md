@@ -257,7 +257,9 @@ mora ingest run --source acme
 Source names are case-insensitive; reconnecting the same folder preserves its existing source name.
 
 `mora sources list --json` emits the `mora.sources.list` v1 receipt. Its
-configured-source array lives under `sources`, and is `[]` when none exist.
+configured-source array lives under `sources`, and is `[]` when none exist. An
+iMessage row can carry `chats`, for example "7 of 60 chats", and a `warning` when
+more than half of the active chats are not copied.
 
 `mora sources verify --json` checks each enabled Gmail connection's live account
 identity using its existing credential. The `mora.sources.verify` v1 receipt
@@ -459,8 +461,14 @@ mora connect imessage --json --progress  # versioned NDJSON progress and final r
 By default, Mora ingests the last **365 days**. Connect and sync output state the effective
 window; pass `--since-days N` to choose another value. A negative `--since-days` asks for
 all available history, which can be large.
-Mora reads one conversation into one memory. It uses Address Book locally to
-map handles to names. It sends no message data.
+Mora keeps every message in that window. A short conversation is one memory. When a
+conversation is too long for one memory, the newest messages stay in
+`imessage_chat/<id>` and the older ones move to `imessage_chat/<id>~p1`, `~p2` and so
+on. Search, people and briefs treat them as one chat, and
+`mora forget --chat 'imessage_chat/<id>'` removes them all. A message you delete in
+Messages after a sync stays in Mora; use `mora forget` to remove the chat.
+
+Mora uses Address Book locally to map handles to names. It sends no message data.
 
 To sync only selected chats, use their exact conversation IDs from previously
 imported iMessage memories. Repeat `--chat-guid` to set the complete list.
@@ -470,8 +478,18 @@ mora connect imessage --chat-guid 'imessage_chat/<guid>' --chat-guid 'imessage_c
 ```
 
 Manual and scheduled syncs use the saved selection. Existing deny rules still
-apply. Previously imported conversations stay in the vault. Use
-`mora connect imessage --all-chats` to resume syncing every eligible chat.
+apply. Previously imported conversations stay in the vault. To copy every
+eligible chat again:
+
+```bash
+mora connect imessage --all-chats
+```
+
+`mora doctor`, `mora sources list` and the health that agents see show how many
+chats Mora copies, for example "7 of 60 chats". The second number counts the
+chats with a message in the last 30 days. Mora warns when more than half of them
+are not copied. The count comes from the last clean sync. Mora shows no count
+when that sync failed, is too old, or used other chat settings.
 
 If setup reports a permission error, complete the
 [Full Disk Access steps](#full-disk-access-on-macos), then run:
@@ -1985,7 +2003,9 @@ entries under `entries`.
 
 Retention is a report-first workflow. The report is read-only and defaults to
 memories older than 365 days with a 30-day encrypted local recovery window.
-Every candidate needs an explicit decision before execution:
+Every candidate needs an explicit decision before execution. A long iMessage chat
+that has several records is never a candidate, because its records share one
+identity; use `mora forget --chat` for it.
 
 ```bash
 mora retention report --json

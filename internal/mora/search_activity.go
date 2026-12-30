@@ -68,7 +68,7 @@ func defaultSearchForMCP(ctx context.Context, cfg Config, query, scope string, l
 		}
 		seen := map[string]bool{}
 		for _, m := range baseline.Results {
-			if m.Owner != "" || !excluded[m.ID] {
+			if m.Owner != "" || !excluded[m.ID] && !excluded[memory.ConversationID(m.ID)] {
 				continue
 			}
 			key := m.Scope + "\x00" + m.ID

@@ -175,7 +175,7 @@ func bodyFor(t *testing.T, it Item, r *Resolver) string {
 	if !ok {
 		t.Fatalf("item %q has no convInput payload", it.ProviderID)
 	}
-	mm := mapConversation(c, r, 0)
+	mm := mapConversation(c, r)
 	return mm.Body
 }
 

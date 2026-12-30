@@ -29,7 +29,7 @@ func TestMapConversationGrain(t *testing.T) {
 	r := resolver1to1()
 	c := sampleConv()
 
-	mm := mapConversation(c, r, 0)
+	mm := mapConversation(c, r)
 
 	if want := "imessage_chat/" + c.guid; mm.StableID != want {
 		t.Fatalf("StableID = %q, want %q", mm.StableID, want)
@@ -43,7 +43,7 @@ func TestMapConversationGrain(t *testing.T) {
 	if mm.Title != "Neil Patel" {
 		t.Fatalf("Title = %q, want %q", mm.Title, "Neil Patel")
 	}
-	wantBody, _ := renderBody(c.messages, r, 0)
+	wantBody := renderBody(c.messages, r)
 	if mm.Body != wantBody {
 		t.Fatalf("Body mismatch.\n--- got ---\n%s\n--- want ---\n%s", mm.Body, wantBody)
 	}
@@ -64,8 +64,8 @@ func TestMapConversationContentHashStable(t *testing.T) {
 	r := resolver1to1()
 	c := sampleConv()
 
-	a := mapConversation(c, r, 0)
-	b := mapConversation(c, r, 0)
+	a := mapConversation(c, r)
+	b := mapConversation(c, r)
 
 	if a.ContentHash == "" {
 		t.Fatal("ContentHash is empty")
@@ -76,7 +76,7 @@ func TestMapConversationContentHashStable(t *testing.T) {
 	// The meaningful-content hash folds identity Meta but deliberately excludes
 	// message-evidence schema metadata. That lets the one-time #244 migration
 	// rewrite Markdown without manufacturing a Brief [updated] wave.
-	metaJSON, _ := memory.CanonicalMeta(conversationMeta(c, r))
+	metaJSON, _ := memory.CanonicalMeta(wholeMeta(c, r))
 	want := memory.ContentHash(a.Title, a.Body)
 	if metaJSON != "" {
 		want = memory.ContentHash(a.Title, a.Body, metaJSON)
@@ -93,7 +93,7 @@ func TestMapConversationMetaParticipants(t *testing.T) {
 	r := resolver1to1()
 	c := sampleConv()
 
-	mm := mapConversation(c, r, 0)
+	mm := mapConversation(c, r)
 
 	if mm.Meta == nil {
 		t.Fatal("Meta is nil; want participant identity metadata")
@@ -128,7 +128,7 @@ func TestGroupConversationPreservesAuthorWithoutInventingDirectRecipient(t *test
 		guid: "group-chat", chat: conversation{isGroup: true, participants: []string{"+14155551234", "+12025550104"}},
 		messages: []renderMessage{{guid: "message-1", date: localDate(2026, 8, 24, 9, 0), sender: "+14155551234", text: "status for the room"}},
 	}
-	mm := mapConversation(c, r, 0)
+	mm := mapConversation(c, r)
 	if group, ok := mm.Meta["is_group"].(bool); !ok || !group {
 		t.Fatalf("group attribution missing: %+v", mm.Meta)
 	}
@@ -141,50 +141,13 @@ func TestGroupConversationPreservesAuthorWithoutInventingDirectRecipient(t *test
 	}
 }
 
-// TestMapConversationTruncationInverted proves the mapper propagates the renderer's
-// newest-first bounding result honestly (D-03/D-04): a tight budget truncates,
-// IngestedSize < OriginalSize, and the newest message survives while the oldest is
-// dropped (the inverse of Gmail start-keep).
-func TestMapConversationTruncationInverted(t *testing.T) {
-	r := resolver1to1()
-	msgs := []renderMessage{
-		{date: localDate(2026, 5, 28, 9, 0), fromMe: false, sender: "+14155551234", text: "OLDEST should be dropped from the body entirely here"},
-	}
-	// Many short messages so the kept-window + marker is clearly smaller than the full
-	// transcript (marker overhead does not dominate the size comparison).
-	for i := 0; i < 12; i++ {
-		msgs = append(msgs, renderMessage{date: localDate(2026, 5, 29, 9, i), fromMe: true, text: "filler message number with some length to it"})
-	}
-	msgs = append(msgs, renderMessage{date: localDate(2026, 5, 30, 9, 0), fromMe: true, text: "NEWEST must remain in the body for sure"})
-	c := convInput{
-		guid:     "iMessage;-;+14155551234",
-		chat:     conversation{participants: []string{"+14155551234"}, identifier: "+14155551234"},
-		messages: msgs,
-	}
-
-	mm := mapConversation(c, r, 300)
-
-	if !mm.Truncated {
-		t.Fatalf("expected Truncated=true at budget 70 (body=%q)", mm.Body)
-	}
-	if mm.IngestedSize >= mm.OriginalSize {
-		t.Fatalf("IngestedSize (%d) should be < OriginalSize (%d) when truncated", mm.IngestedSize, mm.OriginalSize)
-	}
-	if !strings.Contains(mm.Body, "NEWEST must remain") {
-		t.Fatalf("newest message dropped — recency-first truncation violated:\n%s", mm.Body)
-	}
-	if strings.Contains(mm.Body, "OLDEST should be dropped") {
-		t.Fatalf("oldest message survived — should have been dropped:\n%s", mm.Body)
-	}
-}
-
 // TestMapConversationAttachments proves attachment METADATA (filename/MIME/size) is
 // carried onto the MappedMemory struct field, never the message bytes (IMSG-07).
 func TestMapConversationAttachments(t *testing.T) {
 	r := resolver1to1()
 	c := sampleConv()
 
-	mm := mapConversation(c, r, 0)
+	mm := mapConversation(c, r)
 
 	if len(mm.Attachments) != 1 {
 		t.Fatalf("Attachments len = %d, want 1", len(mm.Attachments))
@@ -195,7 +158,7 @@ func TestMapConversationAttachments(t *testing.T) {
 }
 
 func TestMapConversationAddsActivityStamp(t *testing.T) {
-	mm := mapConversation(sampleConv(), resolver1to1(), 0)
+	mm := mapConversation(sampleConv(), resolver1to1())
 	stamp, ok := mm.Meta["activity_stamp"].(map[string]any)
 	if !ok || stamp["version"] != 1 || stamp["evidence_fingerprint"] == "" {
 		t.Fatalf("stamp = %#v", mm.Meta["activity_stamp"])

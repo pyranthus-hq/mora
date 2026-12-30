@@ -336,6 +336,8 @@ CONNECT YOUR SOURCES:
   mora connect eywa --endpoint <mcp-url> --token-url <url> --client-id <id>   # company memory: pull governed facts (secret from MORA_EYWA_CLIENT_SECRET)
   mora connect imessage            # macOS: enable iMessage, check Full Disk Access, then backfill
   mora connect imessage --since-days 365   # widen the iMessage backlog window (negative = all-time)
+  mora connect imessage --chat-guid 'imessage_chat/<id>'   # copy only this chat (repeat for more; the ID is on its record)
+  mora connect imessage --all-chats        # copy every chat again
   mora connect filesystem ~/Documents      # add + enable + index a folder in one step (one-shot of: sources add + ingest run)
   mora sync status
   mora sync google
