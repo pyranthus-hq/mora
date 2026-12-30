@@ -276,7 +276,7 @@ func cmdRead(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if *jsonOut {
 		// The envelope MERGES into the memory object, so every field `read
 		// --json` published before stays at its top-level location (CON-05).
-		return emitReceipt(stdout, "mora.read", 1, memory.WithProvenance(m))
+		return emitReceipt(stdout, "mora.read", 1, memory.Spoken(memory.WithProvenance(m)))
 	}
 	printHealthBannerLine(stdout, cfg, time.Now())
 	return emitMemoryWithBody(stdout, m)
@@ -295,7 +295,7 @@ func emitMemoryWithBody(w io.Writer, m Memory) error {
 	if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", sty.dim(m.ID), sty.dim(m.Scope), rulesShow(labelledTitle(m))); err != nil {
 		return err
 	}
-	body := strings.TrimSpace(m.Text)
+	body := strings.TrimSpace(memory.Spoken(m).Text)
 	if body == "" {
 		return nil
 	}
@@ -318,7 +318,7 @@ type memoriesPayload struct {
 // for every emitted slice.
 func newMemoriesPayload(items []Memory) memoriesPayload {
 	out := make([]Memory, 0, len(items))
-	out = append(out, items...)
+	out = append(out, memory.SpokenAll(items)...)
 	return memoriesPayload{Memories: out}
 }
 func cmdList(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -476,7 +476,7 @@ func cmdSearch(ctx context.Context, args []string, stdout, stderr io.Writer) err
 				items = []Memory{}
 			}
 			receipt := filter.Receipt()
-			receipt["memories"] = items
+			receipt["memories"] = memory.SpokenAll(items)
 			if len(filter.ExcludeDispositions) > 0 {
 				receipt["excluded_by_disposition"] = res.ExcludedByDisposition
 				receipt["exclusion_count_basis"] = "unexcluded-ranked-page"

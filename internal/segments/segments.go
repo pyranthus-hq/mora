@@ -156,8 +156,13 @@ func deriveIMessage(m memory.Memory) ([]Row, *Diagnostic) {
 	lastEnd := 0
 	rows := make([]Row, 0, len(entries))
 	for _, e := range entries {
-		if !strings.HasPrefix(e.EvidenceRef, prefix) || e.EvidenceRef == prefix || seen[e.EvidenceRef] || e.FromMe == nil || strings.TrimSpace(e.Sender) == "" || !validTime(e.At) || e.BlockStart < lastEnd || e.BlockStart < 0 || e.BlockEnd <= e.BlockStart || e.BlockEnd > len(m.Text) {
+		if !strings.HasPrefix(e.EvidenceRef, prefix) || e.EvidenceRef == prefix || seen[e.EvidenceRef] || e.FromMe == nil || strings.TrimSpace(e.Sender) == "" && *e.FromMe || !validTime(e.At) || e.BlockStart < lastEnd || e.BlockStart < 0 || e.BlockEnd <= e.BlockStart || e.BlockEnd > len(m.Text) {
 			return nil, &Diagnostic{MemoryID: m.ID, Reason: "message_evidence_malformed", MetaCount: len(entries)}
+		}
+		// Messages does not always record who sent a group message. That is one unknown
+		// sender, not a reason to hide who wrote the rest of the chat.
+		if strings.TrimSpace(e.Sender) == "" {
+			e.Sender = memory.UnknownSender
 		}
 		seen[e.EvidenceRef] = true
 		lastEnd = e.BlockEnd

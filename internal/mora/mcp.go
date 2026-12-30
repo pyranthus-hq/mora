@@ -585,7 +585,7 @@ func mcpReadMemory(ctx context.Context, cfg Config, args map[string]any) (any, e
 func mcpReadMemoryResult(cfg Config, m Memory, args map[string]any) map[string]any {
 	m = memory.WithProvenance(m)
 	if !boundedReadRequested(args) {
-		return addDispositionTargetReceipt(map[string]any{"memory": m, "health": compactHealthOf(cfg, time.Now())}, m)
+		return addDispositionTargetReceipt(map[string]any{"memory": memory.Spoken(m), "health": compactHealthOf(cfg, time.Now())}, m)
 	}
 	shaped, receipt := applyBoundedRead(m, args)
 	return addDispositionTargetReceipt(map[string]any{"memory": shaped, "health": compactHealthOf(cfg, time.Now()), "receipt": receipt}, m)

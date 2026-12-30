@@ -93,7 +93,7 @@ func BuildContext(cfg config.Config, items []memory.Memory, budget int, hasQuery
 				fmt.Fprintf(&body, "Review by: %s\n", m.Decision.ReviewBy)
 			}
 		}
-		fmt.Fprintf(&body, "%s\n", m.Text)
+		fmt.Fprintf(&body, "%s\n", memory.Spoken(m).Text)
 		records = append(records, contextBlock{
 			title:   fmt.Sprintf("\n# %s\n", m.Title),
 			warning: warning.String(),
