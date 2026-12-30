@@ -236,9 +236,9 @@
     },
     {
       "name": "project friction",
-      "paths": ["friction", "friction log", "friction recover", "friction import", "friction recall"],
+      "paths": ["friction", "friction log", "friction recover", "friction import", "friction recall", "friction repeats", "friction undo"],
       "evidence": {
-        "success": {"status": "test", "tests": ["TestSpearheadFrictionAcceptance", "TestSpearheadReviewedDronaImport"]},
+        "success": {"status": "test", "tests": ["TestSpearheadFrictionAcceptance", "TestSpearheadReviewedDronaImport", "TestFrictionRepeats", "TestDronaHistoryImportAndUndo"]},
         "json": {"status": "test", "tests": ["TestSpearheadFrictionAcceptance", "TestSpearheadReviewedDronaImport"], "reason": "Subcommands use JSON. Bare friction prints usage."},
         "state": {"status": "test", "tests": ["TestSpearheadFrictionAcceptance", "TestSpearheadReviewedDronaImport"]},
         "error": {"status": "test", "tests": ["TestSpearheadFrictionAcceptance"]},

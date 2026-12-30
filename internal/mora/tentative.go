@@ -69,6 +69,8 @@ type confirmReceipt struct {
 	OwnerConfirmed bool           `json:"owner_confirmed,omitempty"`
 	AuditLogged    bool           `json:"audit_logged"`
 	Tentative      []tentativeRow `json:"tentative,omitempty"`
+	// ImportedHistory counts tentative notes that an import wrote and the list leaves out.
+	ImportedHistory int `json:"imported_history,omitempty"`
 }
 
 // cmdConfirm is the owner action that turns a tentative memory into a normal
@@ -102,12 +104,17 @@ func cmdConfirm(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		if err != nil {
 			return err
 		}
+		imported, err := importedFrictionPaths(cfg)
+		if err != nil {
+			return err
+		}
 		if *jsonOut {
-			return emitReceipt(stdout, "mora.confirm", 1, confirmReceipt{Tentative: rows})
+			return emitReceipt(stdout, "mora.confirm", 1, confirmReceipt{Tentative: rows, ImportedHistory: len(imported)})
 		}
 		for _, r := range rows {
 			fmt.Fprintf(stdout, "%s\t%s\t%s\n", r.ID, r.Scope, r.Title)
 		}
+		fmt.Fprint(stdout, importedFrictionLine(len(imported)))
 		return nil
 	}
 	if err := refuseDashLedPositional("confirm", "memory id", fs.Arg(0)); err != nil {
@@ -353,9 +360,13 @@ func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	imported, err := importedFrictionPaths(cfg)
+	if err != nil {
+		return nil, err
+	}
 	rows := []tentativeRow{}
 	eachVaultMemory(cfg, files, func(m Memory, perr error) {
-		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) {
+		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) || imported[cleanVaultPath(m.Path)] {
 			return
 		}
 		rows = append(rows, tentativeRow{ID: m.ID, Scope: m.Scope, Title: agentLogTitle(m)})

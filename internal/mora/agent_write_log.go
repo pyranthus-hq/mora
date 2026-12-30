@@ -309,6 +309,11 @@ func unreviewedAgentNoteCounts(ctx context.Context, cfg Config) (saved, held int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories WHERE instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",").Scan(&saved); err != nil {
 		return 0, 0, err
 	}
+	imported, err := indexedImportedFriction(ctx, cfg, db)
+	if err != nil {
+		return 0, 0, err
+	}
+	saved -= imported
 	if held, err = pendingMCPProposalCount(cfg); err != nil {
 		return 0, 0, err
 	}

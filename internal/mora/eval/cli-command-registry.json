@@ -204,6 +204,20 @@
       "payload": "mora.friction.recall"
     },
     {
+      "path": "friction repeats",
+      "kind": "subcommand",
+      "platform": "all",
+      "json_contract": "result",
+      "payload": "mora.friction.repeats"
+    },
+    {
+      "path": "friction undo",
+      "kind": "subcommand",
+      "platform": "all",
+      "json_contract": "result",
+      "payload": "mora.friction.undo"
+    },
+    {
       "path": "context",
       "kind": "verb",
       "platform": "all",

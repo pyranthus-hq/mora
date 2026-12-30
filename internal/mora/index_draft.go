@@ -102,7 +102,7 @@ func corpusOf(cfg Config, files []vaultFile, governance governance) corpus {
 		// into search_memory, think, or the recall hook. Mirrors the DeletedAt skip
 		// in graph/digest/salience. The graph still receives them via parsed so it
 		// can emit their (invalidated) edges.
-		if f.mem.DeletedAt != "" {
+		if !inSearchIndex(cfg, f.mem) {
 			continue
 		}
 		c.live = append(c.live, f.mem)

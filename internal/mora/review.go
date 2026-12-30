@@ -58,6 +58,8 @@ type reviewRow struct {
 
 type reviewReceipt struct {
 	Notes []reviewRow `json:"notes"`
+	// ImportedHistory counts tentative notes that an import wrote and the list leaves out.
+	ImportedHistory int `json:"imported_history,omitempty"`
 }
 
 type reviewPreviewReceipt struct {
@@ -356,9 +358,14 @@ func cmdReview(ctx context.Context, args []string, stdout, stderr io.Writer, std
 	if err != nil {
 		return err
 	}
-	if *list {
-		return printReviewList(notes, *jsonOut, stdout)
+	imported, err := importedFrictionPaths(cfg)
+	if err != nil {
+		return err
 	}
+	if *list {
+		return printReviewList(notes, len(imported), *jsonOut, stdout)
+	}
+	fmt.Fprint(stdout, importedFrictionLine(len(imported)))
 	if len(notes) == 0 {
 		fmt.Fprintln(stdout, "No agent notes wait for review.")
 		return nil
@@ -390,14 +397,15 @@ func reviewFlagsFirst(args []string) []string {
 	return append(flags, pos...)
 }
 
-func printReviewList(notes []reviewNote, jsonOut bool, stdout io.Writer) error {
+func printReviewList(notes []reviewNote, imported int, jsonOut bool, stdout io.Writer) error {
 	rows := make([]reviewRow, 0, len(notes))
 	for _, n := range notes {
 		rows = append(rows, reviewRow{ID: n.ID, Kind: n.Kind, Scope: n.Scope, Type: n.Type, Title: n.Title})
 	}
 	if jsonOut {
-		return emitReceipt(stdout, "mora.review", 1, reviewReceipt{Notes: rows})
+		return emitReceipt(stdout, "mora.review", 1, reviewReceipt{Notes: rows, ImportedHistory: imported})
 	}
+	defer fmt.Fprint(stdout, importedFrictionLine(imported))
 	if len(rows) == 0 {
 		fmt.Fprintln(stdout, "No agent notes wait for review.")
 		return nil

@@ -20,6 +20,7 @@ import (
 // A row absent from this map is driven with `--json` alone.
 var contractEnvelopeArgs = map[string][]string{
 	"friction recall":         {"--scope", "project:contract", "contract seed"},
+	"friction repeats":        {"--scope", "project:contract"},
 	"doctor check":            {"imessage-access"},
 	"integrations list":       {"--binary", "/contract/mora"},
 	"write":                   {"--title", "envelope probe", "--text", "envelope probe body"},
