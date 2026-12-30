@@ -1099,6 +1099,9 @@ imports every project. From a bound folder it imports that project and
   never enter the proposal queue. Every one is a `fact` with the
   `mora-tentative` tag, also under `open`. `propose` and `readonly` refuse the
   import.
+- **Scope.** A report with a damaged scope assignment, or one that conflicts
+  with the scope in the report, is refused. If Mora cannot read the project of
+  the folder, the import and the undo stop.
 - **Refusals.** The import refuses and counts a record that looks like a secret,
   has sensitive words, or talks to agents. If only an evidence path fails the
   check, the record saves without it and its text says so.
@@ -1112,8 +1115,9 @@ imports every project. From a bound folder it imports that project and
 - **Repeat.** A second import adds only what is new. A later recovery joins its
   report. Different content for a saved ID is refused.
 - **Undo.** `mora friction undo` lists the imports. `mora friction undo RUN-ID`
-  shows what it would remove, and `--apply` removes it. Records that changed or
-  that you confirmed stay. The lines in `agent-writes.log` stay too.
+  shows what it would remove, and `--apply` removes it. Records that changed,
+  that you confirmed or that a newer import wrote stay. A bound folder can undo
+  only imports of its own project and the tooling. The lines in `agent-writes.log` stay too.
 - **Search.** Imported history appears in normal search. To limit it to friction
   recall and reads by ID, add `friction_history_search = "off"` to
   `config.toml` and run `mora index rebuild`.

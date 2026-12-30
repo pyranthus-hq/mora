@@ -364,6 +364,8 @@ func frictionCategoryOf(kind string) (string, error) {
 	return kind, nil
 }
 
+var errFrictionScope = errors.New("friction requires the current bound project, project:tooling, or an explicit project from an unbound folder")
+
 // frictionScope picks the scope a friction command acts on. A bound folder has
 // its own project and, for friction only, the shared tooling scope.
 func frictionScope(cfg Config, explicit string) (scope string, bound bool, err error) {
@@ -379,9 +381,24 @@ func frictionScope(cfg Config, explicit string) (scope string, bound bool, err e
 		scope = explicit
 	}
 	if !validFrictionScope(scope) || (explicit != "" && explicit != scope) {
-		return "", bound, errors.New("friction requires the current bound project, project:tooling, or an explicit project from an unbound folder")
+		return "", bound, errFrictionScope
 	}
 	return scope, bound, nil
+}
+
+// frictionReach is the set of scopes an import or an undo may touch: the bound
+// project and the tooling, or the project that explicit names. From an unbound
+// folder without a name it is nil, every scope. A failed lookup is an error, so
+// it can never widen the reach.
+func frictionReach(cfg Config, explicit string) ([]string, error) {
+	scope, bound, err := frictionScope(cfg, explicit)
+	if err == nil {
+		return frictionScopes(scope), nil
+	}
+	if errors.Is(err, errFrictionScope) && !bound && explicit == "" {
+		return nil, nil
+	}
+	return nil, err
 }
 
 // frictionScopes is what a reader of scope sees: that project and the tooling.

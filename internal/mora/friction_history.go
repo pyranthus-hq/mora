@@ -56,6 +56,7 @@ func isFrictionHistory(m Memory) bool {
 type frictionRun struct {
 	Version     int                 `json:"version"`
 	ID          string              `json:"id"`
+	Seq         int                 `json:"seq"` // one more than any earlier run
 	StartedAt   string              `json:"started_at"`
 	Records     []frictionRunRecord `json:"records"`
 	CreatedDirs []string            `json:"created_dirs,omitempty"` // relative to the vault
@@ -136,32 +137,26 @@ func importedFrictionPaths(cfg Config) (map[string]bool, error) {
 	return paths, nil
 }
 
-// indexedImportedFriction counts the tentative index rows that an import wrote.
-// It goes by ID alone, so it still counts a record that was edited since: the
-// review notice only needs a number and must stay fast. The list is exact.
+// indexedImportedFriction counts the tentative index rows of the records that
+// importedFrictionPaths leaves out of the review list, so the notice and the
+// list agree.
 func indexedImportedFriction(ctx context.Context, cfg Config, db *sql.DB) (int, error) {
-	runs, err := listFrictionRuns(cfg)
-	if err != nil || len(runs) == 0 {
+	paths, err := importedFrictionPaths(cfg)
+	if err != nil || len(paths) == 0 {
 		return 0, err
 	}
-	ids := map[string]bool{}
-	for _, run := range runs {
-		for _, r := range run.Records {
-			ids[r.MemoryID] = true
-		}
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id FROM memories WHERE id LIKE 'mem_friction_%' AND instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",")
+	rows, err := db.QueryContext(ctx, `SELECT path FROM memories WHERE id LIKE 'mem_friction_%' AND instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",")
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	n := 0
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var path string
+		if err := rows.Scan(&path); err != nil {
 			return 0, err
 		}
-		if ids[id] {
+		if paths[cleanVaultPath(path)] {
 			n++
 		}
 	}
@@ -349,16 +344,12 @@ func importDronaStore(ctx context.Context, cfg Config, f frictionFlags) (*fricti
 	}
 	// A bound folder takes its own project and the tooling. An unbound folder
 	// takes the whole store, unless --scope names a project.
-	var only []string
-	scope, bound, err := frictionScope(cfg, f.scope)
-	switch {
-	case err == nil:
-		only = frictionScopes(scope)
-	case bound || f.scope != "":
+	only, err := frictionReach(cfg, f.scope)
+	if err != nil {
 		return nil, err
 	}
 	var result *frictionImportResult
-	err = leasefile.WithGuard(filepath.Join(cfg.StateDir, "friction-import"), func() error {
+	err = withFrictionImportGuard(cfg, func() error {
 		var planned []Memory
 		result, planned, err = planDronaImport(cfg, f.drona, only)
 		if err != nil || len(planned) == 0 {
@@ -369,6 +360,11 @@ func importDronaStore(ctx context.Context, cfg Config, f frictionFlags) (*fricti
 	return result, err
 }
 
+// withFrictionImportGuard lets one import or undo run at a time.
+func withFrictionImportGuard(cfg Config, fn func() error) error {
+	return leasefile.WithGuard(filepath.Join(cfg.StateDir, "friction-import"), fn)
+}
+
 func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResult, []Memory, error) {
 	if inner := filepath.Join(dir, "improve"); isExistingDir(inner) {
 		dir = inner
@@ -376,17 +372,30 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 	if !isExistingDir(filepath.Join(dir, "feedback")) {
 		return nil, nil, fmt.Errorf("%s is not a Drona store: it has no feedback folder", dir)
 	}
-	list := func(parts ...string) ([]string, error) {
-		return filepath.Glob(filepath.Join(append([]string{dir}, parts...)...))
+	// list returns the JSON files of one store folder whose names start with prefix.
+	list := func(prefix string, parts ...string) ([]string, error) {
+		folder := filepath.Join(append([]string{dir}, parts...)...)
+		entries, err := os.ReadDir(folder)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		var paths []string
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), prefix) && strings.HasSuffix(e.Name(), ".json") {
+				paths = append(paths, filepath.Join(folder, e.Name()))
+			}
+		}
+		return paths, err
 	}
 	res := &frictionImportResult{Refused: []frictionRefusal{}, RefusedReasons: map[string]int{}}
 	refuse := func(kind, id, reason string) {
 		res.Refused = append(res.Refused, frictionRefusal{id, kind, reason})
 		res.RefusedReasons[kind+": "+reason]++
 	}
-	// Drona keeps a scope that somebody assigned later in a file of its own.
+	// Drona keeps a scope that somebody assigned later in a file of its own, with
+	// a checksum. An empty value marks a file that fails the check.
 	assigned := map[string]string{}
-	paths, err := list("context", "scopes", "feedback-*.json")
+	paths, err := list("feedback-", "context", "scopes")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -394,11 +403,18 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 		var v struct {
 			ID    string `json:"feedback_id"`
 			Scope string `json:"scope"`
+			Sum   string `json:"sha256"`
 		}
-		if _, err := readDronaFile(path, &v); err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", path, err)
+		id := strings.TrimSuffix(filepath.Base(path), ".json")
+		assigned[id] = ""
+		fields, err := readDronaFile(path, &v)
+		if err != nil || v.ID != id {
+			continue
 		}
-		assigned[v.ID] = v.Scope
+		sum, err := dronaDigest(map[string]any{"feedback_id": v.ID, "scope": v.Scope, "source": fields["source"]})
+		if err == nil && sum == v.Sum {
+			assigned[id] = v.Scope
+		}
 	}
 	var planned []Memory
 	// plan keeps a record that is new, and refuses one that differs from the
@@ -434,7 +450,7 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 		reportElsewhere
 	)
 	state, scopes := map[string]int{}, map[string]string{}
-	if paths, err = list("feedback", "feedback-*.json"); err != nil {
+	if paths, err = list("feedback-", "feedback"); err != nil {
 		return nil, nil, err
 	}
 	for _, path := range paths {
@@ -448,8 +464,13 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 			continue
 		}
 		scope := d.Context.Scope
-		if scope == "" {
-			scope = assigned[id]
+		if later, ok := assigned[id]; ok {
+			if later == "" || (scope != "" && scope != later) {
+				state[id] = reportRefused
+				refuse("report", id, "its assigned scope is damaged or conflicts with its own")
+				continue
+			}
+			scope = later
 		}
 		if scope == "" {
 			scope = frictionUnscoped
@@ -476,7 +497,7 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 			state[id] = reportSaved
 		}
 	}
-	if paths, err = list("context", "recoveries", "recovery-*.json"); err != nil {
+	if paths, err = list("recovery-", "context", "recoveries"); err != nil {
 		return nil, nil, err
 	}
 	for _, path := range paths {
@@ -518,7 +539,14 @@ func planDronaImport(cfg Config, dir string, only []string) (*frictionImportResu
 // and a second import adds the rest under a run of its own.
 func writeDronaImport(ctx context.Context, cfg Config, res *frictionImportResult, planned []Memory) error {
 	now := time.Now().UTC()
-	run := frictionRun{Version: 1, ID: "frun_" + newID(), StartedAt: now.Format(time.RFC3339)}
+	runs, err := listFrictionRuns(cfg)
+	if err != nil {
+		return err
+	}
+	run := frictionRun{Version: 1, ID: "frun_" + newID(), Seq: 1, StartedAt: now.Format(time.RFC3339)}
+	for _, old := range runs {
+		run.Seq = max(run.Seq, old.Seq+1)
+	}
 	for _, m := range planned {
 		saved := m
 		saved.Tags = []string{memory.TentativeTag}
@@ -606,16 +634,27 @@ type frictionUndoResult struct {
 
 // undoFrictionRun removes exactly the records one import wrote. Without --apply
 // it only lists them. A record whose file changed since, by an edit or by a
-// confirm, stays and is reported.
+// confirm, stays and is reported. So does one that a newer import lists: that
+// import wrote the file that is there now.
 func undoFrictionRun(ctx context.Context, cfg Config, f frictionFlags, stderr io.Writer) (*frictionUndoResult, error) {
 	if len(f.args) > 1 || f.scope != "" || (len(f.args) == 0 && f.apply) {
 		return nil, errors.New(frictionUsage)
+	}
+	// A bound folder sees and undoes only the imports of its project and the tooling.
+	only, err := frictionReach(cfg, "")
+	if err != nil {
+		return nil, err
+	}
+	inReach := func(run frictionRun) bool {
+		return only == nil || !slices.ContainsFunc(run.Records, func(r frictionRunRecord) bool { return !slices.Contains(only, r.Scope) })
 	}
 	if len(f.args) == 0 {
 		runs, err := listFrictionRuns(cfg)
 		res := &frictionUndoResult{Runs: []map[string]any{}}
 		for _, run := range runs {
-			res.Runs = append(res.Runs, map[string]any{"run_id": run.ID, "started_at": run.StartedAt, "records": len(run.Records)})
+			if inReach(run) {
+				res.Runs = append(res.Runs, map[string]any{"run_id": run.ID, "started_at": run.StartedAt, "records": len(run.Records)})
+			}
 		}
 		return res, err
 	}
@@ -623,29 +662,71 @@ func undoFrictionRun(ctx context.Context, cfg Config, f frictionFlags, stderr io
 	if err != nil {
 		return nil, err
 	}
-	if f.apply {
-		switch policy := configMCPWritePolicy(cfg); policy {
-		case mcpWritePolicyOpen, mcppkg.WritePolicyTentative:
-		default:
-			return nil, fmt.Errorf("friction undo refused: mcp_write_policy=%s", policy)
+	if !inReach(run) {
+		return nil, fmt.Errorf("friction undo refused: run %s has records of another project; run it from a folder that is not bound to a project", run.ID)
+	}
+	if !f.apply {
+		return undoFrictionRecords(ctx, cfg, run, false, stderr)
+	}
+	switch policy := configMCPWritePolicy(cfg); policy {
+	case mcpWritePolicyOpen, mcppkg.WritePolicyTentative:
+	default:
+		return nil, fmt.Errorf("friction undo refused: mcp_write_policy=%s", policy)
+	}
+	var res *frictionUndoResult
+	err = withFrictionImportGuard(cfg, func() (err error) {
+		res, err = undoFrictionRecords(ctx, cfg, run, true, stderr)
+		return err
+	})
+	return res, err
+}
+
+func undoFrictionRecords(ctx context.Context, cfg Config, run frictionRun, apply bool, stderr io.Writer) (*frictionUndoResult, error) {
+	runs, err := listFrictionRuns(cfg)
+	if err != nil {
+		return nil, err
+	}
+	newer := map[frictionRunRecord]bool{}
+	var created []string // by any import: undoing two of them in any order leaves no folder
+	for _, other := range runs {
+		created = append(created, other.CreatedDirs...)
+		if other.Seq > run.Seq {
+			for _, r := range other.Records {
+				newer[frictionRunRecord{MemoryID: r.MemoryID, Scope: r.Scope}] = true
+			}
 		}
 	}
-	res := &frictionUndoResult{RunID: run.ID, Applied: f.apply, Counts: map[string]int{}, Records: []frictionUndoRecord{}}
+	res := &frictionUndoResult{RunID: run.ID, Applied: apply, Counts: map[string]int{}, Records: []frictionUndoRecord{}}
 	reconcile := false
+	emptied := map[string]bool{} // folders that lost a record now, and their parents
 	for _, r := range run.Records {
-		status, again, err := undoFrictionRecord(ctx, cfg, r, f.apply, stderr)
-		if err != nil {
-			return nil, fmt.Errorf("undo of run %s stopped at %s after removing %d records; run it again: %w", run.ID, r.MemoryID, res.Counts["removed"], err)
+		status, again := "in_newer_run", false
+		if !newer[frictionRunRecord{MemoryID: r.MemoryID, Scope: r.Scope}] {
+			if status, again, err = undoFrictionRecord(ctx, cfg, r, apply, stderr); err != nil {
+				return nil, fmt.Errorf("undo of run %s stopped at %s after removing %d records; run it again: %w", run.ID, r.MemoryID, res.Counts["removed"], err)
+			}
+		}
+		if status == "removed" {
+			path, err := memoryPath(cfg, Memory{Scope: r.Scope, ID: r.MemoryID})
+			if err != nil {
+				return nil, err
+			}
+			for dir := filepath.Dir(path); dir != cfg.VaultDir && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+				emptied[dir] = true
+			}
 		}
 		reconcile = reconcile || again
 		res.Counts[status]++
 		res.Records = append(res.Records, frictionUndoRecord{r.MemoryID, r.SourceID, status})
 	}
-	if f.apply {
-		for _, rel := range run.CreatedDirs {
-			if filepath.IsLocal(rel) {
-				_ = os.Remove(filepath.Join(cfg.VaultDir, rel)) // fails, as it must, when the folder is not empty
-			}
+	slices.SortFunc(created, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	for _, rel := range created {
+		dir := filepath.Join(cfg.VaultDir, rel)
+		if !filepath.IsLocal(rel) || !emptied[dir] {
+			continue
+		}
+		if st, err := os.Lstat(dir); err == nil && st.IsDir() {
+			_ = os.Remove(dir) // fails, as it must, when the folder is not empty
 		}
 	}
 	if reconcile {
