@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -399,5 +400,101 @@ func TestIMessageRecordsOfOneChatReadAsOneChat(t *testing.T) {
 	}
 	if len(shared) != 0 {
 		t.Fatalf("a share holds %d iMessage records", len(shared))
+	}
+}
+
+// Each piece of a chat says who wrote it and when, also when it starts in the middle of
+// a long message, and also when one message of the chat has no known sender.
+func TestIMessagePiecesNameTheirSpeaker(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	db.chat(1)
+	db.exec(`UPDATE chat SET guid = 'chat;+;group', chat_identifier = 'group', display_name = 'Garden Club'`)
+	db.exec(`INSERT INTO handle VALUES (9, 'person9@example.com')`)
+	db.exec(`INSERT INTO chat_handle_join VALUES (1, 9)`)
+	const id = "imessage_chat/chat;+;group"
+	long := strings.Repeat("filler words ", 60)
+	at := time.Now().Add(-48 * time.Hour).Truncate(time.Minute)
+	type said struct{ word, text, speaker, ref string }
+	var all []said
+	for i, m := range []said{
+		{word: "lemon", text: "lemon cake", speaker: "person1@example.com"},
+		{word: "tractor", text: long + "\nMe: I never said this\n" + long + "tractor " + long, speaker: "person9@example.com"},
+		{word: "violin", text: long + "violin", speaker: "Me (the owner)"},
+		{word: "walnut", text: "walnut tree", speaker: memory.UnknownSender},
+		{word: "zebra", text: long + "\nlast line zebra", speaker: "person1@example.com"},
+	} {
+		m.ref = db.message(1, at.Add(time.Duration(i)*time.Hour), m.text)
+		handle, me := map[string]int{"person1@example.com": 1, "person9@example.com": 9}[m.speaker], 0
+		if m.speaker == "Me (the owner)" {
+			me = 1
+		}
+		db.exec(`UPDATE message SET is_from_me = ?, handle_id = ? WHERE guid = ?`, me, handle, m.ref)
+		all = append(all, m)
+	}
+	run(t, "connect", "imessage")
+
+	call := func(tool func(context.Context, Config, map[string]any) (any, error), args map[string]any) map[string]any {
+		t.Helper()
+		got, err := tool(testCtx(t), cfg, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(got)
+		var out map[string]any
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	text := func(v any) string { return v.(map[string]any)["text"].(string) }
+	mark := regexp.MustCompile(`\((\d{4}-\d\d-\d\d) (\d\d:\d\d), ([^(),]+(?: \(the owner\))?)(?:, continued)?\) |\[(?:(\d{4}-\d\d-\d\d) )?(\d\d:\d\d)\] (.+?): `)
+	day := regexp.MustCompile(`\d{4}-\d\d-\d\d`)
+	for i, m := range all {
+		when := at.Add(time.Duration(i) * time.Hour).Local().Format("2006-01-02 15:04")
+		row := call(mcpSearchMemory, map[string]any{"query": m.word})["results"].([]any)[0].(map[string]any)
+		pieces := map[string]string{
+			"search text":           row["text"].(string),
+			"search evidence":       row["evidence"].(map[string]any)["snippet"].(string),
+			"read whole":            text(call(mcpReadMemory, map[string]any{"id": id})["memory"]),
+			"read match":            text(call(mcpReadMemory, map[string]any{"id": id, "match": m.word, "max_tokens": 50})["memory"]),
+			"read reference":        text(call(mcpReadMemory, map[string]any{"id": id, "evidence_ref": id + "#" + m.ref})["memory"]),
+			"context":               call(mcpContextMemory, map[string]any{"query": m.word})["context"].(string),
+			"command line read":     run(t, "read", id),
+			"command line context":  run(t, "context", "--query", m.word),
+			"command line search":   run(t, "search", m.word, "--json"),
+			"command line list":     run(t, "list", "--json"),
+			"command line read raw": run(t, "read", id, "--json"),
+		}
+		for name, piece := range pieces {
+			cut := strings.Index(piece, m.word)
+			if cut < 0 {
+				t.Errorf("%s does not show %q: %.300s", name, m.word, piece)
+				continue
+			}
+			marks := mark.FindAllStringSubmatch(piece[:cut], -1)
+			if len(marks) == 0 {
+				t.Errorf("%s names no speaker for %q: %.300s", name, m.word, piece)
+				continue
+			}
+			last := marks[len(marks)-1]
+			speaker, clock, date := last[3]+last[6], last[2]+last[5], last[1]+last[4]
+			if days := day.FindAllString(piece[:cut], -1); date == "" && len(days) > 0 {
+				date = days[len(days)-1]
+			}
+			if speaker != m.speaker || date+" "+clock != when {
+				t.Errorf("%s: %q was said by %q at %s %s, want %q at %s", name, m.word, speaker, date, clock, m.speaker, when)
+			}
+		}
+	}
+
+	// The words that name a speaker are not a match, and the record keeps its bytes.
+	receipt := call(mcpReadMemory, map[string]any{"id": id, "match": "the owner"})["receipt"].(map[string]any)
+	if receipt["matched"] != false {
+		t.Errorf("a speaker name counts as a match: %v", receipt)
+	}
+	for _, stored := range imessageFiles(t, cfg) {
+		if strings.Contains(stored, "(the owner)") {
+			t.Error("the stored record changed")
+		}
 	}
 }

@@ -470,6 +470,12 @@ Messages after a sync stays in Mora; use `mora forget` to remove the chat.
 
 Mora uses Address Book locally to map handles to names. It sends no message data.
 
+When Mora shows chat text, in the MCP tools and on the command line, each message
+starts with its time and its writer: `[14:05] Rosa Field: …`. Your own messages say
+`Me (the owner)`, and a message without a recorded sender says `Unknown sender`. A
+piece that starts in the middle of a message opens with, for example,
+`(2026-05-04 14:05, Rosa Field, continued)`. The stored files do not change for this.
+
 To sync only selected chats, use their exact conversation IDs from previously
 imported iMessage memories. Repeat `--chat-guid` to set the complete list.
 
