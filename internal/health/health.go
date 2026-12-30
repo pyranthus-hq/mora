@@ -41,6 +41,9 @@ type Source struct {
 type ChatCoverage struct {
 	Copied int `json:"copied"`
 	Active int `json:"active"`
+	// Days is what "active" means. Chosen says that the user picked single chats.
+	Days   int  `json:"-"`
+	Chosen bool `json:"-"`
 }
 
 // MostLeftOut reports that more than half of the active chats are not copied.

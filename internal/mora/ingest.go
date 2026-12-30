@@ -2042,7 +2042,7 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 	if ingErr == nil {
 		// The count is a side fact. A failure to count leaves it unknown and says so; it
 		// does not make a complete copy look like a failed one.
-		coverage, countErr := countActiveChats(ingestCtx, cfg, database, s, win)
+		coverage, countErr := countActiveChats(ingestCtx, cfg, database, s)
 		if countErr != nil && out != nil {
 			warnf(out, "imessage: could not count active chats: %v", countErr)
 		}

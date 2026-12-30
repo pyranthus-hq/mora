@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	healthpkg "github.com/pyranthus-hq/mora/internal/health"
 	"github.com/pyranthus-hq/mora/internal/imessage"
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
@@ -82,6 +83,20 @@ func (c *chatDB) longChat(chat, n int, from time.Time, step time.Duration) {
 		c.message(chat, from.Add(time.Duration(i)*step), fmt.Sprintf("note c%dword%d %s", chat, i, strings.Repeat("filler ", 12)))
 	}
 	c.exec("COMMIT")
+}
+
+func setIMessageSource(t *testing.T, cfg Config, change func(*Source)) {
+	t.Helper()
+	if err := mutateSources(cfg, func(s []Source) ([]Source, error) {
+		for i := range s {
+			if s[i].Type == "imessage" {
+				change(&s[i])
+			}
+		}
+		return s, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func recordsTestSetup(t *testing.T) (Config, *chatDB) {
@@ -229,16 +244,7 @@ func TestIMessageUncopiedChatKeepsItsRecords(t *testing.T) {
 			run(t, "connect", "imessage")
 			before := imessageFiles(t, cfg)
 			if name == "denied" {
-				if err := mutateSources(cfg, func(s []Source) ([]Source, error) {
-					for i := range s {
-						if s[i].Type == "imessage" {
-							s[i].DenyContacts = []string{"person1@example.com"}
-						}
-					}
-					return s, nil
-				}); err != nil {
-					t.Fatal(err)
-				}
+				setIMessageSource(t, cfg, func(s *Source) { s.DenyContacts = []string{"person1@example.com"} })
 			} else {
 				run(t, "connect", "imessage", "--chat-guid", "imessage_chat/chat-2")
 			}
@@ -323,13 +329,38 @@ func TestIMessageChatCoverage(t *testing.T) {
 	check("7 of 60 chats", true)
 	run(t, "connect", "imessage", "--all-chats")
 	check("60 of 60 chats", false)
-	// A forgotten chat is active and not copied. An empty message makes no chat active.
+	// No choice of chats can copy a forgotten chat, so it is in neither number. An empty
+	// message makes no chat active.
 	withTestVerifiedOwnerAction(t)
 	run(t, "forget", "--chat", "imessage_chat/chat-9", "--yes")
 	db.chat(62)
 	db.message(62, time.Now().Add(-time.Minute), "")
 	run(t, "sync", "imessage")
-	check("59 of 60 chats", false)
+	check("59 of 59 chats", false)
+	// The same for a denied chat and for a chat outside a short copy window. A warning
+	// here would tell the user to do something that changes nothing.
+	for i := 1; i <= 40; i++ {
+		db.exec(`UPDATE message SET date = ? WHERE handle_id = ?`, time.Now().Add(-10*24*time.Hour).Sub(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)).Nanoseconds(), i)
+	}
+	setIMessageSource(t, cfg, func(s *Source) { s.SinceDays = 7 })
+	run(t, "sync", "imessage")
+	check("20 of 20 chats", false)
+	if text := surfaces()["doctor"]; !strings.Contains(text, "in the last 7 days") {
+		t.Errorf("doctor does not name the short window:\n%s", text)
+	}
+	setIMessageSource(t, cfg, func(s *Source) {
+		s.SinceDays = 90
+		for i := 11; i <= 50; i++ {
+			s.DenyContacts = append(s.DenyContacts, fmt.Sprintf("person%d@example.com", i))
+		}
+	})
+	run(t, "sync", "imessage")
+	check("19 of 19 chats", false)
+	// With no choice of chats, --all-chats is never the advice.
+	line := chatCoverageLine(sourceHealth{Key: "imessage", Chats: &healthpkg.ChatCoverage{Copied: 1, Active: 9, Days: 30}})
+	if !strings.Contains(line, "more than half") || strings.Contains(line, "--all-chats") {
+		t.Errorf("wrong advice without a choice of chats: %s", line)
+	}
 
 	// Without the permission there is no count at all, not an old one.
 	// The failure stamp has a grain of one second, so move the last attempt back.
@@ -509,5 +540,61 @@ func TestIMessagePiecesNameTheirSpeaker(t *testing.T) {
 		if strings.Contains(stored, "(the owner)") {
 			t.Error("the stored record changed")
 		}
+	}
+}
+
+// A message that moved to an archive record keeps the correction of its chat, and a
+// read that fails there is recorded like every other read.
+func TestIMessageReferenceToArchiveKeepsCorrection(t *testing.T) {
+	cfg, db := recordsTestSetup(t)
+	db.chat(1)
+	db.longChat(1, 1500, time.Now().Add(-100*24*time.Hour), time.Hour)
+	run(t, "connect", "imessage")
+	run(t, "write", "--scope", "personal", "--type", "correction", "--title", "Not current", "--text", "This chat is out of date.", "--target", "imessage_chat/chat-1", "--disposition", "outdated")
+
+	disposition := func(ref string) (id, value string) {
+		t.Helper()
+		args := map[string]any{"id": "imessage_chat/chat-1"}
+		if ref != "" {
+			args["evidence_ref"] = "imessage_chat/chat-1#" + ref
+		}
+		got, err := mcpReadMemory(testCtx(t), cfg, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := got.(map[string]any)["memory"].(Memory)
+		b, err := json.Marshal(m.Disposition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.ID, string(b)
+	}
+	_, want := disposition("")
+	if !strings.Contains(want, "outdated") {
+		t.Fatalf("the chat has no correction: %s", want)
+	}
+	id, got := disposition("m-1")
+	if id == "imessage_chat/chat-1" {
+		t.Fatal("message 1 did not move to an archive record")
+	}
+	if got != want {
+		t.Fatalf("correction on the archive record = %s, want %s", got, want)
+	}
+
+	// The index still names the archive record, but its file is gone.
+	m, err := findMemory(cfg, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(m.Path); err != nil {
+		t.Fatal(err)
+	}
+	var trace mcpUsageTrace
+	ctx := context.WithValue(testCtx(t), mcpUsageTraceKey{}, &trace)
+	if _, err := mcpReadMemory(ctx, cfg, map[string]any{"id": "imessage_chat/chat-1", "evidence_ref": "imessage_chat/chat-1#m-1"}); err == nil {
+		t.Fatal("a read of a missing archive record gave no error")
+	}
+	if trace.event.Tool != "read_memory" || trace.retrievalMillis == nil {
+		t.Fatalf("the failed read is not recorded: %+v", trace)
 	}
 }

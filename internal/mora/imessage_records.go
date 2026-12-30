@@ -110,11 +110,18 @@ func writeIMessageConversationRecords(cfg Config, archives imessageArchives, mm 
 	return wroteAny, nil
 }
 
-// activeChatWindow is what "active" means in the chat count.
-const activeChatWindow = 30 * 24 * time.Hour
+// activeChatDays is what "active" means in the chat count: a message in the last 30
+// days, or in the copy window when that is shorter. A chat outside the window can not
+// be copied, so it must not count as left out.
+func activeChatDays(s Source) int {
+	if s.SinceDays > 0 && s.SinceDays < 30 {
+		return s.SinceDays
+	}
+	return 30
+}
 
 type chatCounter interface {
-	ActiveChats(ctx context.Context, activeSince, windowSince time.Time) (eligible []string, active int, err error)
+	ActiveChats(ctx context.Context, since time.Time) ([]imessage.ActiveChat, error)
 }
 
 // iMessageChoice fingerprints every setting that decides which chats are copied.
@@ -124,26 +131,38 @@ func iMessageChoice(s Source) string {
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-// countActiveChats counts a chat as copied when its record exists, so a chat that
-// `mora forget` keeps out is not counted. It returns nil when the fetcher cannot count.
-func countActiveChats(ctx context.Context, cfg Config, fetcher any, s Source, window memory.FetchWindow) (*memory.ChatCoverage, error) {
+// countActiveChats counts the active chats and those with a record. Both numbers leave
+// out the chats that a deny rule or `mora forget` keeps out, because no choice of chats
+// can copy them. It returns nil when the fetcher cannot count.
+func countActiveChats(ctx context.Context, cfg Config, fetcher any, s Source) (*memory.ChatCoverage, error) {
 	counter, ok := fetcher.(chatCounter)
 	if !ok {
 		return nil, nil
 	}
-	eligible, active, err := counter.ActiveChats(ctx, time.Now().Add(-activeChatWindow), window.Since)
+	chats, err := counter.ActiveChats(ctx, time.Now().AddDate(0, 0, -activeChatDays(s)))
 	if err != nil {
 		return nil, err
 	}
-	copied := 0
-	for _, id := range eligible {
-		_, err := os.Stat(ingestpkg.MappedTargetPath(cfg, memory.MappedMemory{Provider: "imessage", StableID: id}))
+	g, err := loadGovernance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	out := &memory.ChatCoverage{Choice: iMessageChoice(s)}
+	for _, c := range chats {
+		if forgotten, _ := g.suppresses(c.Record); forgotten {
+			continue
+		}
+		out.Active++
+		if !c.Chosen {
+			continue
+		}
+		_, err := os.Stat(ingestpkg.MappedTargetPath(cfg, c.Record))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 		if err == nil {
-			copied++
+			out.Copied++
 		}
 	}
-	return &memory.ChatCoverage{Copied: copied, Active: active, Choice: iMessageChoice(s)}, nil
+	return out, nil
 }

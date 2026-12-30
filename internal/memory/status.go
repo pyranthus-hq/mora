@@ -81,7 +81,7 @@ type SyncStatus struct {
 	CorrelationID           string `json:"correlation_id,omitempty"`
 }
 
-// ChatCoverage counts the chats with a message in the last 30 days. It holds numbers
+// ChatCoverage counts the active chats and those that are copied. It holds numbers
 // only, never a chat.
 type ChatCoverage struct {
 	Copied int `json:"copied"`

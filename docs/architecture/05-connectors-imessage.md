@@ -15,7 +15,7 @@ result.
 | `internal/imessage/render.go` | 273 | Title synthesis, day-grouped transcript rendering, attachment markers |
 | `internal/imessage/map.go` | 159 | `mapConversation` / `MapConversationFn`: names the conversation and hands its messages to the record planner |
 | `internal/imessage/parts.go` | — | `PlanRecords`: merges stored records with `chat.db` and splits a long conversation into a main record and archive records |
-| `internal/imessage/coverage.go` | — | `ActiveChats`: how many recently active chats this fetcher copies. Numbers only |
+| `internal/imessage/coverage.go` | — | `ActiveChats`: the active chats that no deny rule keeps out, and which of them are chosen. Only numbers leave the count |
 
 Supporting (not owned here, cited for context): `types.go` (seam aliases + `DenyList` + `KindIMessageChat`), `fda.go` (`chatDBDSN` / `openChatDB` / `ProbeReadable`), `timestamp.go` (Cocoa-epoch conversion), `ids.go` (`StableID` notes). The wiring boundary `ingestIMessage` lives in `internal/mora/ingest.go`.
 

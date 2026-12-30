@@ -488,9 +488,12 @@ func sourceHealthDetailLine(h sourceHealth, now time.Time) string {
 
 // chatCoverageLine says how many of the active chats a source copies.
 func chatCoverageLine(h sourceHealth) string {
-	line := fmt.Sprintf("%-12s copies %s with a message in the last 30 days", h.Key, h.Chats)
+	line := fmt.Sprintf("%-12s copies %s with a message in the last %d days", h.Key, h.Chats, h.Chats.Days)
 	if h.Chats.MostLeftOut() {
-		line += ". Your choice leaves out more than half. To copy all: mora connect imessage --all-chats"
+		line += "; more than half are not copied"
+		if h.Chats.Chosen {
+			line += ", because of your choice of chats. To copy all: mora connect imessage --all-chats"
+		}
 	}
 	return line
 }
