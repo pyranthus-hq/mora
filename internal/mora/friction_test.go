@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestSpearheadFrictionAcceptance(t *testing.T) {
+func TestFrictionAcceptance(t *testing.T) {
 	withTestVerifiedOwnerAction(t)
 	withTempHome(t)
 	t.Setenv("MORA_AGENT_SESSION", "")
@@ -19,13 +19,13 @@ func TestSpearheadFrictionAcceptance(t *testing.T) {
 	ctx := testCtx(t)
 	run(t, "init")
 	caseDir, control, unbound := t.TempDir(), t.TempDir(), t.TempDir()
-	const scope = "project:nightshift-xp"
+	const scope = "project:example"
 	run(t, "project", "bind", "--scope", scope, caseDir)
 	run(t, "project", "bind", "--scope", "project:control", control)
 	t.Chdir(caseDir)
 	const symptom = "Wrong criterion on a spec waiting for approval"
 	const question = "How do I fix a wrong criterion on a spec waiting for approval?"
-	const reportJSON = `{"author":"codex","source":"spearhead-fixture","symptom":"Wrong criterion on a spec waiting for approval","expected":"The pending approval card matches the reviewed criteria","evidence":"card:fixture-inverted","at":"2026-11-13T00:06:31Z"}`
+	const reportJSON = `{"author":"codex","source":"example-fixture","symptom":"Wrong criterion on a spec waiting for approval","expected":"The pending approval card matches the reviewed criteria","evidence":"card:fixture-inverted","at":"2026-11-13T00:06:31Z"}`
 	call := func(ctx context.Context, input string, args ...string) ([]byte, error) {
 		t.Helper()
 		var out, stderr bytes.Buffer
@@ -76,7 +76,7 @@ func TestSpearheadFrictionAcceptance(t *testing.T) {
 		t.Fatalf("incorrect saved report: %+v", report)
 	}
 	run(t, "config", "mcp-write-policy", "tentative")
-	recovery := fmt.Sprintf(`{"report_id":%q,"author":"codex","source":"spearhead-fixture","at":"2026-11-13T00:07:00Z","evidence":"card:fixture-compared","summary":"Relaunch restored a reviewable draft. The new card matched the reviewed text.","outcome":"worked","applies_when":"The pending card cannot be edited.","run_unblocked":true,"defect_open":true}`, report.ID)
+	recovery := fmt.Sprintf(`{"report_id":%q,"author":"codex","source":"example-fixture","at":"2026-11-13T00:07:00Z","evidence":"card:fixture-compared","summary":"Relaunch restored a reviewable draft. The new card matched the reviewed text.","outcome":"worked","applies_when":"The pending card cannot be edited.","run_unblocked":true,"defect_open":true}`, report.ID)
 	var receipt struct {
 		Memory     Memory
 		Searchable bool
@@ -130,17 +130,17 @@ func TestSpearheadFrictionAcceptance(t *testing.T) {
 	}
 }
 
-func TestSpearheadReviewedDronaImport(t *testing.T) {
+func TestReviewedDronaImport(t *testing.T) {
 	withTestVerifiedOwnerAction(t)
 	withTempHome(t)
 	t.Setenv("MORA_AGENT_SESSION", "")
 	ctx := testCtx(t)
 	run(t, "init")
 	dir := t.TempDir()
-	const scope = "project:nightshift-xp"
+	const scope = "project:example"
 	run(t, "project", "bind", "--scope", scope, dir)
 	t.Chdir(dir)
-	const symptom = "NightShift Inbox cannot edit a pending spec"
+	const symptom = "Example inbox cannot edit a pending spec"
 	const sourceID = "feedback-0000000000000001"
 	report := frictionRecord{SourceID: sourceID, Author: "agent", Source: "drona",
 		Evidence: "drona:" + sourceID, At: "2026-11-13T00:06:31Z", Symptom: symptom,

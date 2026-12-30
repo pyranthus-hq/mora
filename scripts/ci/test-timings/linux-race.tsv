@@ -970,6 +970,7 @@ TestForget_RefusesWithoutYes	0.090
 TestForwardedSubjectIsNotEvidence	0.000
 TestFreshDeadlineStillUrgent	0.000
 TestFreshInitAndSetupResolveToTentative	0.090
+TestFrictionAcceptance	0.310
 TestFutureNotificationTimestampNeverSuppressesReminder	0.000
 TestGCNeverRetiresPublishedGen	0.300
 TestGCPreflightUnblocksAfterReadersClose	0.010
@@ -1898,6 +1899,7 @@ TestReviewWalkEscapesNoteText	0.120
 TestReviewWalkKeepsRejectsAndSkips	0.830
 TestReviewWalkRefusesAChangedNote	0.140
 TestReviewWalkRefusesOutsideOwnTerminal	0.110
+TestReviewedDronaImport	0.260
 TestRewriteDuringRebuildKeepsMarker	1.330
 TestRt_AliasIDSetSkipsEmptyAlias	0.000
 TestRt_ClassifyShortNonDigitHandle	0.000
@@ -2103,8 +2105,6 @@ TestSourceProcessCancellationReapsCooperativeChild	1.080
 TestSourceProcessHelper	0.000
 TestSourceStatesCountIncludesMore	0.970
 TestSourcesAddInheritsTypeConsent	0.130
-TestSpearheadFrictionAcceptance	0.310
-TestSpearheadReviewedDronaImport	0.260
 TestStaleCompleterCannotMaskSuccessorAttempt	0.000
 TestStaleIndexErrorsActionablyWithoutAutoHeal	0.160
 TestStaleIndexSelfHealsOnStaticFloor	0.160

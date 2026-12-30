@@ -67,9 +67,9 @@ var contractEnvelopeOrder = []string{
 // These rows still get the schema-shape assertion below — the
 // `contract.platform_policy` the registry prescribes.
 var contractEnvelopeNonExecutable = map[string]string{
-	"friction log":            "stdin fixture exercised by TestSpearheadFrictionAcceptance",
-	"friction recover":        "linked stdin fixture exercised by TestSpearheadFrictionAcceptance",
-	"friction import":         "reviewed stdin fixture exercised by TestSpearheadReviewedDronaImport",
+	"friction log":            "stdin fixture exercised by TestFrictionAcceptance",
+	"friction recover":        "linked stdin fixture exercised by TestFrictionAcceptance",
+	"friction import":         "reviewed stdin fixture exercised by TestReviewedDronaImport",
 	"integrations connect":    "mutates host client configuration and requires an absolute binary path",
 	"integrations disconnect": "mutates host client configuration",
 	"delete":                  "destructive memory mutation",
