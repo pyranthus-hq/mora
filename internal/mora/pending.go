@@ -27,6 +27,9 @@ var testHookPostMarkerWrite func()
 // testHookRebuildCommitted runs between a rebuild's commit and its marker cleanup.
 var testHookRebuildCommitted func(Config)
 
+// testHookDraftGuess runs between the draft's look at the index and its snapshot.
+var testHookDraftGuess func(Config)
+
 // testHookRebuildDrafted runs between a rebuild's draft and its write transaction.
 var testHookRebuildDrafted func(Config)
 

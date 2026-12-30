@@ -205,7 +205,9 @@ transaction**:
 - **Rebuilds take turns outside SQLite** (`takeRebuildTurn`, `index_turn.go`). An
   operating-system file lock beside `index.db` puts them in line, so none of them
   spends its SQLite wait on another one. The system frees the lock when its owner
-  dies. A rebuild waits up to 15 minutes for its turn. The one that ends a
+  dies. On a file system without locks, such as some network folders, a rebuild goes
+  on without the turn and without staged tables, and only SQLite's lock protects
+  the index. A rebuild waits up to 15 minutes for its turn. The one that ends a
   `mora write` waits 15s (`catchUpWaitLimit`) and starts no further pass after
   that, because the note is already in search by then; its marker stays for the
   next write or scheduled rebuild.

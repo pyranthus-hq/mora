@@ -307,7 +307,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return 0, err
 	}
-	release, err := takeRebuildTurn(ctx, cfg)
+	release, alone, err := takeRebuildTurn(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -375,7 +375,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	if err := progress.Update("drafting", operationCounts{}); err != nil {
 		return 0, err
 	}
-	draft, err := draftRebuild(ctx, cfg, db, activity.RunID, policy, emb)
+	draft, err := draftRebuild(ctx, cfg, db, activity.RunID, policy, emb, alone)
 	if err != nil {
 		return 0, err
 	}

@@ -172,9 +172,9 @@ func (e draftEmbedder) Embed(text string) ([]float32, error) {
 	return vec, nil
 }
 
-// draftRebuild does the slow work of a rebuild. The caller has the rebuild turn,
-// so no other process uses the staged tables.
-func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, policy rebuildPolicy, emb Embedder) (*rebuildDraft, error) {
+// draftRebuild does the slow work of a rebuild. It stages tables only when alone is
+// true: the caller then has the rebuild turn, and no other process uses them.
+func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, policy rebuildPolicy, emb Embedder, alone bool) (*rebuildDraft, error) {
 	inputs, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
 	paths, err := allMemoryFiles(cfg)
 	if err != nil {
@@ -188,11 +188,8 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 	d := &rebuildDraft{vecs: map[[sha256.Size]byte][]float32{}}
 	c := corpusOf(cfg, files, governance)
 
-	stage, embed, err := draftNeeds(ctx, cfg, policy, emb, c.live)
-	if err != nil {
-		return nil, err
-	}
-	if stage {
+	stage, embed := draftNeeds(ctx, cfg, policy, emb, c.live)
+	if stage && alone {
 		if err := stageTextTables(ctx, cfg, db, runID, c.live); err != nil {
 			if ctx.Err() != nil {
 				return nil, err
@@ -285,32 +282,35 @@ var stageMinimum = 500
 // draftNeeds predicts, from a snapshot of the index, whether the locked part will
 // refill the text tables and which memories it will embed. A wrong guess costs
 // time, never correctness.
-func draftNeeds(ctx context.Context, cfg Config, policy rebuildPolicy, emb Embedder, live []Memory) (stage bool, embed []Memory, err error) {
+func draftNeeds(ctx context.Context, cfg Config, policy rebuildPolicy, emb Embedder, live []Memory) (stage bool, embed []Memory) {
 	if ready, _, err := indexReadyForUpsert(ctx, cfg); err != nil || !ready {
-		return false, live, nil // cold or old index: the locked part builds the schema
+		return false, live // cold or old index: the locked part builds the schema
 	}
 	big := len(live) >= stageMinimum
 	if policy != policyRefresh {
-		return big, live, nil
+		return big, live
+	}
+	if testHookDraftGuess != nil {
+		testHookDraftGuess(cfg)
 	}
 	db, err := sql.Open("sqlite", roIndexDSN(cfg))
 	if err != nil {
-		return false, nil, err
+		return big, live
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false, nil, err
+	if err != nil { // the index went away since the look above; the locked part builds it
+		return big, live
 	}
 	defer tx.Rollback() //nolint:errcheck // a read has nothing to keep
 	if !indexRowsReusable(ctx, tx) || fullRebuildDueIn(ctx, tx, indexClock()) {
-		return big, live, nil
+		return big, live
 	}
 	embed = live
 	if embedderIsSemantic(emb) {
 		kept, err := vectorsStillValid(ctx, tx, emb, live)
 		if err != nil {
-			return big, live, nil // the locked part meets the same fault and rebuilds in full
+			return big, live // the locked part meets the same fault and rebuilds in full
 		}
 		embed = nil
 		for _, m := range live {
@@ -319,7 +319,7 @@ func draftNeeds(ctx context.Context, cfg Config, policy rebuildPolicy, emb Embed
 			}
 		}
 	}
-	return big && textMostlyChanged(ctx, tx, live), embed, nil
+	return big && textMostlyChanged(ctx, tx, live), embed
 }
 
 // textMostlyChanged reports whether refreshTextRows would rewrite the tables.

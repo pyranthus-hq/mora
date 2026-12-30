@@ -10,8 +10,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -237,7 +239,7 @@ func TestDeadRebuildLeavesTheIndexUsable(t *testing.T) {
 // A rebuild waits for its turn, and stops waiting when its caller gives up.
 func TestRebuildTurnHonoursCancellation(t *testing.T) {
 	cfg := gate2Vault(t)
-	release, err := takeRebuildTurn(context.Background(), cfg)
+	release, _, err := takeRebuildTurn(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +367,7 @@ func TestWriteOnAColdIndexKeepsItsLimit(t *testing.T) {
 	if err := os.Remove(dbPath(cfg)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	release, err := takeRebuildTurn(context.Background(), cfg)
+	release, _, err := takeRebuildTurn(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +387,7 @@ func TestRebuildIsSeenFromAnotherStateFolder(t *testing.T) {
 	cfg := gate2Vault(t)
 	other := cfg
 	other.StateDir = t.TempDir()
-	release, err := takeRebuildTurn(context.Background(), cfg)
+	release, _, err := takeRebuildTurn(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,5 +457,111 @@ func TestLateNoteIsDerivedWithoutTheWriterLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireSameIndex(t, fmt.Sprint(late, " late notes"), got, indexContents(t, cfg))
+	}
+}
+
+// failTurnLock makes every try for the turn end with err.
+func failTurnLock(t *testing.T, err error) *int {
+	t.Helper()
+	tries, old := 0, tryTurnLock
+	tryTurnLock = func(*os.File) error { tries++; return err }
+	t.Cleanup(func() { tryTurnLock = old })
+	return &tries
+}
+
+// A folder without file locks, such as some network folders, must not stop a
+// rebuild or hold up a write: SQLite still protects the data.
+func TestRebuildGoesOnWhereFilesHaveNoLocks(t *testing.T) {
+	stageAlways(t)
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "Plain", "plainbody"))
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	unsupported := []error{errors.ErrUnsupported, syscall.ENOTSUP}
+	if runtime.GOOS != "windows" {
+		unsupported = append(unsupported, syscall.ENOLCK)
+	}
+	for _, lockErr := range unsupported {
+		tries := failTurnLock(t, lockErr)
+		ran := afterDraft(t, func(c Config) {
+			if names := stagedTableNames(t, c); len(names) != 0 {
+				t.Errorf("%v: a rebuild without the turn staged %v", lockErr, names)
+			}
+		})
+		if _, err := rebuildIndex(ctx, cfg); err != nil || *tries != 1 || !*ran {
+			t.Errorf("%v: rebuild returned %v after %d tries", lockErr, err, *tries)
+		}
+		if rebuildTurnTaken(cfg) {
+			t.Errorf("%v: a writer would wait for a rebuild that does not run", lockErr)
+		}
+		if got := searchIDs(t, cfg, "plainbody"); len(got) != 1 {
+			t.Errorf("%v: search: %v", lockErr, got)
+		}
+	}
+}
+
+// Only a lock that somebody has is worth a wait.
+func TestRebuildReportsABrokenLockAtOnce(t *testing.T) {
+	cfg := gate2Vault(t)
+	broken := errors.New("broken lock")
+	tries := failTurnLock(t, broken)
+	if _, err := rebuildIndex(testCtx(t), cfg); !errors.Is(err, broken) || *tries != 1 {
+		t.Errorf("rebuild returned %v after %d tries", err, *tries)
+	}
+	if rebuildTurnTaken(cfg) {
+		t.Error("a broken lock counts as a live rebuild")
+	}
+}
+
+func TestRebuildWaitsForAHeldTurn(t *testing.T) {
+	cfg := gate2Vault(t)
+	release, _, err := takeRebuildTurn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tries, real := 0, tryTurnLock
+	t.Cleanup(func() { tryTurnLock = real })
+	tryTurnLock = func(f *os.File) error { // the system's own answer to a held lock
+		if tries++; tries == 3 {
+			release()
+		}
+		return real(f)
+	}
+	if _, err := rebuildIndex(testCtx(t), cfg); err != nil || tries < 3 {
+		t.Fatalf("rebuild returned %v after %d tries", err, tries)
+	}
+}
+
+// The draft only guesses what the locked part will need. An index that goes away
+// in between costs time, not the rebuild.
+func TestRefreshSurvivesAnIndexThatGoesAwayDuringItsDraft(t *testing.T) {
+	for _, minimum := range []int{0, 1 << 30} {
+		old := stageMinimum
+		stageMinimum = minimum
+		t.Cleanup(func() { stageMinimum = old })
+		cfg := gate2Vault(t)
+		ctx := testCtx(t)
+		gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "Again", "againbody"))
+		if _, err := rebuildIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		ran := false
+		testHookDraftGuess = func(c Config) {
+			testHookDraftGuess, ran = nil, true
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				if err := os.Remove(dbPath(c) + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+		}
+		t.Cleanup(func() { testHookDraftGuess = nil })
+		if _, err := refreshIndex(ctx, cfg); err != nil || !ran {
+			t.Fatalf("minimum %d: refresh returned %v, index removed: %v", minimum, err, ran)
+		}
+		if got := searchIDs(t, cfg, "againbody"); len(got) != 1 {
+			t.Fatalf("minimum %d: search: %v", minimum, got)
+		}
 	}
 }

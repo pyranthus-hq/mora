@@ -58,28 +58,39 @@ func waitLimitPassed(ctx context.Context) bool {
 	return ok && time.Now().After(at)
 }
 
-// takeRebuildTurn waits until no other rebuild of this index runs.
-func takeRebuildTurn(ctx context.Context, cfg Config) (release func(), err error) {
+// tryTurnLock is a variable only so that a test can make it fail.
+var tryTurnLock = leasefile.TryLock
+
+// takeRebuildTurn waits until no other rebuild of this index runs. On a file system
+// without locks it returns at once with alone false: SQLite then still keeps the
+// index whole, but two rebuilds can run at the same time.
+func takeRebuildTurn(ctx context.Context, cfg Config) (release func(), alone bool, err error) {
 	f, err := os.OpenFile(rebuildTurnPath(cfg), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ctx = withWaitLimit(ctx, rebuildWaitLimit)
 	for start := time.Now(); ; {
-		// The lock call names contention differently on each system, so every
-		// error is retried; one that is not contention ends at the limit.
-		lockErr := leasefile.TryLock(f)
+		lockErr := tryTurnLock(f)
 		if lockErr == nil {
-			return func() { _ = leasefile.Unlock(f); _ = f.Close() }, nil
+			return func() { _ = leasefile.Unlock(f); _ = f.Close() }, true, nil
+		}
+		if leasefile.IsUnsupported(lockErr) {
+			_ = f.Close()
+			return func() {}, false, nil
+		}
+		if !leasefile.IsHeld(lockErr) {
+			_ = f.Close()
+			return nil, false, fmt.Errorf("locking %s: %w", f.Name(), lockErr)
 		}
 		if waitLimitPassed(ctx) {
 			_ = f.Close()
-			return nil, fmt.Errorf("another index rebuild did not finish in %s: %w", time.Since(start).Round(time.Second), lockErr)
+			return nil, false, fmt.Errorf("another index rebuild did not finish in %s: %w", time.Since(start).Round(time.Second), lockErr)
 		}
 		select {
 		case <-ctx.Done():
 			_ = f.Close()
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		case <-time.After(time.Duration(20+mrand.IntN(30)) * time.Millisecond):
 		}
 	}
@@ -121,9 +132,9 @@ func rebuildTurnTaken(cfg Config) bool {
 		return false
 	}
 	defer f.Close()
-	if leasefile.TryLock(f) != nil {
-		return true
+	err = tryTurnLock(f)
+	if err == nil {
+		_ = leasefile.Unlock(f)
 	}
-	_ = leasefile.Unlock(f)
-	return false
+	return leasefile.IsHeld(err)
 }
