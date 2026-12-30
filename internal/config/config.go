@@ -21,9 +21,9 @@ type Config struct {
 	SelfEmails       []string
 	MMR              bool
 	HookUnboundBrief bool
-	// FrictionHistorySearch is "off" to keep imported friction history out of
-	// normal search. Anything else leaves it in.
-	FrictionHistorySearch string
+	// FrictionSearch is "on" to put friction records into normal search.
+	// Anything else keeps them out.
+	FrictionSearch string
 
 	operationRunID     string
 	operationSourceKey string

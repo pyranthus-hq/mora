@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,22 +30,14 @@ const frictionUnscoped = "project:drona-unscoped"
 const frictionStoreMaxBytes = 256 << 10
 
 // inSearchIndex is the one place that decides whether a memory has rows in the
-// search index. A tombstone never has. Imported friction history has, unless
-// config.toml says friction_history_search = "off"; then only friction recall
-// and a read by ID find it. A change needs `mora index rebuild`.
+// search index. A tombstone never has. A friction record, logged or imported,
+// has none unless config.toml says friction_search = "on": agents write hundreds
+// of them, and they would push other notes out of the results. Friction recall
+// and a read by ID go to the vault file, so they always find it. The review
+// notice counts index rows, so a note that it does not count is not in normal
+// search either: the friction form is no way around the notice.
 func inSearchIndex(cfg Config, m Memory) bool {
-	if m.DeletedAt != "" {
-		return false
-	}
-	return cfg.FrictionHistorySearch != "off" || !isFrictionHistory(m)
-}
-
-func isFrictionHistory(m Memory) bool {
-	if m.Meta[frictionArg] == nil {
-		return false
-	}
-	r, err := frictionFromMemory(m)
-	return err == nil && r.SourceID != ""
+	return m.DeletedAt == "" && (cfg.FrictionSearch == "on" || m.Meta[frictionArg] == nil)
 }
 
 // frictionRun is the receipt of one import. It lives in the state directory and
@@ -158,37 +149,9 @@ func importedFrictionPaths(cfg Config) (paths map[string]bool, bad []string) {
 	return paths, bad
 }
 
-// indexedImportedFriction counts the tentative index rows whose ID and scope an
-// import receipt lists. It runs for every notice, so it opens no memory file.
-// Therefore it still counts a record that somebody edited after the import. The
-// review list compares hashes and shows that record.
-func indexedImportedFriction(ctx context.Context, cfg Config, db *sql.DB) (int, error) {
-	runs, _ := listFrictionRuns(cfg)
-	if len(runs) == 0 {
-		return 0, nil
-	}
-	listed := map[[2]string]bool{}
-	for _, run := range runs {
-		for _, r := range run.Records {
-			listed[[2]string{r.MemoryID, r.Scope}] = true
-		}
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id, scope FROM memories WHERE id LIKE 'mem_friction_%' AND instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",")
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	n := 0
-	for rows.Next() {
-		var key [2]string
-		if err := rows.Scan(&key[0], &key[1]); err != nil {
-			return 0, err
-		}
-		if listed[key] {
-			n++
-		}
-	}
-	return n, rows.Err()
+// frictionListLine heads the friction records in the review lists.
+func frictionListLine(n int) string {
+	return fmt.Sprintf("Friction records that agents logged: %d. They are not in the review notice or in normal search; \"mora friction recall\" finds them.\n", n)
 }
 
 func importedFrictionLine(n int) string {
@@ -827,4 +790,14 @@ func undoFrictionRecord(ctx context.Context, cfg Config, r frictionRunRecord, ap
 	m.Path = path
 	_, _, reconcile, err = undoMemory(ctx, cfg, m, true, r.SHA256, stderr)
 	return "removed", reconcile, err
+}
+
+func countOf[T any](items []T, is func(T) bool) int {
+	n := 0
+	for _, item := range items {
+		if is(item) {
+			n++
+		}
+	}
+	return n
 }

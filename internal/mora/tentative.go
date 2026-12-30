@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,8 @@ type tentativeRow struct {
 	ID    string `json:"id"`
 	Scope string `json:"scope"`
 	Title string `json:"title"`
+	// friction marks a record that is out of the notice and of normal search.
+	friction bool
 }
 
 type confirmReceipt struct {
@@ -71,6 +74,8 @@ type confirmReceipt struct {
 	Tentative      []tentativeRow `json:"tentative,omitempty"`
 	// ImportedHistory counts tentative notes that an import wrote and the list leaves out.
 	ImportedHistory int `json:"imported_history,omitempty"`
+	// FrictionRecords counts the friction records at the end of the list.
+	FrictionRecords int `json:"friction_records,omitempty"`
 }
 
 // cmdConfirm is the owner action that turns a tentative memory into a normal
@@ -106,10 +111,14 @@ func cmdConfirm(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		}
 		imported, bad := importedFrictionPaths(cfg)
 		warnBadFrictionRuns(cfg, bad, stderr)
+		friction := countOf(rows, func(r tentativeRow) bool { return r.friction })
 		if *jsonOut {
-			return emitReceipt(stdout, "mora.confirm", 1, confirmReceipt{Tentative: rows, ImportedHistory: len(imported)})
+			return emitReceipt(stdout, "mora.confirm", 1, confirmReceipt{Tentative: rows, ImportedHistory: len(imported), FrictionRecords: friction})
 		}
-		for _, r := range rows {
+		for i, r := range rows {
+			if friction > 0 && i == len(rows)-friction {
+				fmt.Fprint(stdout, frictionListLine(friction))
+			}
 			fmt.Fprintf(stdout, "%s\t%s\t%s\n", r.ID, r.Scope, r.Title)
 		}
 		fmt.Fprint(stdout, importedFrictionLine(len(imported)))
@@ -353,6 +362,8 @@ func withoutTentative(mems []Memory) []Memory {
 	return kept
 }
 
+// listTentativeMemories returns the notes that the review notice counts first,
+// then the friction records that agents logged.
 func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 	files, err := allMemoryFiles(cfg)
 	if err != nil {
@@ -364,7 +375,16 @@ func listTentativeMemories(cfg Config) ([]tentativeRow, error) {
 		if perr != nil || m.DeletedAt != "" || !memory.IsTentative(m) || imported[cleanVaultPath(m.Path)] {
 			return
 		}
-		rows = append(rows, tentativeRow{ID: m.ID, Scope: m.Scope, Title: agentLogTitle(m)})
+		rows = append(rows, tentativeRow{ID: m.ID, Scope: m.Scope, Title: agentLogTitle(m), friction: !inSearchIndex(cfg, m)})
+	})
+	slices.SortStableFunc(rows, func(a, b tentativeRow) int {
+		switch {
+		case a.friction == b.friction:
+			return 0
+		case b.friction:
+			return -1
+		}
+		return 1
 	})
 	return rows, nil
 }

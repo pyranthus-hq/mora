@@ -346,8 +346,8 @@ func resolve(ctx context.Context, cfg Config, injected bool) (Config, error) {
 			cfg.MMR = val == "true" || val == "1"
 		case "hook_unbound_brief":
 			cfg.HookUnboundBrief = val == "true"
-		case "friction_history_search":
-			cfg.FrictionHistorySearch = val
+		case "friction_search":
+			cfg.FrictionSearch = val
 		case "mcp_write_policy":
 			p, e := ParseMCPWritePolicy(val)
 			if e != nil {

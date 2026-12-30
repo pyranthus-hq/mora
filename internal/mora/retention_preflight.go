@@ -48,7 +48,7 @@ func validateRetentionSurvivor(cfg Config, report retentionReport) error {
 				survivor = true
 			}
 		}
-		if m.DeletedAt != "" || !g.memoryVisible(m.ID) {
+		if !inSearchIndex(cfg, m) || !g.memoryVisible(m.ID) {
 			continue
 		}
 		if !reviewed || candidate.Decision.Action == "keep" || candidate.Decision.Action == "change-class" {

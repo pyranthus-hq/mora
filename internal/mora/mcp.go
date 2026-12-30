@@ -440,7 +440,11 @@ func mcpWriteMemoryWith(ctx context.Context, cfg Config, args map[string]any, op
 	// still needs to know the vault it just wrote into is otherwise healthy
 	// (or not), so both the plain-success and the degraded-success shape carry
 	// the SAME bounded envelope under the "memory" key (Open Q1 shape).
+	searchable := inSearchIndex(cfg, m)
 	notice := func(res map[string]any) map[string]any {
+		if !searchable {
+			res["find_with"] = "mora friction recall " + m.ID
+		}
 		if n := reviewNotice(ctx, cfg); n != "" {
 			res["review_notice"] = n
 		}
@@ -473,11 +477,11 @@ func mcpWriteMemoryWith(ctx context.Context, cfg Config, args map[string]any, op
 		// Every byte here rides the tightest MCP ceiling (write_memory 1500 tok
 		// with a max-cap banner), so the response carries no second flag that
 		// restates what health.index already says.
-		return notice(map[string]any{"memory": m, "searchable": true, "health": compactHealthOf(cfg, now)}), nil
+		return notice(map[string]any{"memory": m, "searchable": searchable, "health": compactHealthOf(cfg, now)}), nil
 	}
 	// A covering rebuild (the cold-start delegate, or a concurrent rebuild that
 	// parsed this file) already retired the marker: searchable and fully indexed.
-	return notice(map[string]any{"memory": m, "searchable": true, "health": compactHealthOf(cfg, now)}), nil
+	return notice(map[string]any{"memory": m, "searchable": searchable, "health": compactHealthOf(cfg, now)}), nil
 }
 
 // mcpMemoryFromArgs validates and shapes a write_memory request without

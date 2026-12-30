@@ -82,8 +82,8 @@ func TestSpearheadFrictionAcceptance(t *testing.T) {
 		Searchable bool
 	}
 	read(ok(ctx, recovery, "friction", "recover"), &receipt)
-	if receipt.Memory.Scope != scope || !receipt.Searchable {
-		t.Fatalf("expected bound searchable recovery: %+v", receipt)
+	if receipt.Memory.Scope != scope || receipt.Searchable {
+		t.Fatalf("expected a bound recovery outside normal search: %+v", receipt)
 	}
 	fresh := testCtx(t)
 	row := checkRecall(fresh, 1)[0]

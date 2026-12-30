@@ -277,7 +277,8 @@ var errIndexNotSettled = errors.New("index has unfinished operations")
 // index is opened read-only with a short busy timeout and is never rebuilt. A
 // missing index, a lock, a timeout, or an index with unfinished write
 // operations returns an error, and the caller shows no notice rather than a
-// count that may be wrong.
+// count that may be wrong. A friction record has no row unless normal search
+// has it too (inSearchIndex), so routine agent logs do not raise the count.
 func unreviewedAgentNoteCounts(ctx context.Context, cfg Config) (saved, held int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, reviewNoticeBudget)
 	defer cancel()
@@ -309,11 +310,6 @@ func unreviewedAgentNoteCounts(ctx context.Context, cfg Config) (saved, held int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories WHERE instr(','||tags||',', ?) > 0`, ","+memory.TentativeTag+",").Scan(&saved); err != nil {
 		return 0, 0, err
 	}
-	imported, err := indexedImportedFriction(ctx, cfg, db)
-	if err != nil {
-		return 0, 0, err
-	}
-	saved -= imported
 	if held, err = pendingMCPProposalCount(cfg); err != nil {
 		return 0, 0, err
 	}

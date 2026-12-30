@@ -79,9 +79,11 @@ type statusSource struct {
 }
 
 type statusReview struct {
-	Saved int             `json:"saved"`
-	Held  int             `json:"held"`
-	Notes []statusRevNote `json:"notes,omitempty"`
+	Saved int `json:"saved"`
+	Held  int `json:"held"`
+	// Friction counts records that agents logged. No notice counts them.
+	Friction int             `json:"friction_records,omitempty"`
+	Notes    []statusRevNote `json:"notes,omitempty"`
 }
 
 type statusRevNote struct {
@@ -152,6 +154,10 @@ func buildStatus(ctx context.Context, cfg Config, cwd string, now time.Time, rec
 		fail("review", err)
 	} else {
 		for _, n := range notes {
+			if n.Friction {
+				r.Review.Friction++
+				continue
+			}
 			if n.Kind == reviewKindHeld {
 				r.Review.Held++
 			} else {
@@ -291,6 +297,9 @@ func printStatus(w io.Writer, r statusReport) {
 		fmt.Fprintln(w, "Review:  nothing waits for review")
 	default:
 		fmt.Fprintf(w, "Review:  %d saved (tentative), %d held (proposals) wait for you: run `mora review`\n", r.Review.Saved, r.Review.Held)
+	}
+	if r.Review.Friction > 0 {
+		fmt.Fprintf(w, "         %d friction records that agents logged: `mora review --list` has them at the end\n", r.Review.Friction)
 	}
 	if r.LastGiven == nil {
 		fmt.Fprintln(w, "Given:   nothing handed to an agent yet")
@@ -455,7 +464,8 @@ ul{margin:0;padding-left:18px}li{margin:4px 0}
 {{if .Reasons}}<div class="warn">held because: {{range $i, $r := .Reasons}}{{if $i}}, {{end}}{{$r}}{{end}}</div>{{end}}
 {{if .Snippet}}<div class="mut">{{.Snippet}}</div>{{end}}</div>{{end}}
 {{else if .ReviewFailed}}<span class="bad">Unknown: the review notes could not be read (see the errors above).</span>
-{{else}}Nothing waits for review.{{end}}</section>
+{{else}}Nothing waits for review.{{end}}
+{{if .Review.Friction}}<div class="mut">{{.Review.Friction}} friction records that agents logged: <code>mora review --list</code> has them at the end.</div>{{end}}</section>
 
 <section class="card"><h2>Recently handed to agents</h2>
 {{if .RecentGiven}}{{range .RecentGiven}}<div class="note"><b>{{.Surface}}</b> to {{.Caller}} <span class="mut">{{.At}}{{if .Count}} · {{.Count}} notes{{end}}{{if .Dir}} · <code>{{.Dir}}</code>{{end}}</span>

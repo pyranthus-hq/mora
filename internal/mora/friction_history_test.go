@@ -350,48 +350,153 @@ func TestCopiedHistoryMarksStayInReview(t *testing.T) {
 	}
 }
 
-func TestFrictionHistorySearchSwitch(t *testing.T) {
-	b := newFrictionBench(t)
-	run(t, "write", "--title", "plain", "--text", "an ordinary note") // an index with no rows is refused
-	s := newDronaStore(t)
-	report := s.report("project:one", "Quokka importer drops rows")
-	b.ok(b.out, "import", "--drona", s.dir)
-	id := frictionID("project:one", "report", report)
-	hits := func() int {
-		t.Helper()
-		res, err := defaultSearchForMCP(testCtx(t), mustConfig(t), "quokka", "", 10, searchFilters{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(res.Results)
-	}
-	if hits() != 1 {
-		t.Fatal("history is not in normal search by default")
-	}
-	cfg := mustConfig(t)
-	f, err := os.OpenFile(filepath.Join(cfg.ConfigDir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0)
+func setFrictionSearch(t *testing.T, value string) {
+	t.Helper()
+	path := filepath.Join(mustConfig(t).ConfigDir, "config.toml")
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString("\nfriction_history_search = \"off\"\n"); err != nil {
+	var kept []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, "friction_search") {
+			kept = append(kept, line)
+		}
+	}
+	if value != "" {
+		kept = append(kept, `friction_search = "`+value+`"`, "")
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
+}
+
+func normalSearchIDs(t *testing.T, query string) []string {
+	t.Helper()
+	res, err := defaultSearchForMCP(testCtx(t), mustConfig(t), query, "", 10, searchFilters{})
+	if err != nil {
 		t.Fatal(err)
 	}
+	var ids []string
+	for _, r := range res.Results {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+// Friction records, logged and imported, stay out of normal search. Recall and
+// a read by ID find them, with the agent label.
+func TestFrictionStaysOutOfNormalSearch(t *testing.T) {
+	b := newFrictionBench(t)
+	s := newDronaStore(t)
+	// Also as the first note of a vault, when the index has no rows at all.
+	var receipt struct {
+		Memory     Memory
+		Searchable *bool
+		FindWith   string `json:"find_with"`
+	}
+	b.decode(b.ok(b.one, "log", "Quokka native problem"), &receipt)
+	native := receipt.Memory.ID
+	if receipt.Searchable == nil || *receipt.Searchable || receipt.FindWith != "mora friction recall "+native {
+		t.Fatalf("the receipt does not say how to find the record: %+v", receipt)
+	}
+	run(t, "write", "--title", "Quokka note", "--text", "an ordinary quokka note")
+	imported := frictionID("project:one", "report", s.report("project:one", "Quokka importer drops rows"))
+	b.importStore(b.out, s)
+	check := func(when string, want int) {
+		t.Helper()
+		if ids := normalSearchIDs(t, "quokka"); len(ids) != want {
+			t.Errorf("%s: search gave %v, want %d", when, ids, want)
+		}
+		for _, id := range []string{native, imported} {
+			m, err := findMemory(mustConfig(t), id)
+			if err != nil || !memory.IsTentative(m) || memory.WithProvenance(m).Provenance != "authored" {
+				t.Errorf("%s: read by ID: %+v %v", when, m, err)
+			}
+			var out struct{ Provenance, Trust string }
+			b.decode(run(t, "read", id, "--json"), &out)
+			if out.Provenance != "authored" || out.Trust != memory.TrustTentative {
+				t.Errorf("%s: read lost the label: %+v", when, out)
+			}
+			rows := b.recall(b.one, id)
+			if len(rows) != 1 || rows[0].Provenance != "authored" || rows[0].Trust != memory.TrustTentative {
+				t.Errorf("%s: recall: %+v", when, rows)
+			}
+		}
+		if rows := b.recall(b.one, "quokka importer"); len(rows) == 0 || rows[0].ID != imported {
+			t.Errorf("%s: recall by text: %+v", when, rows)
+		}
+		if r, err := verifyRetentionIntegrity(testCtx(t), mustConfig(t)); err != nil || !r.Healthy {
+			t.Errorf("%s: the integrity check fails: %+v %v", when, r, err)
+		}
+	}
+	check("after the writes", 1)
 	run(t, "index", "rebuild")
-	native := b.log(b.one, "Quokka native problem") // the incremental path uses the same switch
-	if hits() != 1 {
-		t.Fatal("the switch must hide history and keep new reports")
+	check("after a rebuild", 1)
+
+	// An index that an earlier build filled with friction rows heals by itself:
+	// the next normal write starts the rebuild that drops them.
+	setFrictionSearch(t, "on")
+	run(t, "index", "rebuild")
+	check("switched on", 3)
+	setFrictionSearch(t, "")
+	run(t, "write", "--title", "plain", "--text", "one more note")
+	check("after the first write on an older index", 1)
+}
+
+// A note that normal search finds always counts in the review notice, so the
+// friction form is no way to get a note past it.
+func TestNoSearchableNoteMissesTheNotice(t *testing.T) {
+	for _, value := range []string{"", "on"} {
+		b := newFrictionBench(t)
+		setFrictionSearch(t, value)
+		s := newDronaStore(t)
+		s.report("project:one", "Quokka imported")
+		steps := map[string]func(){
+			"write_memory": func() {
+				if _, err := callMCPTool(testCtx(t), "write_memory", map[string]any{"scope": "project:one", "type": "fact", "title": "Quokka", "text": "Symptom: quokka"}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"friction log":    func() { b.log(b.one, "Quokka logged") },
+			"friction import": func() { b.importStore(b.out, s) },
+		}
+		for _, name := range []string{"write_memory", "friction log", "friction import"} {
+			steps[name]()
+			for _, when := range []string{"at once", "after a rebuild"} {
+				saved, _, err := unreviewedAgentNoteCounts(testCtx(t), mustConfig(t))
+				if ids := normalSearchIDs(t, "quokka"); err != nil || saved != len(ids) {
+					t.Errorf("friction_search=%q, %s, %s: search finds %v, the notice counts %d (%v)", value, name, when, ids, saved, err)
+				}
+				run(t, "index", "rebuild")
+			}
+		}
 	}
-	if m, err := findMemory(mustConfig(t), id); err != nil || m.ID != id {
-		t.Fatalf("read by ID: %v", err)
+}
+
+// The review list shows logged friction records after the normal notes, with
+// their own count.
+func TestReviewListsLoggedFrictionLast(t *testing.T) {
+	b := newFrictionBench(t)
+	first := b.log(b.one, "Quokka logged first")
+	run(t, "write", "--title", "Plain note", "--text", "an ordinary note")
+	for _, cmd := range []string{"review", "confirm"} {
+		text := run(t, cmd, "--list")
+		plain, head, friction := strings.Index(text, "Plain note"), strings.Index(text, "Friction records that agents logged: 1."), strings.Index(text, first)
+		if plain < 0 || head < plain || friction < head {
+			t.Errorf("%s --list:\n%s", cmd, text)
+		}
+		var r struct {
+			Notes, Tentative []tentativeRow
+			Friction         int `json:"friction_records"`
+		}
+		b.decode(run(t, cmd, "--list", "--json"), &r)
+		if rows := append(r.Notes, r.Tentative...); len(rows) != 2 || rows[1].ID != first || r.Friction != 1 {
+			t.Errorf("%s --list --json: %+v", cmd, r)
+		}
 	}
-	if rows := b.recall(b.one, "quokka importer"); len(rows) == 0 || rows[0].ID != id {
-		t.Fatalf("recall: %+v", rows)
-	}
-	if rows := b.recall(b.one, report); len(rows) != 1 || rows[0].ID == native {
-		t.Fatalf("recall by ID: %+v", rows)
+	if text := run(t, "status"); !strings.Contains(text, "1 saved (tentative), 0 held") || !strings.Contains(text, "1 friction records") {
+		t.Errorf("status:\n%s", text)
 	}
 }
 
@@ -579,8 +684,8 @@ func TestBadImportReceiptHidesNothing(t *testing.T) {
 	check := func(name, file string, want int) {
 		t.Helper()
 		saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg)
-		if err != nil || saved != want {
-			t.Errorf("%s: the notice counts %d (%v), want %d", name, saved, err, want)
+		if err != nil || saved != 1 {
+			t.Errorf("%s: the notice counts %d (%v), want the one real note", name, saved, err)
 		}
 		if reviewNotice(testCtx(t), cfg) == "" {
 			t.Errorf("%s: no notice", name)
@@ -635,12 +740,13 @@ func TestReviewNoticeOpensNoImportedFile(t *testing.T) {
 	cfg := mustConfig(t)
 	s := newDronaStore(t)
 	id := s.report("project:one", "Quokka importer drops rows")
+	setFrictionSearch(t, "on") // so the index has a row for the record
 	run(t, "write", "--title", "plain", "--text", "an ordinary note")
 	b.importStore(b.out, s)
 	if err := os.Remove(mustMemoryPath(t, cfg, Memory{Scope: "project:one", ID: frictionID("project:one", "report", id)})); err != nil {
 		t.Fatal(err)
 	}
-	if saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg); err != nil || saved != 1 { // the plain note
+	if saved, _, err := unreviewedAgentNoteCounts(testCtx(t), cfg); err != nil || saved != 2 {
 		t.Fatalf("the notice read the file: %d %v", saved, err)
 	}
 }

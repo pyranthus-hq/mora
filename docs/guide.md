@@ -724,7 +724,9 @@ agent marker is not authority proof.
 While agent notes wait for review, Mora says so: the `write_memory` result
 (`review_notice`), `mora brief`, the MCP brief, the session-start hook and
 `mora doctor` show the count of saved and held notes. Nothing is shown when
-both counts are 0.
+both counts are 0. Friction records are not in this count, because agents log
+them all the time. `mora review --list` shows them after the other notes, with
+their own count.
 
 When you keep a note in `mora review`, it becomes owner-confirmed. A saved note
 loses `mora-tentative` and gains `mora-owner-confirmed-<digest>` in the same
@@ -1088,6 +1090,24 @@ Capture honors the vault's MCP write policy. A pending proposal becomes visible
 to recall after approval. Friction records are agent-written notes: `provenance`
 is `authored`, and `trust` is `tentative` until you confirm one.
 
+#### Friction records and normal search
+
+Friction records, logged or imported, are not in normal search. Agents write
+many of them, and they would push your other notes out of the results.
+
+- **How to find one.** `mora friction recall` finds it by text or ID, and
+  `mora read ID` reads it. Both show that an agent wrote it. The `log` and
+  `recover` receipts say `"searchable": false` and give the command in
+  `find_with`.
+- **The review notice.** Normal search and the notice follow the same rule. A
+  record that the notice leaves out is always out of normal search too. So an
+  agent cannot use the friction form to get a searchable note past the notice.
+- **To put them into normal search,** add `friction_search = "on"` to
+  `config.toml` and run `mora index rebuild`. The notice then counts them too.
+- **An existing vault** needs no manual step. No release put friction records
+  into the index. If a development build did, the first write or sync with this
+  version starts the rebuild that removes them.
+
 #### Import Drona history
 
 `mora friction import --drona ~/.drona` copies the reports and recoveries of a
@@ -1113,8 +1133,7 @@ imports every project. From a bound folder it imports that project and
   records out and print how many there are. An edited record comes back into the
   list. The mark is a receipt in the state directory, so no tag or text can set it.
   Mora warns about a receipt that it cannot read, and shows its records in the
-  list. The short review notice opens no file, so it does not count an edited
-  record until you open the list.
+  list.
 - **Repeat key.** A report gets the key `tool:error-class:resource` from the
   fields that Drona recorded. Without an error class it gets no key.
 - **Repeat.** A second import adds only what is new. A later recovery joins its
@@ -1123,9 +1142,8 @@ imports every project. From a bound folder it imports that project and
   shows what it would remove, and `--apply` removes it. Records that changed,
   that you confirmed or that a newer import wrote stay. A bound folder can undo
   only imports of its own project and the tooling. The lines in `agent-writes.log` stay too.
-- **Search.** Imported history appears in normal search. To limit it to friction
-  recall and reads by ID, add `friction_history_search = "off"` to
-  `config.toml` and run `mora index rebuild`.
+- **Search.** Imported history follows the same rule as all friction records: it
+  is not in normal search.
 
 `mora friction import < packet.json` still stages one reviewed packet with
 `scope`, a `report`, and a `recoveries` array for approval.

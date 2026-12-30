@@ -584,7 +584,9 @@ func verifyRetentionIntegrity(ctx context.Context, cfg Config) (retentionIntegri
 			receipt.HistoricalCount++
 			continue
 		}
-		if m.DeletedAt != "" {
+		// A tombstone or a friction record belongs in no index; a row for one is
+		// an orphan.
+		if !inSearchIndex(cfg, m) {
 			continue
 		}
 
