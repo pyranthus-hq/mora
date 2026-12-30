@@ -400,18 +400,27 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 		if held, err = lockVault(ctx, cfg, db, activity.RunID, policy, emb, draft, progress); err != nil {
 			return 0, err
 		}
-		if !embedderIsSemantic(emb) || pass > embedPasses {
+		var late []Memory
+		if embedderIsSemantic(emb) && pass <= embedPasses {
+			late = draft.notEmbedded(held.vault.live, held.kept)
+		}
+		embed := len(late) > lateEmbeds
+		derive := pass <= derivePasses && len(held.vault.live) >= stageMinimum && held.inputs != "" &&
+			draft.key != draftKey(held.vault, held.inputs)
+		if !embed && !derive {
 			break
 		}
-		late := draft.notEmbedded(held.vault.live, held.kept)
-		if len(late) <= lateEmbeds {
-			break
-		}
-		// Another process published many notes since the draft. The model is slow, so
-		// let the writers in while it works, and look at the vault again.
+		// Another process changed the vault since the draft. Let the writers in while
+		// the slow work is done for what is there now, and look at the vault again.
 		_ = held.tx.Rollback()
-		if err := draft.embedAll(cfg, emb, late); err != nil {
-			return 0, err
+		if embed {
+			if err := draft.embedAll(cfg, emb, late); err != nil {
+				return 0, err
+			}
+		}
+		draft.derive(cfg, emb, held.read, held.vault, held.governance, held.inputs)
+		if testHookRebuildDrafted != nil {
+			testHookRebuildDrafted(cfg)
 		}
 	}
 	tx, vault, files, governance := held.tx, held.vault, held.files, held.governance
@@ -573,6 +582,9 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	// snapshot the parse loop used, so one rebuild cannot see two ledgers.
 	if err := progress.Update("graph", operationCounts{Items: count, Files: len(files)}); err != nil {
 		return count, err
+	}
+	if inputsBefore != "" && draft.key != key {
+		draft.derive(cfg, emb, held.read, vault, governance, inputsBefore)
 	}
 	if err := storeGraph(ctx, tx, draft.graphFor(key, governance, vault)); err != nil {
 		return count, err
@@ -786,6 +798,7 @@ type lockedVault struct {
 	files            []string
 	inputs           string // rebuildInputs before the vault was read
 	governance       governance
+	read             []vaultFile
 	vault            corpus
 	keepUnchanged    bool
 	kept             map[string]bool // memories whose stored semantic vector is still theirs
@@ -852,7 +865,8 @@ func lockVault(ctx context.Context, cfg Config, db *sql.DB, runID string, policy
 	if err != nil {
 		return nil, err
 	}
-	vault := corpusOf(cfg, readVaultFiles(cfg, files, draft.files), governance)
+	read := readVaultFiles(cfg, files, draft.files)
+	vault := corpusOf(cfg, read, governance)
 
 	// Decided before any statement below touches the schema.
 	keepUnchanged := policy == policyRefresh && indexRowsReusable(ctx, tx) && !fullRebuildDueIn(ctx, tx, indexClock())
@@ -864,7 +878,7 @@ func lockVault(ctx context.Context, cfg Config, db *sql.DB, runID string, policy
 		}
 	}
 	return &lockedVault{tx: tx, pending: pendingSnapshot, journals: journalSnapshot, listingStartedAt: listingStartedAt, files: files,
-		inputs: inputs, governance: governance, vault: vault, keepUnchanged: keepUnchanged, kept: kept}, nil
+		inputs: inputs, governance: governance, read: read, vault: vault, keepUnchanged: keepUnchanged, kept: kept}, nil
 }
 
 // graphOf derives the structural entity graph from the indexed memories.

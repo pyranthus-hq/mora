@@ -413,3 +413,49 @@ func TestDraftCommitmentsNeedTheSameSourceState(t *testing.T) {
 		t.Fatalf("a draft with another source state was used: %v", got)
 	}
 }
+
+// A note that lands after the draft makes the rebuild of a large vault derive the
+// graph and the commitments again. It must let the writers in for that, and it must
+// still end while notes keep coming.
+func TestLateNoteIsDerivedWithoutTheWriterLock(t *testing.T) {
+	stageAlways(t)
+	cfg := gate2Vault(t)
+	ctx := testCtx(t)
+	gate2Write(t, cfg, coreBIdxmem("", "global", "insight", "Early", "earlybody"))
+	if _, err := rebuildIndex(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, late := range []int{1, 100} {
+		drafts := 0
+		var again func(Config)
+		again = func(c Config) {
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath(c))+"?_txlock=immediate&_pragma=busy_timeout(0)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatalf("draft %d was made under the writer lock: %v", drafts, err)
+			}
+			_ = tx.Rollback()
+			if drafts++; drafts <= late {
+				gate2Write(t, c, coreBIdxmem("", "global", "insight", fmt.Sprint("Late ", late, drafts), fmt.Sprint("latebody", late, "x", drafts)))
+			}
+		}
+		testHookRebuildDrafted = again
+		_, err := rebuildIndex(ctx, cfg)
+		testHookRebuildDrafted = nil
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := 1 + min(late, derivePasses); drafts != want {
+			t.Errorf("%d late notes: %d drafts, want %d", late, drafts, want)
+		}
+		got := indexContents(t, cfg)
+		if _, err := rebuildIndex(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		requireSameIndex(t, fmt.Sprint(late, " late notes"), got, indexContents(t, cfg))
+	}
+}

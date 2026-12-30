@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pyranthus-hq/mora/internal/genericutil"
@@ -174,7 +175,6 @@ func (e draftEmbedder) Embed(text string) ([]float32, error) {
 // draftRebuild does the slow work of a rebuild. The caller has the rebuild turn,
 // so no other process uses the staged tables.
 func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, policy rebuildPolicy, emb Embedder) (*rebuildDraft, error) {
-	uncertain := commitmentSnapshotUncertain(cfg, indexClock())
 	inputs, _ := rebuildInputs(cfg, emb, indexClock()) // an error leaves "", which never matches
 	paths, err := allMemoryFiles(cfg)
 	if err != nil {
@@ -185,10 +185,7 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 		return nil, err
 	}
 	files := readVaultFiles(cfg, paths, nil)
-	d := &rebuildDraft{at: indexClock().UTC(), uncertain: uncertain, vecs: map[[sha256.Size]byte][]float32{}, files: make(map[string]vaultFile, len(files))}
-	for _, f := range files {
-		d.files[f.path] = f
-	}
+	d := &rebuildDraft{vecs: map[[sha256.Size]byte][]float32{}}
 	c := corpusOf(cfg, files, governance)
 
 	stage, embed, err := draftNeeds(ctx, cfg, policy, emb, c.live)
@@ -209,13 +206,32 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 	if err := d.embedAll(cfg, emb, embed); err != nil {
 		return nil, err
 	}
-	d.graph = graphOf(governance, withoutTentative(c.parsed))
-	d.commitments = deriveCommitments(c.parsed, cfg, d.at, governance)
+	d.derive(cfg, emb, files, c, governance, inputs)
+	return d, nil
+}
+
+// derive drafts the graph and the commitments of c, which was read from files.
+// inputs is rebuildInputs from before that read.
+func (d *rebuildDraft) derive(cfg Config, emb Embedder, files []vaultFile, c corpus, g governance, inputs string) {
+	d.files = make(map[string]vaultFile, len(files))
+	for _, f := range files {
+		d.files[f.path] = f
+	}
+	d.key, d.at, d.uncertain = "", indexClock().UTC(), commitmentSnapshotUncertain(cfg, indexClock())
+	d.graph, d.commitments = graphAndCommitments(c, cfg, d.at, g)
 	d.review = nextDecisionReview(c.parsed, d.at)
 	if after, err := rebuildInputs(cfg, emb, indexClock()); err == nil && after == inputs {
 		d.key = draftKey(c, inputs)
 	}
-	return d, nil
+}
+
+// graphAndCommitments derives both side by side. They only read c.
+func graphAndCommitments(c corpus, cfg Config, now time.Time, g governance) (graph graphpkg.Result, commitments []Commitment) {
+	var wg sync.WaitGroup
+	wg.Go(func() { commitments = deriveCommitments(c.parsed, cfg, now, g) })
+	graph = graphOf(g, withoutTentative(c.parsed))
+	wg.Wait()
+	return graph, commitments
 }
 
 // lateEmbeds is how many texts a rebuild may still send to a model while it holds
@@ -224,6 +240,10 @@ func draftRebuild(ctx context.Context, cfg Config, db *sql.DB, runID string, pol
 const (
 	lateEmbeds  = 8
 	embedPasses = 4
+	// derivePasses is how often a rebuild of a large vault lets the lock go to derive
+	// the graph and the commitments again, because a note changed since its draft.
+	// While notes keep changing, the last pass derives them under the lock.
+	derivePasses = 2
 )
 
 // notEmbedded lists the memories in live that need a vector the draft lacks.

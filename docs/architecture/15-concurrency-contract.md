@@ -218,6 +218,9 @@ transaction**:
   gives the staged tables their real names and edits the rows that differ. A
   rebuild that dies leaves the live tables as they were, and the next one drops
   the staged ones. While both sets exist, the index file needs room for both.
+  When a note changed after the draft, a rebuild of a large vault gives the lock
+  back, derives graph and commitments again, and lists again, at most twice; if
+  notes keep changing, it then derives them under the lock.
   When another process publishes many notes after the draft, a rebuild with a
   model embedder gives the lock back, embeds them, and lists again; it does so at
   most four times, and embeds what is left under the lock.
