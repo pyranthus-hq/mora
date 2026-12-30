@@ -268,19 +268,22 @@ var DeleteStatements = []string{
 
 type Statements struct{ seg, fts, diag *sql.Stmt }
 
-func Prepare(ctx context.Context, tx *sql.Tx) (*Statements, error) {
+func Prepare(ctx context.Context, tx *sql.Tx) (*Statements, error) { return PrepareIn(ctx, tx, "") }
+
+// PrepareIn is Prepare for tables whose names start with prefix.
+func PrepareIn(ctx context.Context, tx *sql.Tx, prefix string) (*Statements, error) {
 	// OR IGNORE: evidence_ref is the primary key and two memories can carry the
 	// same ref (see DiagSharedRef). A conflict skips the row instead of failing
 	// the whole projection, which is what a bare INSERT did on such vaults.
-	seg, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO gmail_segments VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	seg, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO `+prefix+`gmail_segments VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return nil, err
 	}
-	fts, err := tx.PrepareContext(ctx, `INSERT INTO gmail_segments_fts (evidence_ref, text) VALUES (?, ?)`)
+	fts, err := tx.PrepareContext(ctx, `INSERT INTO `+prefix+`gmail_segments_fts (evidence_ref, text) VALUES (?, ?)`)
 	if err != nil {
 		return nil, err
 	}
-	diag, err := tx.PrepareContext(ctx, `INSERT INTO gmail_segment_diagnostics VALUES (?, ?, ?, ?)`)
+	diag, err := tx.PrepareContext(ctx, `INSERT INTO `+prefix+`gmail_segment_diagnostics VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return nil, err
 	}

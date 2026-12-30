@@ -406,7 +406,7 @@ func TestWriteCommitmentsUsesPassedGovernance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := writeCommitments(ctx, tx, "gen", nil, cfg, time.Unix(0, 0), g); err != nil {
+	if err := storeCommitments(ctx, tx, "gen", deriveCommitments(nil, cfg, time.Unix(0, 0), g), nil); err != nil {
 		t.Fatalf("writeCommitments reloaded the ledger: %v", err)
 	}
 }

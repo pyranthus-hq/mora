@@ -62,7 +62,7 @@ import (
 // never isError). Cold-start and legacy/unbound states delegate to the full
 // rebuildIndex, which creates the complete schema and binds identity.
 func indexUpsert(ctx context.Context, cfg Config, m Memory) error {
-	return retryWhileIndexBusy(ctx, func() error { return indexUpsertOnce(ctx, cfg, m) })
+	return outwaitRebuilds(ctx, cfg, writeWaitLimit, "", func(ctx context.Context) error { return indexUpsertOnce(ctx, cfg, m) })
 }
 
 // indexUpsertBusyDeadline bounds how long indexUpsert keeps re-entering its
@@ -70,7 +70,7 @@ func indexUpsert(ctx context.Context, cfg Config, m Memory) error {
 // busy_timeout rather than replacing it: an attempt can itself block for that
 // long inside SQLite's busy handler, so the worst-case surfacing latency is
 // this deadline plus one wait, not this deadline.
-const indexUpsertBusyDeadline = 5 * time.Second
+var indexUpsertBusyDeadline = 5 * time.Second // a variable only so that a test can shorten it
 
 // retryWhileIndexBusy re-runs op while it reports SQLite contention, until the
 // deadline. It exists because busy_timeout is a per-WAIT budget, not a
@@ -385,7 +385,7 @@ func deleteMemoryProjections(ctx context.Context, tx *sql.Tx, id string) error {
 // up in the deferred reconcile; the caller's pending-delete marker suppresses
 // the id on every read path until then.
 func indexDelete(ctx context.Context, cfg Config, id string) (remaining int, err error) {
-	err = retryWhileIndexBusy(ctx, func() error {
+	err = outwaitRebuilds(ctx, cfg, writeWaitLimit, "", func(ctx context.Context) error {
 		return indexMutateOnce(ctx, cfg, true,
 			func() error {
 				n, rerr := rebuildIndexWithPolicy(ctx, cfg, policyAllow)
