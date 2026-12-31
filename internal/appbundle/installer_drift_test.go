@@ -86,10 +86,10 @@ func TestInstallerRequests(t *testing.T) {
 		}
 	}
 	for _, installer := range []struct {
-		name, system, assetPattern, checksums, downloadError string
+		name, system, assetPattern, downloadError string
 	}{
-		{"install.sh", "Linux", "mora_%s_linux_amd64.tar.gz", "checksums.txt", "download failed"},
-		{"install-app.sh", "Darwin", "mora_%s_darwin_amd64_app.zip", "checksums-app.txt", "app download failed"},
+		{"install.sh", "Linux", "mora_%s_linux_amd64.tar.gz", "download failed"},
+		{"install-app.sh", "Darwin", "mora_%s_darwin_amd64_app.zip", "app download failed"},
 	} {
 		t.Run(installer.name, func(t *testing.T) {
 			source := filepath.Join("../..", installer.name)
@@ -159,22 +159,20 @@ exit 1
 						}
 						tag := "v" + tc.version
 						asset := fmt.Sprintf(installer.assetPattern, tc.version)
-						// Every request must name this repository, tag, and asset
-						// (or the checksum file of the same release).
+						// The stubs fail the archive download, so every request must
+						// be for this archive: a whole URL, or the whole gh argument
+						// list with nothing after the download directory.
+						wantCurl := fmt.Sprintf("curl https://github.com/%s/releases/download/%s/%s", tc.repo, tag, asset)
+						wantGH := fmt.Sprintf("gh release download %s --repo %s --pattern %s --dir ", tag, tc.repo, asset)
 						var curls, ghs int
 						for _, line := range strings.Split(strings.TrimSuffix(string(requests), "\n"), "\n") {
-							ok := false
-							for _, file := range []string{asset, installer.checksums} {
-								if line == fmt.Sprintf("curl https://github.com/%s/releases/download/%s/%s", tc.repo, tag, file) {
-									curls++
-									ok = true
-								}
-								if strings.HasPrefix(line, fmt.Sprintf("gh release download %s --repo %s --pattern %s --dir ", tag, tc.repo, file)) {
-									ghs++
-									ok = true
-								}
-							}
-							if !ok {
+							ghDir, isGH := strings.CutPrefix(line, wantGH)
+							switch {
+							case line == wantCurl:
+								curls++
+							case isGH && ghDir != "" && !strings.Contains(ghDir, " "):
+								ghs++
+							default:
 								t.Errorf("unexpected request %q, want %s@%s asset %s", line, tc.repo, tag, asset)
 							}
 						}
