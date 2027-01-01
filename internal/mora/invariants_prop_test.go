@@ -309,7 +309,7 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 		}
 		// At pool 50 an arm returns every record it can match in scope, so an
 		// arm that returns nothing cannot pass by accident.
-		checkIDs := func(path string, ids []string, err error, needsPeople bool) {
+		checkIDs := func(path string, ids []string, err error, matches func(Memory) bool) {
 			var rows []Memory
 			for _, id := range ids {
 				i := slices.IndexFunc(corpus, func(m Memory) bool { return m.ID == id })
@@ -321,7 +321,7 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 			check(path, rows, err)
 			want := 0
 			for _, m := range corpus {
-				if allowed(m.Scope) && (!needsPeople || m.Meta != nil) {
+				if allowed(m.Scope) && matches(m) {
 					want++
 				}
 			}
@@ -330,14 +330,19 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 			}
 		}
 
+		// The segment arm reads only mail with messages. The graph arm matches a
+		// name in any text, once some record has made that person known.
+		every := func(Memory) bool { return true }
+		people := func(m Memory) bool { return m.Meta != nil }
+		known := func(Memory) bool { return slices.ContainsFunc(corpus, people) }
 		ids, err := ftsSearchIDs(ctx, db, propQuery, scope, 50, f)
-		checkIDs("fts arm", ids, err, false)
+		checkIDs("fts arm", ids, err, every)
 		ids, err = vectorSearchIDs(ctx, db, defaultEmbedder(), propQuery, scope, 50, f)
-		checkIDs("vector arm", ids, err, false)
+		checkIDs("vector arm", ids, err, every)
 		ids, err = graphExpandIDs(ctx, db, propQuery, scope, 50, f)
-		checkIDs("graph arm", ids, err, true)
+		checkIDs("graph arm", ids, err, known)
 		ids, _, err = gmailSegmentQueryArmBounded(ctx, db, propQuery, scope, 50, f)
-		checkIDs("segment arm", ids, err, true)
+		checkIDs("segment arm", ids, err, people)
 
 		rows, err := searchMemories(ctx, cfg, propQuery, scope, limit, f)
 		check("search", rows, err)
