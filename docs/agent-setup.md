@@ -15,7 +15,7 @@ Core rules:
 Avoid these deprecated, non-existent, or unsafe commands and assumptions:
 
 ### Install & platform traps
-- **DO NOT** fetch `install-app.sh`, `install.sh`, or `install.ps1` from the `main` branch (`.../pyranthus-hq/mora/main/...`). Both `main` shell scripts default to `0.17.0`, not `0.17.2`. Always download from tag `v0.17.2` and pass `REPO=pyranthus-hq/mora VERSION=0.17.2` (POSIX) or `-Version 0.17.2` (PowerShell).
+- **DO NOT** fetch `install-app.sh`, `install.sh`, or `install.ps1` from the `main` branch (`.../pyranthus-hq/mora/main/...`). The defaults on `main` can differ from the release you want. Always download from tag `v0.17.2` and pass `REPO=pyranthus-hq/mora VERSION=0.17.2` (POSIX) or `-Version 0.17.2` (PowerShell).
 - **DO NOT** pipe `curl ... | sh` for Linux `install.sh`. `install.sh` checks `$HERE/mora` next to `$0` before downloading, so piped input can execute an unverified `./mora` in `$PWD` and can mask download errors. Always download to a fresh private `mktemp -d` directory and invoke `sh` from inside that directory.
 - **DO NOT** run `brew install --cask` with `--adopt` or `--force`, or `brew upgrade` with `--greedy`. The Homebrew Cask (`pyranthus-hq/tap/mora`) is independently versioned and can lag the latest GitHub release — check `"$mora_bin" version` after installing.
 - **DO NOT** clear macOS quarantine (`xattr -d`), re-sign ad-hoc, or overwrite only the inner binary inside `Mora.app`. Preserve Gatekeeper checks and the signed, notarized app bundle identity.
