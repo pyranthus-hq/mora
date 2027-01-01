@@ -1,6 +1,6 @@
 # Mora 0.19 NightShift integration
 
-The release scope is NightShift integration and the Spearhead workflow that
+The release scope is NightShift integration and the factory pilot workflow that
 exercises it. [Mora 0.18](mora-0.18.md) owns the Saahith onboarding and desktop
 workflows, skill library, and one-report friction pilot.
 
@@ -34,11 +34,11 @@ both writes.
    Keep the independent vault write barrier and qualify it on the intended
    factory host. Run the remaining [acceptance tasks](011-nightshift-factory-memory/tasks.md)
    with the real binary and approved corpus before a live pilot.
-3. Test the Spearhead logging, recovery and recall workflow. Keep NightShift
+3. Test the factory pilot logging, recovery and recall workflow. Keep NightShift
    in charge of editing the spec, reapproval and run state. Capture, replay,
    restore and wider deployment are separate acceptance work.
 
-## Spearhead integration acceptance
+## Factory pilot integration acceptance
 
 Replay the redacted T001 case in a disposable project. An inverted criterion
 and a missing edit action made the pending spec unusable. Record the scoped
