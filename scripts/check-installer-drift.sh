@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
 # Check the installers in the current directory against locally available tags.
 set -eu
 export LC_ALL=C
