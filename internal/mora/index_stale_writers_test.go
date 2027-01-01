@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pyranthus-hq/mora/internal/atomicio"
+	"github.com/pyranthus-hq/mora/internal/operation"
 )
 
 // These tests pin the four defects behind "index rebuild STALLED" and "a fresh
@@ -839,4 +840,98 @@ func TestFailedRebuildLeavesNoRecord(t *testing.T) {
 	if elected, _, err := reconcileAuthoredWritesOnce(testCtx(t), cfg, true); err != nil || !elected || *listings != 1 {
 		t.Fatalf("elected %v, err %v, %d rebuilds, want 1", elected, err, *listings)
 	}
+}
+
+// TestBackgroundLoserRebuildsAfterAnOwnerDied: some markers can be retired only
+// after their owner died, and the death changes neither the marker nor the file.
+// A run that wins after the death must not skip the rebuild that retires them.
+func TestBackgroundLoserRebuildsAfterAnOwnerDied(t *testing.T) {
+	const owner = 1 << 30 // no real process has this id
+	ownerAlive := func(t *testing.T) *atomic.Bool {
+		alive, orig := &atomic.Bool{}, operation.ProcessAlive
+		alive.Store(true)
+		t.Cleanup(func() { operation.ProcessAlive = orig })
+		operation.ProcessAlive = func(pid int) bool {
+			if pid == owner {
+				return alive.Load()
+			}
+			return orig(pid)
+		}
+		return alive
+	}
+	mark := func(t *testing.T, cfg Config, op pendingOp) string {
+		t.Helper()
+		op.OwnerPID = owner
+		marked, err := markIndexDirty(testCtx(t), cfg, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return marked.OpID
+	}
+	// again runs one election of a run that lost before.
+	again := func(t *testing.T, cfg Config, listings *int, want int) {
+		t.Helper()
+		elected, _, err := reconcileAuthoredWritesOnce(testCtx(t), cfg, true)
+		if err != nil || !elected {
+			t.Fatalf("precondition: the loser must win now: elected %v, err %v", elected, err)
+		}
+		if *listings != want {
+			t.Fatalf("%d rebuilds, want %d", *listings, want)
+		}
+	}
+	for name, op := range map[string]func(*testing.T, Config) pendingOp{
+		"write that never landed": func(_ *testing.T, cfg Config) pendingOp {
+			return pendingOp{Kind: opKindWrite, Path: filepath.Join(memoriesRoot(cfg), "global", "absent.md"), ContentSHA256: hashOf([]byte("never written"))}
+		},
+		"delete that never happened": func(t *testing.T, cfg Config) pendingOp {
+			m, made, err := createMemory(testCtx(t), cfg, coreBIdxmem("", "global", "insight", "Kept", "keptbody"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := unmarkIndexDirty(cfg, made.OpID); err != nil {
+				t.Fatal(err)
+			}
+			return deleteOp(m)
+		},
+	} {
+		subRun(t, name, func(t *testing.T) {
+			cfg := gate2Vault(t)
+			alive := ownerAlive(t)
+			id := mark(t, cfg, op(t, cfg))
+			listings := raceListings(t, func(Config, int) {})
+			if err := reconcileAuthoredWritesInBackground(testCtx(t), cfg); err != nil {
+				t.Fatal(err)
+			}
+			again(t, cfg, listings, 1)
+			if !hasOp(t, cfg, id) {
+				t.Fatal("precondition: a live owner keeps its marker")
+			}
+			alive.Store(false)
+			again(t, cfg, listings, 2)
+			if hasOp(t, cfg, id) {
+				t.Fatal("the marker of a dead owner is still there")
+			}
+		})
+	}
+	subRun(t, "one rebuild for a death, none for a process id used again", func(t *testing.T) {
+		cfg := gate2Vault(t)
+		alive := ownerAlive(t)
+		broken := filepath.Join(memoriesRoot(cfg), "global", "broken.md")
+		if err := os.WriteFile(broken, []byte("not a memory\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id := mark(t, cfg, pendingOp{Kind: opKindWrite, Path: broken, ContentSHA256: hashOf([]byte("not a memory\n"))})
+		listings := raceListings(t, func(Config, int) {})
+		if err := reconcileAuthoredWritesInBackground(testCtx(t), cfg); err != nil {
+			t.Fatal(err)
+		}
+		again(t, cfg, listings, 1)
+		for _, now := range []bool{false, false, true, false, true} {
+			alive.Store(now)
+			again(t, cfg, listings, 2)
+		}
+		if !hasOp(t, cfg, id) {
+			t.Fatal("precondition: no rebuild can retire this marker")
+		}
+	})
 }
