@@ -85,7 +85,8 @@ func vaultBytes(rt *rapid.T, cfg Config) map[string]string {
 
 // Rule: after any run of syncs, the same data a second time (in any order, at a
 // later time, with its read/star labels changed) writes nothing, and the vault
-// holds exactly one file for each provider object ever seen.
+// holds exactly one file for each provider object ever seen. It tests the write
+// step that every connector sync ends in, not fetching or indexing.
 func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	pinRapid(t, 50)
 	base := propConfig(t)
@@ -306,7 +307,9 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 				}
 			}
 		}
-		checkIDs := func(path string, ids []string, err error) {
+		// At pool 50 an arm returns every record it can match in scope, so an
+		// arm that returns nothing cannot pass by accident.
+		checkIDs := func(path string, ids []string, err error, needsPeople bool) {
 			var rows []Memory
 			for _, id := range ids {
 				i := slices.IndexFunc(corpus, func(m Memory) bool { return m.ID == id })
@@ -316,16 +319,25 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 				rows = append(rows, corpus[i])
 			}
 			check(path, rows, err)
+			want := 0
+			for _, m := range corpus {
+				if allowed(m.Scope) && (!needsPeople || m.Meta != nil) {
+					want++
+				}
+			}
+			if len(ids) != want {
+				rt.Fatalf("%s returned %d records, %d are in scope: %q", path, len(ids), want, ids)
+			}
 		}
 
 		ids, err := ftsSearchIDs(ctx, db, propQuery, scope, 50, f)
-		checkIDs("fts arm", ids, err)
+		checkIDs("fts arm", ids, err, false)
 		ids, err = vectorSearchIDs(ctx, db, defaultEmbedder(), propQuery, scope, 50, f)
-		checkIDs("vector arm", ids, err)
+		checkIDs("vector arm", ids, err, false)
 		ids, err = graphExpandIDs(ctx, db, propQuery, scope, 50, f)
-		checkIDs("graph arm", ids, err)
+		checkIDs("graph arm", ids, err, true)
 		ids, _, err = gmailSegmentQueryArmBounded(ctx, db, propQuery, scope, 50, f)
-		checkIDs("segment arm", ids, err)
+		checkIDs("segment arm", ids, err, true)
 
 		rows, err := searchMemories(ctx, cfg, propQuery, scope, limit, f)
 		check("search", rows, err)
@@ -335,8 +347,12 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 		}
 		rows, err = hybridSearch(ctx, cfg, propQuery, scope, limit, f)
 		check("hybrid", rows, err)
-		rows, err = contextSearchWithShares(ctx, cfg, propQuery, scope, limit, f)
+		// A limit above the corpus size, so the share row cannot be crowded out.
+		rows, err = contextSearchWithShares(ctx, cfg, propQuery, scope, 20, f)
 		check("shared", rows, err)
+		if got := slices.ContainsFunc(rows, func(m Memory) bool { return m.ID == shared.ID }); got != allowed(shared.Scope) {
+			rt.Fatalf("shared record returned=%v, in scope=%v", got, allowed(shared.Scope))
+		}
 		rows, err = listMemories(cfg, scope, limit, f)
 		check("list", rows, err)
 	})
