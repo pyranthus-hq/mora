@@ -749,7 +749,11 @@ func TestBackgroundLoserThatLooksDuringTheReleaseFindsTheRebuild(t *testing.T) {
 	listings := raceListings(t, func(c Config, n int) {
 		if n == 1 {
 			go func() { ended <- reconcileAuthoredWritesInBackground(testCtx(t), c) }()
-			<-waits
+			select {
+			case <-waits:
+			case err := <-ended:
+				ended <- err
+			}
 		}
 	})
 	var release sync.Once
@@ -757,12 +761,13 @@ func TestBackgroundLoserThatLooksDuringTheReleaseFindsTheRebuild(t *testing.T) {
 		if path == authoredReconcileLockPath(cfg) {
 			release.Do(func() {
 				close(look)
-				// The loser ends here. Without the record it goes on to the election,
-				// which waits for this removal, so the wait needs a limit.
+				// The loser must end here. Without the record it goes on to the
+				// election, which waits for this removal.
 				select {
 				case err := <-ended:
 					ended <- err
-				case <-time.After(2 * time.Second):
+				case <-time.After(20 * time.Second):
+					t.Error("the lease goes away before the rebuild is on record")
 				}
 			})
 		}
@@ -807,6 +812,12 @@ func TestBackgroundLoserLooksAgainAfterItWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	again(3)
+	// A process that waits to end still owes this to a writer that lost to it.
+	authoredReconcilesDraining.Add(1)
+	t.Cleanup(func() { authoredReconcilesDraining.Store(0) })
+	again(3)
+	foreignWrite(t, cfg, 2)
+	again(4)
 }
 
 // TestFailedRebuildLeavesNoRecord: a run that lost to a rebuild that failed must

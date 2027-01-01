@@ -222,6 +222,10 @@ func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
 	if authoredReconcilesDraining.Load() > 0 {
 		ops = ownPendingOps(ops)
 	}
+	return anyMarkerMoved(ops, before)
+}
+
+func anyMarkerMoved(ops []pendingOp, before map[string]string) bool {
 	for id, state := range authoredMarkerStates(ops) {
 		if was, seen := before[id]; !seen || was != state {
 			return true
@@ -287,7 +291,9 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config, lost bool) (el
 		if err != nil {
 			return true, nil, err
 		}
-		if covered := v.(map[string]string); !authoredMarkersMoved(ops, covered) {
+		// Every process's markers count here, also while this one waits to end: their
+		// writers lost to this lease and may have returned already.
+		if covered := v.(map[string]string); !anyMarkerMoved(ops, covered) {
 			return true, covered, nil
 		}
 	}
