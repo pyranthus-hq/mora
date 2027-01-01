@@ -1,0 +1,12 @@
+{
+  "results": [],
+  "schema": "mora.friction.repeats",
+  "schema_version": 1,
+  "scope": "project:contract",
+  "scopes": [
+    "project:contract",
+    "project:tooling"
+  ],
+  "since": "",
+  "without_signature": 0
+}
