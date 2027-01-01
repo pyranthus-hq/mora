@@ -218,7 +218,7 @@ func TestPropSearchOrderIgnoresInsertOrder(t *testing.T) {
 			var ids, mail []string
 			for _, m := range order {
 				must(rt, writeMemory(cfg, m))
-				_, err := rebuildIndex(ctx, cfg)
+				_, err := refreshIndex(ctx, cfg)
 				must(rt, err)
 				ids = append(ids, m.ID)
 				if m.Meta != nil {
