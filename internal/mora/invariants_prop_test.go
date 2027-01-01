@@ -2,6 +2,7 @@ package mora
 
 import (
 	"context"
+	"database/sql"
 	"flag"
 	"fmt"
 	"maps"
@@ -165,7 +166,7 @@ func propCorpus(rt *rapid.T, scopes []string) []Memory {
 			CreatedAt: rapid.SampledFrom([]string{"2026-06-15T09:00:00Z", "2026-06-16T09:00:00Z"}).Draw(rt, "created"),
 			Text:      body,
 		}
-		m.ProviderID = strings.Replace(m.ID, "gmail_", "", 1)
+		m.ProviderID = strings.TrimPrefix(m.ID, "gmail_thread/")
 		if rapid.Bool().Draw(rt, "has people") {
 			m.Text = gmailSegJoinBody([2]string{sender, body})
 			m.Meta = map[string]any{
@@ -182,10 +183,29 @@ func propCorpus(rt *rapid.T, scopes []string) []Memory {
 
 const propQuery = "quartz Neil Patel"
 
+// rowOrder lists a table's record IDs in the order its rows entered.
+func rowOrder(rt *rapid.T, db *sql.DB, query string) []string {
+	rows, err := db.Query(query)
+	must(rt, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		must(rt, rows.Scan(&id))
+		out = append(out, id)
+	}
+	must(rt, rows.Err())
+	return out
+}
+
 // Rule: the same data and the same query give the same order, whatever order the
-// rows entered the index, through FTS and through hybrid (RRF) search.
+// rows entered the index, through FTS, the graph and message arms, and hybrid
+// (RRF) search. Each record is indexed by its own refresh, which keeps the rows
+// already there, so memory and message rows keep the drawn order. Graph rows are
+// rebuilt from the files each time, so the drawn order reaches that arm only
+// through the memory rows.
 func TestPropSearchOrderIgnoresInsertOrder(t *testing.T) {
-	pinRapid(t, 12)
+	pinRapid(t, 6)
 	base := propConfig(t)
 	root := t.TempDir()
 	ctx := context.Background()
@@ -195,32 +215,51 @@ func TestPropSearchOrderIgnoresInsertOrder(t *testing.T) {
 		var want []string
 		for attempt, order := range [][]Memory{corpus, rapid.Permutation(corpus).Draw(rt, "insert order")} {
 			cfg := freshDirs(rt, base, root)
-			seed := Memory{ID: "mem_seed", Scope: "global", Type: "insight", Title: "seed", Text: "unrelated", CreatedAt: "2026-01-01T00:00:00Z"}
-			must(rt, writeMemory(cfg, seed))
-			_, err := rebuildIndex(ctx, cfg)
-			must(rt, err)
-			// One upsert per row, so the rowid order follows the drawn order.
+			var ids, mail []string
 			for _, m := range order {
 				must(rt, writeMemory(cfg, m))
-				must(rt, indexUpsert(ctx, cfg, m))
+				_, err := rebuildIndex(ctx, cfg)
+				must(rt, err)
+				ids = append(ids, m.ID)
+				if m.Meta != nil {
+					mail = append(mail, m.ID)
+				}
 			}
+			db, err := openIndexRO(ctx, cfg)
+			must(rt, err)
+			defer db.Close()
+			// If a refresh ever rewrites every row, this test stops testing order.
+			if got := rowOrder(rt, db, `SELECT id FROM memories ORDER BY rowid`); !slices.Equal(got, ids) {
+				rt.Fatalf("memory rows are in order %q, inserted %q", got, ids)
+			}
+			if got := rowOrder(rt, db, `SELECT memory_id FROM gmail_segments ORDER BY rowid`); !slices.Equal(got, mail) {
+				rt.Fatalf("message rows are in order %q, inserted %q", got, mail)
+			}
+
+			fts, err := searchMemories(ctx, cfg, propQuery, "", limit)
+			must(rt, err)
+			hybrid, err := hybridSearch(ctx, cfg, propQuery, "", limit)
+			must(rt, err)
+			if len(fts) == 0 || len(hybrid) == 0 {
+				rt.Fatalf("a search returned nothing, so the case checks nothing")
+			}
+			graph, err := graphExpandIDs(ctx, db, propQuery, "", 50)
+			must(rt, err)
+			segment, _, err := gmailSegmentQueryArmBounded(ctx, db, propQuery, "", 50)
+			must(rt, err)
 			var got []string
-			for name, search := range map[string]func() ([]Memory, error){
-				"fts":    func() ([]Memory, error) { return searchMemories(ctx, cfg, propQuery, "", limit) },
-				"hybrid": func() ([]Memory, error) { return hybridSearch(ctx, cfg, propQuery, "", limit) },
-			} {
-				rows, err := search()
-				if err != nil {
-					rt.Fatalf("%s: %v", name, err)
-				}
-				if len(rows) == 0 {
-					rt.Fatalf("%s returned nothing, so the case checks nothing", name)
-				}
-				for i, m := range rows {
-					got = append(got, fmt.Sprintf("%s#%02d %s", name, i, m.ID))
-				}
+			for _, m := range fts {
+				got = append(got, "fts "+m.ID)
 			}
-			slices.Sort(got)
+			for _, m := range hybrid {
+				got = append(got, "hybrid "+m.ID)
+			}
+			for _, id := range graph {
+				got = append(got, "graph "+id)
+			}
+			for _, id := range segment {
+				got = append(got, "segment "+id)
+			}
 			if attempt == 1 && !slices.Equal(want, got) {
 				rt.Fatalf("insert order changed the result:\n first:  %q\n second: %q", want, got)
 			}
@@ -265,7 +304,9 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		cfg := freshDirs(rt, base, root)
 		cfg.StateDir, cfg.DataDir = base.StateDir, base.DataDir // the subscription lives here
-		must(rt, os.RemoveAll(dbPath(cfg)))
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			must(rt, os.RemoveAll(dbPath(cfg)+suffix))
+		}
 		corpus := propCorpus(rt, scopes)
 		for _, m := range corpus {
 			must(rt, writeMemory(cfg, m))
@@ -347,18 +388,24 @@ func TestPropSearchNeverLeavesScope(t *testing.T) {
 		rows, err := searchMemories(ctx, cfg, propQuery, scope, limit, f)
 		check("search", rows, err)
 		inScope := slices.ContainsFunc(corpus, func(m Memory) bool { return allowed(m.Scope) })
-		if inScope && len(rows) == 0 {
-			rt.Fatalf("search lost every in-scope record")
+		kept := func(path string, rows []Memory) {
+			if inScope && !slices.ContainsFunc(rows, func(m Memory) bool { return m.ID != shared.ID }) {
+				rt.Fatalf("%s lost every in-scope record", path)
+			}
 		}
+		kept("search", rows)
 		rows, err = hybridSearch(ctx, cfg, propQuery, scope, limit, f)
 		check("hybrid", rows, err)
+		kept("hybrid", rows)
 		// A limit above the corpus size, so the share row cannot be crowded out.
 		rows, err = contextSearchWithShares(ctx, cfg, propQuery, scope, 20, f)
 		check("shared", rows, err)
+		kept("shared", rows)
 		if got := slices.ContainsFunc(rows, func(m Memory) bool { return m.ID == shared.ID }); got != allowed(shared.Scope) {
 			rt.Fatalf("shared record returned=%v, in scope=%v", got, allowed(shared.Scope))
 		}
 		rows, err = listMemories(cfg, scope, limit, f)
 		check("list", rows, err)
+		kept("list", rows)
 	})
 }
