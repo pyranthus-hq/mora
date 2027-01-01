@@ -46,6 +46,11 @@ type SyncStatus struct {
 	// AccountEmail binds Google cursors to the live mailbox that issued them.
 	// Legacy/unbound cursors must not be reused after credential replacement.
 	AccountEmail string `json:"account_email,omitempty"`
+	// ChatSelection binds iMessage paging checkpoints to the configured chat GUIDs.
+	ChatSelection string `json:"chat_selection,omitempty"`
+	// ChatCoverage is the chat count of the last clean iMessage sync. A failed
+	// attempt clears it: an old count is not a fact about now.
+	ChatCoverage *ChatCoverage `json:"chat_coverage,omitempty"`
 
 	// Last-attempt health (M-3). Health is the LAST attempt's outcome, not a
 	// sticky lifetime tally: a clean sync resets ErrorCount/LastError and stamps
@@ -74,6 +79,15 @@ type SyncStatus struct {
 	NextScheduledAt         string `json:"next_scheduled_at,omitempty"`
 	ConsecutiveFailureCount int    `json:"consecutive_failure_count"`
 	CorrelationID           string `json:"correlation_id,omitempty"`
+}
+
+// ChatCoverage counts the active chats and those that are copied. It holds numbers
+// only, never a chat.
+type ChatCoverage struct {
+	Copied int `json:"copied"`
+	Active int `json:"active"`
+	// Choice fingerprints the chat settings the count was made with.
+	Choice string `json:"choice"`
 }
 
 func LoadStatus(path string) (*SyncStatus, error) {

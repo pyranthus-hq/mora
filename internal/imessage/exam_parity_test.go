@@ -112,7 +112,7 @@ func TestExamIMessageBodiesMatchRenderer(t *testing.T) {
 		if a.Channel != "imessage" {
 			continue
 		}
-		mapped := mapConversation(examConversation(t, a, ids, l.Self.ID), resolver, 0)
+		mapped := mapConversation(examConversation(t, a, ids, l.Self.ID), resolver)
 		body, meta := readExamIMessageMemory(t, a.MemoryID)
 		if mapped.Body != body {
 			t.Errorf("%s body differs from renderTranscript\ngot: %q\nwant: %q", a.ID, body, mapped.Body)
@@ -124,7 +124,7 @@ func TestExamIMessageBodiesMatchRenderer(t *testing.T) {
 		// The committed exam corpus intentionally remains a legacy parent-grain
 		// fixture. Compare its metadata to the stable conversation identity subset;
 		// message-evidence schema/diagnostics are migration-only enrichment.
-		wantMeta, err := json.Marshal(conversationMeta(examConversation(t, a, ids, l.Self.ID), resolver))
+		wantMeta, err := json.Marshal(wholeMeta(examConversation(t, a, ids, l.Self.ID), resolver))
 		if err != nil {
 			t.Fatal(err)
 		}

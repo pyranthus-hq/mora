@@ -345,7 +345,7 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 		id := e.Kind + ":" + e.Name
 		rel := relForStructuralKind(e.Kind)
 		first, last := "", ""
-		liveCount := 0
+		var live []string
 		for _, mid := range e.MemoryIDs { // sorted by extractEntities
 			m := byID[mid]
 			edges = append(edges, graphEdge{
@@ -363,7 +363,7 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 			if m.DeletedAt != "" {
 				continue
 			}
-			liveCount++
+			live = append(live, mid)
 			if m.CreatedAt != "" {
 				if first == "" || m.CreatedAt < first {
 					first = m.CreatedAt
@@ -377,7 +377,7 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 			ID:           id,
 			Kind:         specKindForStructural(e.Kind, e.Name),
 			DisplayName:  e.Name,
-			MentionCount: liveCount,
+			MentionCount: memory.CountConversations(live),
 			FirstSeen:    first,
 			LastSeen:     last,
 		})
@@ -432,6 +432,13 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 			capped[p.id] = true
 		}
 		memParts[m.ID] = capped
+		// An archive record repeats the participants of its chat. The main record
+		// already links them, and a chat must count once however long it is.
+		if base, part := memory.SplitConversationID(m.ID); part > 0 {
+			if main, ok := byID[base]; ok && main.DeletedAt == "" {
+				continue
+			}
+		}
 		vf, obs, inv := validFromOf(m), observedAtOf(m), m.DeletedAt
 		for _, p := range parts {
 			edges = append(edges, graphEdge{
@@ -447,7 +454,7 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 				}
 			}
 			if inv == "" { // tombstoned edges don't count toward live stats
-				agg.evidence[m.ID] = true
+				agg.evidence[memory.ConversationID(m.ID)] = true
 				if vf != "" {
 					if agg.first == "" || vf < agg.first {
 						agg.first = vf
@@ -500,7 +507,7 @@ func buildGraphResult(mems []memory.Memory, confirmed []confirmedMerge) graphRes
 				ValidFrom: vf, ObservedAt: obs,
 			})
 			agg := getP(pid)
-			agg.evidence[m.ID] = true
+			agg.evidence[memory.ConversationID(m.ID)] = true
 			if vf != "" {
 				if agg.first == "" || vf < agg.first {
 					agg.first = vf

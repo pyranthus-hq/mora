@@ -146,6 +146,10 @@ func (f Filter) SQLPredicate() (clause string, args []any) {
 		encoded, _ := json.Marshal(f.ExcludedMemoryIDs)
 		parts = append(parts, "m.id NOT IN (SELECT value FROM json_each(?))")
 		args = append(args, string(encoded))
+		// An excluded conversation takes its archive records with it.
+		mark := "instr(m.id, '" + memory.ConversationPartMark + "')"
+		parts = append(parts, "("+mark+" = 0 OR substr(m.id, 1, "+mark+"-1) NOT IN (SELECT value FROM json_each(?)))")
+		args = append(args, string(encoded))
 	}
 	if len(f.Scopes) > 0 {
 		encoded, _ := json.Marshal(f.Scopes)

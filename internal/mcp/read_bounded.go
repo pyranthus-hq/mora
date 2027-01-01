@@ -139,7 +139,8 @@ func findPhraseOccurrences(flat []rune, phrase string) []occSpan {
 // center on a freshly-searched query term, generalized to an explicit match
 // position so #242 can center on any selected occurrence rather than only
 // the earliest.
-func centeredExcerptAt(flat []rune, spanStart, spanEnd, maxRunes int) string {
+func centeredExcerptAt(text memory.FlatText, spanStart, spanEnd, maxRunes int) string {
+	flat := text.Shown
 	if len(flat) <= maxRunes {
 		return strings.TrimSpace(string(flat))
 	}
@@ -151,6 +152,9 @@ func centeredExcerptAt(flat []rune, spanStart, spanEnd, maxRunes int) string {
 	if windowLen < 1 {
 		windowLen = 1
 	}
+	// The words that name the speaker count against the budget, but a small budget
+	// keeps room for the text itself.
+	windowLen = max(windowLen-text.LongestOpening(), (windowLen+1)/2)
 	leadIn := windowLen / 3
 	start := spanStart - leadIn
 	if start < 0 {
@@ -165,13 +169,14 @@ func centeredExcerptAt(flat []rune, spanStart, spanEnd, maxRunes int) string {
 	for start > 0 && start < spanStart && flat[start-1] != ' ' {
 		start++ // never open mid-word
 	}
+	start, opening := text.Cut(start)
 	end := start + windowLen
 	if end > len(flat) {
 		end = len(flat)
 	}
 	out := ""
 	if start > 0 {
-		out += "…"
+		out += "…" + opening
 	}
 	out += strings.TrimSpace(string(flat[start:end]))
 	if end < len(flat) {
@@ -185,6 +190,13 @@ func centeredExcerptAt(flat []rune, spanStart, spanEnd, maxRunes int) string {
 // carries the excerpt (empty when unmatched — never a silent fallback to the
 // full body), plus the receipt object #242 pins.
 func ApplyBoundedRead(m memory.Memory, args map[string]any) (memory.Memory, BoundedReadReceipt) {
+	return ApplyBoundedReadText(m, memory.Flat(m), args)
+}
+
+// ApplyBoundedReadText is ApplyBoundedRead over text, for a caller that narrowed the
+// record. A match is looked up in the stored text, so the words that name a speaker
+// are never a hit.
+func ApplyBoundedReadText(m memory.Memory, text memory.FlatText, args map[string]any) (memory.Memory, BoundedReadReceipt) {
 	matchPhrase := StringArg(args, "match", "")
 	occurrence := IntArg(args, "occurrence", 1)
 	if occurrence < 1 {
@@ -203,7 +215,7 @@ func ApplyBoundedRead(m memory.Memory, args map[string]any) (memory.Memory, Boun
 		excerptCap = 1
 	}
 
-	flat := flattenForMatch(m.Text)
+	flat := text.Stored
 
 	var spans []occSpan
 	if matchPhrase == "" {
@@ -238,9 +250,13 @@ func ApplyBoundedRead(m memory.Memory, args map[string]any) (memory.Memory, Boun
 	}
 
 	span := spans[occurrence-1]
-	excerptText := centeredExcerptAt(flat, span.start, span.end, excerptCap)
+	from, to := text.ToShown(span.start), len(text.Shown)
+	if span.end < len(flat) {
+		to = text.ToShown(span.end-1) + 1
+	}
+	excerptText := centeredExcerptAt(text, from, to, excerptCap)
 	out.Text = excerptText
 	receipt.Matched = true
-	receipt.Truncated = excerptText != string(flat)
+	receipt.Truncated = excerptText != strings.TrimSpace(string(text.Shown))
 	return out, receipt
 }

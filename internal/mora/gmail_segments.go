@@ -44,5 +44,5 @@ func gmailSegmentByRef(ctx context.Context, cfg Config, memoryID, evidenceRef st
 		return gmailSegmentRow{}, false, err
 	}
 	defer db.Close()
-	return segmentspkg.Lookup(ctx, db, memoryID, evidenceRef)
+	return segmentspkg.LookupConversation(ctx, db, memoryID, evidenceRef)
 }

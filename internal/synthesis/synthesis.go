@@ -104,7 +104,7 @@ func EvidenceFromMemories(mems []memory.Memory, query string) []Evidence {
 		if source == "" {
 			source = m.Type
 		}
-		out = append(out, Evidence{StableID: m.ID, Title: m.Title, Scope: m.Scope, CreatedAt: m.CreatedAt, Score: m.Score, Snippet: search.MatchSnippet(m.Text, query, SnippetLen), Owner: m.Owner, CanonicalSourceID: evidenceCanonicalSource(m), Timestamp: evidenceTime(m), DeepLink: evidenceLink(m), Corroborating: m.Corroborating, confidenceTitle: m.Title, confidenceText: m.Text, confidenceSource: source})
+		out = append(out, Evidence{StableID: m.ID, Title: m.Title, Scope: m.Scope, CreatedAt: m.CreatedAt, Score: m.Score, Snippet: search.RecordSnippet(m, query, SnippetLen), Owner: m.Owner, CanonicalSourceID: evidenceCanonicalSource(m), Timestamp: evidenceTime(m), DeepLink: evidenceLink(m), Corroborating: m.Corroborating, confidenceTitle: m.Title, confidenceText: m.Text, confidenceSource: source})
 	}
 	return out
 }

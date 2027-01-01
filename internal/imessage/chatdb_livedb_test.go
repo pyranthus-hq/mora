@@ -64,7 +64,7 @@ func TestLiveChatDBConversation(t *testing.T) {
 			if !ok {
 				continue
 			}
-			if strings.TrimSpace(mapConversation(c, res, 0).Body) != "" {
+			if strings.TrimSpace(mapConversation(c, res).Body) != "" {
 				nonEmpty++
 			}
 			for _, m := range c.messages {

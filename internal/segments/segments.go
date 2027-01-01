@@ -149,13 +149,20 @@ func deriveIMessage(m memory.Memory) ([]Row, *Diagnostic) {
 	if json.Unmarshal(b, &entries) != nil || len(entries) == 0 {
 		return nil, &Diagnostic{MemoryID: m.ID, Reason: "message_evidence_malformed"}
 	}
-	prefix := m.ID + "#"
+	// Every record of a split conversation keeps the conversation's own refs, so
+	// a ref does not change when its message moves to an archive record.
+	prefix := memory.ConversationID(m.ID) + "#"
 	seen := map[string]bool{}
 	lastEnd := 0
 	rows := make([]Row, 0, len(entries))
 	for _, e := range entries {
-		if !strings.HasPrefix(e.EvidenceRef, prefix) || e.EvidenceRef == prefix || seen[e.EvidenceRef] || e.FromMe == nil || strings.TrimSpace(e.Sender) == "" || !validTime(e.At) || e.BlockStart < lastEnd || e.BlockStart < 0 || e.BlockEnd <= e.BlockStart || e.BlockEnd > len(m.Text) {
+		if !strings.HasPrefix(e.EvidenceRef, prefix) || e.EvidenceRef == prefix || seen[e.EvidenceRef] || e.FromMe == nil || strings.TrimSpace(e.Sender) == "" && *e.FromMe || !validTime(e.At) || e.BlockStart < lastEnd || e.BlockStart < 0 || e.BlockEnd <= e.BlockStart || e.BlockEnd > len(m.Text) {
 			return nil, &Diagnostic{MemoryID: m.ID, Reason: "message_evidence_malformed", MetaCount: len(entries)}
+		}
+		// Messages does not always record who sent a group message. That is one unknown
+		// sender, not a reason to hide who wrote the rest of the chat.
+		if strings.TrimSpace(e.Sender) == "" {
+			e.Sender = memory.UnknownSender
 		}
 		seen[e.EvidenceRef] = true
 		lastEnd = e.BlockEnd
@@ -327,27 +334,10 @@ func (s *Statements) Write(ctx context.Context, m memory.Memory) error {
 	return nil
 }
 func Clear(ctx context.Context, tx *sql.Tx, memoryID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT evidence_ref FROM gmail_segments WHERE memory_id=?`, memoryID)
-	if err != nil {
+	// evidence_ref has no index in the FTS table, so a delete reads the whole table.
+	// One statement reads it once, not once for each message.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM gmail_segments_fts WHERE evidence_ref IN (SELECT evidence_ref FROM gmail_segments WHERE memory_id=?)`, memoryID); err != nil {
 		return err
-	}
-	var refs []string
-	for rows.Next() {
-		var ref string
-		if err := rows.Scan(&ref); err != nil {
-			rows.Close()
-			return err
-		}
-		refs = append(refs, ref)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	rows.Close()
-	for _, ref := range refs {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM gmail_segments_fts WHERE evidence_ref=?`, ref); err != nil {
-			return err
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM gmail_segments WHERE memory_id=?`, memoryID); err != nil {
 		return err
@@ -370,4 +360,24 @@ func Lookup(ctx context.Context, db *sql.DB, memoryID, evidenceRef string) (Row,
 	_ = json.Unmarshal([]byte(recipients), &r.Recipients)
 	_ = json.Unmarshal([]byte(refs), &r.BlockRefs)
 	return r, true, nil
+}
+
+// LookupConversation finds a message by its ref in whichever record of the
+// conversation holds it now. A ref stays valid when its message moves to an archive
+// record, so an old pair of record ID and ref still opens.
+func LookupConversation(ctx context.Context, db *sql.DB, memoryID, evidenceRef string) (Row, bool, error) {
+	r, ok, err := Lookup(ctx, db, memoryID, evidenceRef)
+	base := memory.ConversationID(memoryID)
+	if ok || err != nil || !strings.HasPrefix(evidenceRef, base+"#") {
+		return r, ok, err
+	}
+	var home string
+	err = db.QueryRowContext(ctx, `SELECT memory_id FROM gmail_segments WHERE evidence_ref = ?`, evidenceRef).Scan(&home)
+	if err == sql.ErrNoRows || err == nil && memory.ConversationID(home) != base {
+		return Row{}, false, nil
+	}
+	if err != nil {
+		return Row{}, false, err
+	}
+	return Lookup(ctx, db, home, evidenceRef)
 }

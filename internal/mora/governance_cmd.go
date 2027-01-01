@@ -280,6 +280,8 @@ func forgetTarget(chat, handle, email string) (govAtom, string, error) {
 	case chat != "":
 		// Provider "" (wildcard): a stable id is already provider-namespaced
 		// (gmail_thread/…, imessage_chat/…), so the user needn't name the provider.
+		// A long chat has several records; naming any of them forgets the whole chat.
+		chat = memory.ConversationID(chat)
 		return govAtom{Kind: atomStableID, Value: chat}, "chat " + chat, nil
 	case handle != "":
 		return govAtom{Provider: "imessage", Kind: atomHandle, Value: normalizeIdentity(atomHandle, handle)}, "handle " + handle, nil

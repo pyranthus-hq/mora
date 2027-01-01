@@ -102,7 +102,7 @@ func AcceptanceRestatesRequest(existing []Record, candidate Record) (int, bool) 
 		opener := existing[i]
 		orderedAfter := StrictlyAfter(opener.OpenedBy.OccurredAt, candidate.OpenedBy.OccurredAt) || (opener.OpenedBy.MessageRef == "" && candidate.OpenedBy.MessageRef == "" && opener.OpenedBy.OccurredAt == candidate.OpenedBy.OccurredAt)
 		sameDue := opener.Due == candidate.Due || (opener.Due.Kind == DueNone && candidate.Due.Kind != "")
-		if opener.OpenedBy.MemoryID != candidate.OpenedBy.MemoryID || (opener.OpenedBy.MessageRef != "" && opener.OpenedBy.MessageRef == candidate.OpenedBy.MessageRef) || !orderedAfter || !acceptanceRequest(strings.ToLower(oneLine(opener.Summary))) || !sameDue || !EqualAtom(opener.Owner, candidate.Owner) || !EqualAtom(opener.Counterparty, candidate.Counterparty) || opener.Direction != candidate.Direction || opener.State != candidate.State || opener.ClosureRef != candidate.ClosureRef {
+		if memory.ConversationID(opener.OpenedBy.MemoryID) != memory.ConversationID(candidate.OpenedBy.MemoryID) || (opener.OpenedBy.MessageRef != "" && opener.OpenedBy.MessageRef == candidate.OpenedBy.MessageRef) || !orderedAfter || !acceptanceRequest(strings.ToLower(oneLine(opener.Summary))) || !sameDue || !EqualAtom(opener.Owner, candidate.Owner) || !EqualAtom(opener.Counterparty, candidate.Counterparty) || opener.Direction != candidate.Direction || opener.State != candidate.State || opener.ClosureRef != candidate.ClosureRef {
 			continue
 		}
 		overlap := ObjectOverlap(opener.Summary, candidate.Summary)

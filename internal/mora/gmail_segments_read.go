@@ -3,6 +3,7 @@ package mora
 import (
 	"context"
 	"fmt"
+	mcppkg "github.com/pyranthus-hq/mora/internal/mcp"
 	"github.com/pyranthus-hq/mora/internal/memory"
 	segmentspkg "github.com/pyranthus-hq/mora/internal/segments"
 	"strings"
@@ -43,7 +44,11 @@ func shapeReadMemoryEvidenceRef(cfg Config, m Memory, seg gmailSegmentRow, args 
 	// The evidence_ref path bypasses mcpReadMemoryResult, so derive origin here too.
 	scoped := memory.WithProvenance(m)
 	scoped.Text = seg.Text
-	shaped, receipt := applyBoundedRead(scoped, args)
+	text := memory.Flat(Memory{Text: seg.Text})
+	if at, err := time.Parse(time.RFC3339, seg.At); err == nil && imessageDirection(seg.BlockRefs) != "" {
+		text = memory.MessageTranscript(seg.Text, at, seg.Sender, imessageDirection(seg.BlockRefs) == "outgoing").Flat()
+	}
+	shaped, receipt := mcppkg.ApplyBoundedReadText(scoped, text, args)
 	// Identity fields survive composition with #242's params (DQ6): the
 	// receipt ALWAYS carries the parent id (already receipt.ID via
 	// applyBoundedRead), the requested evidence_ref, and the segment's own

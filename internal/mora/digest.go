@@ -571,8 +571,24 @@ func digestInputs(cfg Config, now time.Time, opts briefOpts) (perSourceCap int, 
 	// Whole-vault salience so a person's volume spans the whole vault (matching
 	// buildGraph), computed BEFORE the preview-only narrowing (P1-C).
 	memSal = digestMemorySalience(flattenInstances(byInstance))
+	for key, rows := range byInstance {
+		byInstance[key] = withoutArchives(rows)
+	}
 	byInstance = filterByInstance(byInstance, opts, now)
 	return perSourceCap, byInstance, memSal, emptyEvidence, nil
+}
+
+// withoutArchives drops the archive records of split conversations. They hold older
+// messages and are never news: the main record of the chat speaks for the chat. So a
+// split cannot fill the brief, and no watermark tracks an archive record.
+func withoutArchives(rows []Memory) []Memory {
+	kept := rows[:0]
+	for _, m := range rows {
+		if _, part := memory.SplitConversationID(m.ID); part == 0 {
+			kept = append(kept, m)
+		}
+	}
+	return kept
 }
 
 // digestSourceMatches reports whether an instance key passes the digest's

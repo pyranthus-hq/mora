@@ -469,7 +469,11 @@ func TestIm_MapConversationFn(t *testing.T) {
 
 	t.Run("structured payload renders fully", func(t *testing.T) {
 		it := Item{Kind: KindIMessageChat, ProviderID: sampleConv().guid, Payload: sampleConv()}
-		mm := fn(it, "work", 0)
+		records, ok := PlanRecords(fn(it, "work", 0), nil, 0)
+		if !ok || len(records) != 1 {
+			t.Fatalf("records = %d, ok = %v", len(records), ok)
+		}
+		mm := records[0]
 		if mm.Scope != "work" {
 			t.Fatalf("Scope = %q, want %q", mm.Scope, "work")
 		}

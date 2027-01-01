@@ -183,7 +183,7 @@ func resolveTeachCommitment(ctx context.Context, cfg Config, memoryID, commitmen
 	}
 	var matches []Commitment
 	for _, c := range snapshot.Commitments {
-		if c.OpenedBy.MemoryID != memoryID {
+		if c.OpenedBy.MemoryID != memoryID && memory.ConversationID(c.OpenedBy.MemoryID) != memoryID {
 			continue
 		}
 		if commitmentID != "" && c.ID != commitmentID {

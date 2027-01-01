@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pyranthus-hq/mora/internal/atomicio"
+	"github.com/pyranthus-hq/mora/internal/memory"
 )
 
 const (
@@ -143,10 +144,23 @@ func buildRetentionReport(cfg Config, now time.Time, olderThanDays, recoveryDays
 		return retentionReport{}, err
 	}
 	cutoff := now.Add(-time.Duration(olderThanDays) * 24 * time.Hour)
+	// A split chat is not a candidate. Its records share one identity, so pruning one
+	// would stop the sync of the whole chat, or bring its messages back in another
+	// record. `mora forget --chat` removes such a chat as a whole.
+	split := map[string]bool{}
+	for _, path := range files {
+		if strings.Contains(filepath.Base(path), memory.ConversationPartMark) {
+			if m, err := parseVaultMemory(cfg, path); err == nil {
+				if base, part := memory.SplitConversationID(m.ID); part > 0 {
+					split[base] = true
+				}
+			}
+		}
+	}
 	var candidates []retentionCandidate
 	for _, path := range files {
 		m, err := parseVaultMemory(cfg, path)
-		if err != nil || m.DeletedAt != "" {
+		if err != nil || m.DeletedAt != "" || split[memory.ConversationID(m.ID)] {
 			continue
 		}
 		created, err := time.Parse(time.RFC3339, m.CreatedAt)

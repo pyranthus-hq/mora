@@ -100,6 +100,7 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 		for _, row := range rows {
 			if row.Owner == "" {
 				selectedTargets[disposition.Key{Scope: row.Scope, ID: row.ID}] = true
+				selectedTargets[disposition.Key{Scope: row.Scope, ID: memory.ConversationID(row.ID)}] = true
 			}
 		}
 		for _, c := range all {
@@ -147,7 +148,13 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 		}
 		out[i].Disposition = nil // clear a prior projection when its correction disappears
 		key := disposition.Key{Scope: out[i].Scope, ID: out[i].ID}
-		if d, ok := projected[key]; ok {
+		// A correction names the chat; each archive record of the chat carries it.
+		chat := disposition.Key{Scope: out[i].Scope, ID: memory.ConversationID(out[i].ID)}
+		d, ok := projected[key]
+		if !ok {
+			d, ok = projected[chat]
+		}
+		if ok {
 			dCopy := d
 			out[i].Disposition = &dCopy
 		}
@@ -155,6 +162,9 @@ func decorateCorrectionRows(cfg Config, rows []Memory, now time.Time, filter sea
 			continue
 		}
 		out[i].ExplicitCorrections = nil
+		if len(links[key]) == 0 && !omitted[key] {
+			key = chat
+		}
 		out[i].CorrectionOmitted = omitted[key]
 		selected := links[key]
 		if len(selected) > maxExplicitCorrections {

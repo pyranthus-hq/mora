@@ -104,6 +104,11 @@ func sourceHealthFor(cfg Config, s Source, key string, now time.Time) sourceHeal
 		// nothing — never-synced with no status file is not an error.
 		h.ErrorCode = syncErrorCodeForState(h.State, st.ErrorCode, st.LastError)
 		h.DiagnosticEvidenceID = st.CorrelationID
+		// A count is shown only while it is true: the last sync was clean and recent,
+		// and the chat settings have not changed since.
+		if c := st.ChatCoverage; c != nil && s.Type == "imessage" && h.State == healthFresh && c.Choice == iMessageChoice(s) {
+			h.Chats = &healthpkg.ChatCoverage{Copied: c.Copied, Active: c.Active, Days: activeChatDays(s), Chosen: len(s.ChatGUIDs) != 0}
+		}
 	}
 	return h
 }
@@ -131,6 +136,7 @@ func stampSyncAttemptFailure(cfg Config, s Source, ingestErr error, attemptStart
 	st.Source = s.Name
 	st.LastAttemptAt = attemptStart.UTC().Format(time.RFC3339)
 	st.LastError = ingestErr.Error()
+	st.ChatCoverage = nil
 	// The typed companion lands in the SAME stamp as the prose (CON-07).
 	//
 	// This branch covers failures raised BEFORE or AROUND memory.Ingest — an

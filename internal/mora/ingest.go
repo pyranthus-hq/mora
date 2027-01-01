@@ -3,6 +3,7 @@ package mora
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -530,7 +531,7 @@ func cmdConnect(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return connectFilesystem(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) < 1 || args[0] != "google" {
-		return errors.New("usage: mora connect google [--since-days N] [--account <label>] | mora connect github [--repo owner/repo] | mora connect eywa --endpoint <url> --token-url <url> --client-id <id> | mora connect imessage [--since-days N] | mora connect filesystem <path> [--name <name>]")
+		return errors.New("usage: mora connect google [--since-days N] [--account <label>] | mora connect github [--repo owner/repo] | mora connect eywa --endpoint <url> --token-url <url> --client-id <id> | mora connect imessage [--since-days N] [--chat-guid <id>]... [--all-chats] | mora connect filesystem <path> [--name <name>]")
 	}
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -1939,8 +1940,11 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 	}
 
 	path := chatDBPath(cfg)
-	deny := imessage.DenyList{Contacts: s.DenyContacts, Conversations: s.DenyConversations}
+	deny := imessage.DenyList{Contacts: s.DenyContacts, Conversations: s.DenyConversations, OnlyChatGUIDs: s.ChatGUIDs}
 	fetcher, err := newIMessageFetcher(path, deny)
+	if errors.Is(err, imessage.ErrSelectedChatMissing) {
+		return sourceIngestResult{}, err
+	}
 	if err != nil {
 		// A present-but-unreadable chat.db is the FDA-denied case — point the user at
 		// the doctor guidance rather than dumping a raw sqlite error.
@@ -1958,6 +1962,7 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 			"cannot read your Messages database (Full Disk Access not granted?) — run `mora doctor`: %v", err)
 	}
 	defer fetcher.Close()
+	database := fetcher // the progress wrapper below hides the count
 
 	// Handle→name resolution; an unreadable AddressBook degrades to raw handles (D-09).
 	resolver, _ := imessage.NewResolver(addressBookRoot(cfg))
@@ -1968,6 +1973,19 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 		return sourceIngestResult{}, err
 	}
 	st.Source = s.Name
+	archives, err := loadIMessageArchives(cfg)
+	if err != nil {
+		return sourceIngestResult{}, err
+	}
+	selection := ""
+	if len(s.ChatGUIDs) > 0 {
+		encoded, _ := json.Marshal(s.ChatGUIDs)
+		selection = fmt.Sprintf("%x", sha256.Sum256(encoded))
+	}
+	if st.ChatSelection != selection {
+		st.Checkpoint = ""
+		st.ChatSelection = selection
+	}
 	win := windowForIMessage(s)
 
 	if out != nil {
@@ -1990,7 +2008,7 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 
 	prog := newProgress(out, s.Name, "conversations")
 	write := func(mm memory.MappedMemory) (bool, error) {
-		wrote, err := writeIMessageConversation(cfg, mm)
+		wrote, err := writeIMessageConversationRecords(cfg, archives, mm)
 		if err != nil {
 			return false, err
 		}
@@ -2020,6 +2038,16 @@ func ingestIMessageDetailed(ctx context.Context, cfg Config, s Source, out io.Wr
 		Map:        mapFn,
 	})
 	prog.done()
+	res.Status.ChatCoverage = nil
+	if ingErr == nil {
+		// The count is a side fact. A failure to count leaves it unknown and says so; it
+		// does not make a complete copy look like a failed one.
+		coverage, countErr := countActiveChats(ingestCtx, cfg, database, s)
+		if countErr != nil && out != nil {
+			warnf(out, "imessage: could not count active chats: %v", countErr)
+		}
+		res.Status.ChatCoverage = coverage
+	}
 	ingErr = persistSyncStatus(out, statusPath, res.Status, ingErr)
 	if ingErr != nil {
 		if out != nil {
@@ -2415,8 +2443,21 @@ func connectIMessage(ctx context.Context, args []string, stdout io.Writer, sink 
 	fs := flag.NewFlagSet("connect imessage", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sinceDays := fs.Int("since-days", 0, "iMessage backlog window in days (default 365; negative = all-time)")
+	allChats := fs.Bool("all-chats", false, "clear the chat selection")
+	var chatGUIDs []string
+	fs.Func("chat-guid", "restrict iMessage sync to this exact chat GUID (repeatable)", func(value string) error {
+		guid := strings.TrimPrefix(memory.ConversationID(strings.TrimSpace(value)), "imessage_chat/")
+		if strings.TrimSpace(guid) == "" {
+			return errors.New("chat GUID must be non-empty")
+		}
+		chatGUIDs = append(chatGUIDs, guid)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return receipt, err
+	}
+	if *allChats && len(chatGUIDs) > 0 {
+		return receipt, errors.New("--all-chats cannot be combined with --chat-guid")
 	}
 	if runtimeGOOS() == "windows" {
 		fmt.Fprintln(stdout, "iMessage is macOS-only and cannot be enabled on Windows.")
@@ -2426,15 +2467,43 @@ func connectIMessage(ctx context.Context, args []string, stdout io.Writer, sink 
 	if err != nil {
 		return receipt, err
 	}
-	if err := setSourceEnabled(cfg, "imessage", true); err != nil {
-		return receipt, err
-	}
-	receipt.Connected = true
-	if *sinceDays != 0 {
-		if err := setSourceSinceDays(cfg, "imessage", *sinceDays); err != nil {
+	if len(chatGUIDs) > 0 {
+		fetcher, err := newIMessageFetcher(chatDBPath(cfg), imessage.DenyList{OnlyChatGUIDs: chatGUIDs})
+		if err != nil {
+			return receipt, fmt.Errorf("check iMessage chat selection: %w", err)
+		}
+		if err := fetcher.Close(); err != nil {
 			return receipt, err
 		}
 	}
+	if err := mutateSources(cfg, func(sources []Source) ([]Source, error) {
+		found := false
+		for i := range sources {
+			source := &sources[i]
+			if source.Type != "imessage" {
+				continue
+			}
+			found = true
+			source.Enabled = genericutil.Ptr(true)
+			if *allChats || len(chatGUIDs) > 0 {
+				source.ChatGUIDs = chatGUIDs
+			}
+			if *sinceDays != 0 {
+				source.SinceDays = *sinceDays
+			}
+		}
+		if !found {
+			sources = append(sources, Source{
+				Name: "imessage", Type: "imessage", Scope: "personal",
+				Enabled: genericutil.Ptr(true), CreatedAt: time.Now().Format(time.RFC3339),
+				SinceDays: *sinceDays, ChatGUIDs: chatGUIDs,
+			})
+		}
+		return sources, nil
+	}); err != nil {
+		return receipt, err
+	}
+	receipt.Connected = true
 	okf(stdout, "enabled imessage. iMessage reads your local Messages database — no login needed.")
 	if *sinceDays < 0 {
 		fmt.Fprintln(stdout, "iMessage will ingest all available history.")

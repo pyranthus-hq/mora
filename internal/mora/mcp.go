@@ -536,11 +536,6 @@ func mcpReadMemory(ctx context.Context, cfg Config, args map[string]any) (any, e
 		recordMCPUsage(ctx, cfg, readUsageEvent(args, nil, false))
 		return nil, fmt.Errorf("memory %q not found", strArg(args, "id", ""))
 	}
-	if decorated, derr := decorateDispositions(cfg, []Memory{m}, time.Now()); derr != nil {
-		return nil, derr
-	} else {
-		m = decorated[0]
-	}
 	// Issue #243 — evidence_ref narrows the read target to ONE derived Gmail
 	// segment (DQ6, section 2). The segment DB lookup belongs to #245's
 	// retrieval phase alongside findMemory; only bounded-read/receipt shaping
@@ -555,7 +550,28 @@ func mcpReadMemory(ctx context.Context, cfg Config, args map[string]any) (any, e
 			recordMCPUsage(ctx, cfg, readUsageEvent(args, nil, false))
 			return nil, refErr
 		}
+		if evidenceSegment.MemoryID != m.ID {
+			// The message moved to an archive record of the same conversation.
+			m, err = findMemory(cfg, evidenceSegment.MemoryID)
+			if err == nil && !mcpProjectAllowsMemory(ctx, m) {
+				err = fmt.Errorf("memory %q not found", strArg(args, "id", ""))
+			}
+			if err != nil {
+				recordMCPPhases(ctx, time.Since(retrievalStarted), 0)
+				recordMCPUsage(ctx, cfg, readUsageEvent(args, nil, false))
+				return nil, err
+			}
+		}
 	}
+	// Corrections go on the record that leaves for the agent, so this comes after the
+	// move to an archive record.
+	decorated, err := decorateDispositions(cfg, []Memory{m}, time.Now())
+	if err != nil {
+		recordMCPPhases(ctx, time.Since(retrievalStarted), 0)
+		recordMCPUsage(ctx, cfg, readUsageEvent(args, nil, false))
+		return nil, err
+	}
+	m = decorated[0]
 	retrieval := time.Since(retrievalStarted)
 	assemblyStarted := time.Now()
 	var result map[string]any
@@ -571,16 +587,17 @@ func mcpReadMemory(ctx context.Context, cfg Config, args map[string]any) (any, e
 }
 
 // mcpReadMemoryResult shapes the read_memory response. The parameter-free
-// path (no match/max_tokens/occurrence) stays byte-identical to pre-#242
-// behavior: exactly {"memory","health"}, memory.text the full untouched
-// body. Any of the three #242 knobs being present opts into bounded mode
+// path (no match/max_tokens/occurrence) returns exactly {"memory","health"}.
+// memory.text is the whole stored body; only a chat differs from the file:
+// memory.Spoken adds the time and the speaker to each message, and moves the
+// message_evidence offsets to match. They fit memory.text, not the file. Any of the three #242 knobs being present opts into bounded mode
 // (internal/mcp/read_bounded.go), which replaces memory.text with a centred excerpt and
 // adds the sibling "receipt" key — never a second "excerpt" field, so every
 // caller keeps reading the body from memory.text.
 func mcpReadMemoryResult(cfg Config, m Memory, args map[string]any) map[string]any {
 	m = memory.WithProvenance(m)
 	if !boundedReadRequested(args) {
-		return addDispositionTargetReceipt(map[string]any{"memory": m, "health": compactHealthOf(cfg, time.Now())}, m)
+		return addDispositionTargetReceipt(map[string]any{"memory": memory.Spoken(m), "health": compactHealthOf(cfg, time.Now())}, m)
 	}
 	shaped, receipt := applyBoundedRead(m, args)
 	return addDispositionTargetReceipt(map[string]any{"memory": shaped, "health": compactHealthOf(cfg, time.Now()), "receipt": receipt}, m)

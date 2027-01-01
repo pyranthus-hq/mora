@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/pyranthus-hq/mora/internal/graphstore"
+	"github.com/pyranthus-hq/mora/internal/memory"
 	"os"
 	"sort"
 	"strings"
@@ -132,7 +133,7 @@ func graphListEntities(ctx context.Context, cfg Config) ([]Entity, error) {
 		if len(ids) == 0 {
 			continue
 		}
-		out = append(out, Entity{Name: row.DisplayName, Kind: publicEntityKind(row.ID, row.Kind, row.DisplayName), Count: len(ids), MemoryIDs: ids, Salience: row.SalienceMicros})
+		out = append(out, Entity{Name: row.DisplayName, Kind: publicEntityKind(row.ID, row.Kind, row.DisplayName), Count: memory.CountConversations(ids), MemoryIDs: ids, Salience: row.SalienceMicros})
 	}
 	sortEntitiesLegacy(out)
 	return out, nil
@@ -195,7 +196,9 @@ func graphGetEntity(ctx context.Context, cfg Config, name string) (map[string]an
 		return map[string]any{"name": name, "found": false, "memories": []Memory{}}, nil
 	}
 	edges := make([]map[string]any, 0, len(incoming))
+	degree := map[string]bool{}
 	for _, e := range incoming {
+		degree[e.Rel+"\x00"+memory.ConversationID(e.Neighbor)+"\x00"+memory.ConversationID(e.EvidenceID)] = true
 		edges = append(edges, map[string]any{"neighbor": e.Neighbor, "rel": e.Rel, "direction": "in", "evidence_id": e.EvidenceID, "observed_at": e.ObservedAt})
 	}
 	mems, err := loadMemoriesByID(ctx, cfg, db, evidence)
@@ -225,5 +228,5 @@ func graphGetEntity(ctx context.Context, cfg Config, name string) (map[string]an
 			neighbors = append(neighbors, map[string]any{"id": id, "display_name": display, "type": publicEntityKind(id, kind, display)})
 		}
 	}
-	return map[string]any{"name": match.DisplayName, "kind": publicEntityKind(match.ID, match.Kind, match.DisplayName), "count": len(evidence), "found": true, "memories": mems, "graph_kind": match.Kind, "display_name": match.DisplayName, "aliases": aliases, "salience": match.SalienceMicros, "degree": len(edges), "edges": edges, "neighbors": neighbors}, nil
+	return map[string]any{"name": match.DisplayName, "kind": publicEntityKind(match.ID, match.Kind, match.DisplayName), "count": memory.CountConversations(evidence), "found": true, "memories": mems, "graph_kind": match.Kind, "display_name": match.DisplayName, "aliases": aliases, "salience": match.SalienceMicros, "degree": len(degree), "edges": edges, "neighbors": neighbors}, nil
 }

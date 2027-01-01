@@ -90,6 +90,9 @@ lease-held critical section, then removes the matching files and rebuilds the
 index. A crash after removal can never leave files gone but re-ingestable. The
 removal set is computed with the *same* `decideSuppress` the write path uses, so
 what is removed now is exactly what stays suppressed on re-sync (never more).
+A long iMessage conversation has several records (`imessage_chat/<guid>`,
+`imessage_chat/<guid>~p1`, …). The ledger matches the conversation, so naming any
+one of them removes and suppresses them all.
 Authored notes carry no connector identity and are never matched (a plain
 `mora delete` already forgets them permanently — nothing re-ingests them).
 `unforget` revokes the entry so future syncs may re-ingest the content again,
@@ -98,7 +101,7 @@ already-removed older content).
 
 ## Reconciliation with the iMessage deny-list
 
-The pre-existing iMessage deny-list (`Source.DenyContacts`/`DenyConversations`, applied inside the fetcher) filters at **fetch** time — a denied conversation never reaches the write path. The governance ledger is the **write**-time generalization #52 asked for: cross-connector, mutable after setup, and keyed on the same source-native identities. The two are complementary layers (fetch-time is an optimization that avoids decoding. Write-time is the durable enforcement) and do not conflict.
+The pre-existing iMessage deny-list (`Source.DenyContacts`/`DenyConversations`, applied inside the fetcher) filters at **fetch** time — a denied conversation never reaches the write path, and the records it already has stay as they are: only `forget` removes records. The governance ledger is the **write**-time generalization #52 asked for: cross-connector, mutable after setup, and keyed on the same source-native identities. The two are complementary layers (fetch-time is an optimization that avoids decoding. Write-time is the durable enforcement) and do not conflict.
 
 ## Related
 

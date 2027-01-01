@@ -4,7 +4,6 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
@@ -66,12 +65,27 @@ func earliestQueryMatch(r []rune, query string) int {
 	return -1
 }
 func MatchSnippet(text, query string, n int) string {
-	flat := strings.Join(strings.Fields(text), " ")
-	r := []rune(flat)
+	flat := []rune(strings.Join(strings.Fields(text), " "))
+	return FlatSnippet(memory.FlatText{Stored: flat, Shown: flat}, query, n)
+}
+
+// RecordSnippet is MatchSnippet for the text of a record. In a chat every piece says
+// who wrote it and when, also when it starts in the middle of a message.
+func RecordSnippet(m memory.Memory, query string, n int) string {
+	return FlatSnippet(memory.Flat(m), query, n)
+}
+
+// FlatSnippet looks for the query in the stored text and cuts n runes of the shown text.
+// The words that name the speaker of a cut come on top of n.
+func FlatSnippet(f memory.FlatText, query string, n int) string {
+	r := f.Shown
 	if len(r) <= n {
-		return flat
+		return string(r)
 	}
-	pos := earliestQueryMatch(r, query)
+	pos := earliestQueryMatch(f.Stored, query)
+	if pos >= 0 {
+		pos = f.ToShown(pos)
+	}
 	leadIn := n / 3 // context ahead of the match so the term doesn't open the window cold
 	if pos < 0 || pos <= leadIn {
 		// No body match, or the match already sits inside the head window.
@@ -84,11 +98,12 @@ func MatchSnippet(text, query string, n int) string {
 	for start > 0 && start < pos && r[start-1] != ' ' {
 		start++ // never open mid-word
 	}
+	start, opening := f.Cut(start)
 	end := start + n
 	if end > len(r) {
 		end = len(r)
 	}
-	out := "…" + strings.TrimSpace(string(r[start:end]))
+	out := "…" + opening + strings.TrimSpace(string(r[start:end]))
 	if end < len(r) {
 		out += "…"
 	}
@@ -102,13 +117,9 @@ func SnippetMemories(mems []memory.Memory, query string, maxRunes int) []memory.
 	}
 	out := make([]memory.Memory, len(mems))
 	for i, m := range mems {
-		full := strings.Join(strings.Fields(m.Text), " ")
-		if utf8.RuneCountInString(full) > maxRunes {
-			m.Text = MatchSnippet(m.Text, query, maxRunes)
-			m.Truncated = true
-		} else {
-			m.Text = full
-		}
+		full := memory.Flat(m)
+		m.Truncated = m.Truncated || len(full.Shown) > maxRunes
+		m.Text = FlatSnippet(full, query, maxRunes)
 		m.Meta = nil
 		out[i] = m
 	}
