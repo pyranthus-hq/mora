@@ -104,7 +104,7 @@ func scheduleAuthoredReconciliation(cfg Config) {
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	ctx = withWaitLimit(ctx, catchUpWaitLimit)
 	for range authoredReconcileElections {
-		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg, false)
 		if err != nil || !elected {
 			return err
 		}
@@ -131,7 +131,9 @@ var authoredReconcileRetry = func() <-chan time.Time { return time.After(500 * t
 
 // authoredReconcileCovered holds, for each state dir, the marker states from
 // before this process's last committed rebuild, so runs that waited together do
-// not each rebuild for a marker that no rebuild can retire.
+// not each rebuild for a marker that no rebuild can retire. It is written while
+// the lease is still held, so the next winner always finds it, and only
+// after the rebuild committed: a failed one leaves no record.
 var authoredReconcileCovered sync.Map
 
 // reconcileAuthoredWritesInBackground is reconcileAuthoredWrites for a process
@@ -140,14 +142,14 @@ var authoredReconcileCovered sync.Map
 // It looks again until this process's own writes are covered. When the process
 // wants to end it stops, and the markers stay as they are.
 func reconcileAuthoredWritesInBackground(ctx context.Context, cfg Config) error {
+	lost := false
 	for {
-		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg, lost)
 		if err != nil {
 			return err
 		}
-		if elected {
-			authoredReconcileCovered.Store(cfg.StateDir, before)
-		} else {
+		if !elected {
+			lost = true
 			if authoredReconcilesDraining.Load() > 0 {
 				return nil
 			}
@@ -230,8 +232,10 @@ func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
 
 // reconcileAuthoredWritesOnce runs one election. It reports whether it won and,
 // if so, the authored marker states from just before its last rebuild started:
-// the ones that rebuild had the chance to cover.
-func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool, before map[string]string, err error) {
+// the ones that rebuild had the chance to cover. lost says that this run lost an
+// election before: the winner may have finished between this run's last look and
+// this election, so it looks once more before it rebuilds.
+func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config, lost bool) (elected bool, before map[string]string, err error) {
 	if err := os.MkdirAll(filepath.Dir(authoredReconcileLockPath(cfg)), 0o700); err != nil {
 		return false, nil, err
 	}
@@ -278,6 +282,16 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		}
 	}()
 
+	if v, ok := authoredReconcileCovered.Load(cfg.StateDir); lost && ok {
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return true, nil, err
+		}
+		if covered := v.(map[string]string); !authoredMarkersMoved(ops, covered) {
+			return true, covered, nil
+		}
+	}
+
 	// Let simultaneously-started writers finish their tiny FTS transactions so a
 	// single rebuild usually covers the whole burst. This is intentionally far
 	// shorter than the writer busy timeout and never runs while holding index.db.
@@ -299,6 +313,7 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		if _, err := refreshIndex(ctx, cfg); err != nil {
 			return true, nil, fmt.Errorf("reconciling authored write projections: %w", err)
 		}
+		authoredReconcileCovered.Store(cfg.StateDir, before)
 		if ops, err = listPendingOps(cfg); err != nil {
 			return true, nil, err
 		}
