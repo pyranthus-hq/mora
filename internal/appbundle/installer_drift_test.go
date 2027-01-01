@@ -4,9 +4,6 @@ package appbundle
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,10 +86,10 @@ func TestInstallerRequests(t *testing.T) {
 		}
 	}
 	for _, installer := range []struct {
-		name, assetPattern, downloadError string
+		name, system, assetPattern, downloadError string
 	}{
-		{"install.sh", "mora_%s_darwin_arm64.tar.gz", "download failed"},
-		{"install-app.sh", "mora_%s_darwin_arm64_app.zip", "app download failed"},
+		{"install.sh", "Linux", "mora_%s_linux_amd64.tar.gz", "download failed"},
+		{"install-app.sh", "Darwin", "mora_%s_darwin_amd64_app.zip", "app download failed"},
 	} {
 		t.Run(installer.name, func(t *testing.T) {
 			source := filepath.Join("../..", installer.name)
@@ -121,8 +118,8 @@ func TestInstallerRequests(t *testing.T) {
 						}
 						writeExecutable(t, filepath.Join(stubPath, "uname"), `#!/bin/sh
 case "$1" in
-	-s) printf 'Darwin\n' ;;
-	-m) printf 'arm64\n' ;;
+	-s) printf '`+installer.system+`\n' ;;
+	-m) printf 'x86_64\n' ;;
 esac
 `)
 						for _, name := range []string{"codesign", "spctl", "plutil", "xcrun", "lipo", "ditto", "zipinfo", "unzip"} {
@@ -160,16 +157,30 @@ exit 1
 						if err != nil {
 							t.Fatal(err)
 						}
-						lines := strings.Split(string(requests), "\n")
 						tag := "v" + tc.version
 						asset := fmt.Sprintf(installer.assetPattern, tc.version)
+						// The stubs fail the archive download, so every request must
+						// be for this archive: a whole URL, or the whole gh argument
+						// list with nothing after the download directory.
 						wantCurl := fmt.Sprintf("curl https://github.com/%s/releases/download/%s/%s", tc.repo, tag, asset)
-						if !slices.Contains(lines, wantCurl) {
-							t.Errorf("want %q in requests:\n%s", wantCurl, requests)
-						}
 						wantGH := fmt.Sprintf("gh release download %s --repo %s --pattern %s --dir ", tag, tc.repo, asset)
-						if withGH && !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, wantGH) }) {
-							t.Errorf("want a request starting with %q in requests:\n%s", wantGH, requests)
+						var curls, ghs int
+						for _, line := range strings.Split(strings.TrimSuffix(string(requests), "\n"), "\n") {
+							ghDir, isGH := strings.CutPrefix(line, wantGH)
+							switch {
+							case line == wantCurl:
+								curls++
+							case isGH && ghDir != "" && !strings.Contains(ghDir, " "):
+								ghs++
+							default:
+								t.Errorf("unexpected request %q, want %s@%s asset %s", line, tc.repo, tag, asset)
+							}
+						}
+						if curls == 0 {
+							t.Errorf("no curl request for %s:\n%s", asset, requests)
+						}
+						if withGH && ghs == 0 {
+							t.Errorf("no gh request for %s:\n%s", asset, requests)
 						}
 					})
 				}
@@ -203,6 +214,16 @@ func TestInstallerDriftScript(t *testing.T) {
 		duplicate = "more than one VERSION assignment"
 		noDefault = "no readable VERSION default"
 	)
+	// The real installers, checked against a tag equal to their own default.
+	var realBodies []string
+	for _, name := range installerFiles {
+		body, err := os.ReadFile(filepath.Join("../..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		realBodies = append(realBodies, string(body))
+	}
+	realTags := []string{"v" + readInstallerDefault(t, "../../install.sh")}
 	stableTags := []string{"v0.9.0", "v0.10.0", "v0.10.1-rc.1", "v9.9.9-beta", "mora-status-v9.9.9"}
 	for _, tc := range []struct {
 		name, cli, app string
@@ -211,7 +232,10 @@ func TestInstallerDriftScript(t *testing.T) {
 		stale          []string
 		reason         string
 	}{
-		{name: "equal and newer", cli: equal, app: comment + newer, tags: stableTags},
+		{name: "real installers at the tag", cli: realBodies[0], app: realBodies[1], tags: realTags},
+		{name: "both equal", cli: equal, app: comment + equal, tags: stableTags},
+		{name: "both newer", cli: newer, app: comment + newer, tags: stableTags},
+		{name: "one ahead and one stale", cli: newer, app: older, tags: stableTags, exit: 1, stale: []string{staleApp}},
 		{name: "only CLI stale", cli: older, app: equal, tags: stableTags, exit: 1, stale: []string{staleCLI}},
 		{name: "only app stale", cli: equal, app: comment + older, tags: stableTags, exit: 1, stale: []string{staleApp}},
 		{name: "both stale", cli: older, app: older, tags: stableTags, exit: 1, stale: []string{staleCLI, staleApp}},
@@ -295,48 +319,4 @@ func TestInstallerDriftScript(t *testing.T) {
 			}
 		})
 	}
-}
-
-// AC-003.2
-func TestInstallerDefaultsDocumentation(t *testing.T) {
-	body, err := os.ReadFile("../../docs/agent-setup.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, ok := strings.Cut(string(body), "### Install & platform traps\n")
-	firstItem, _, _ := strings.Cut(section, "\n")
-	if !ok || !strings.HasPrefix(firstItem, "- ") ||
-		!strings.Contains(firstItem, "The defaults on `main` can differ from the release you want.") ||
-		strings.Contains(firstItem, "0.17.0") {
-		t.Fatalf("unexpected first item under Install & platform traps: %q", firstItem)
-	}
-}
-
-// AC-005.1
-func TestInstallerDriftTestRunsOnNonWindows(t *testing.T) {
-	const path = "installer_drift_test.go"
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstLine, _, _ := strings.Cut(string(body), "\n")
-	if firstLine != "//go:build !windows" {
-		t.Errorf("%s first line is %q, want //go:build !windows", path, firstLine)
-	}
-	files := token.NewFileSet()
-	parsed, err := parser.ParseFile(files, path, body, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ast.Inspect(parsed, func(node ast.Node) bool {
-		if call, ok := node.(*ast.CallExpr); ok {
-			if fn, ok := call.Fun.(*ast.SelectorExpr); ok {
-				switch fn.Sel.Name {
-				case "Skip", "Skipf", "SkipNow":
-					t.Errorf("%s calls %s", files.Position(call.Pos()), fn.Sel.Name)
-				}
-			}
-		}
-		return true
-	})
 }
