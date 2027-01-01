@@ -46,6 +46,8 @@ type reviewNote struct {
 	// Fields is memory.OwnerConfirmedFields as printed: every field the digest
 	// binds. SHA (saved) or Digest (held) covers them in same.
 	Fields [][2]string
+	// Friction marks a record that is out of the notice and of normal search.
+	Friction bool
 }
 
 type reviewRow struct {
@@ -58,6 +60,10 @@ type reviewRow struct {
 
 type reviewReceipt struct {
 	Notes []reviewRow `json:"notes"`
+	// ImportedHistory counts tentative notes that an import wrote and the list leaves out.
+	ImportedHistory int `json:"imported_history,omitempty"`
+	// FrictionRecords counts the friction records at the end of the list.
+	FrictionRecords int `json:"friction_records,omitempty"`
 }
 
 type reviewPreviewReceipt struct {
@@ -175,7 +181,8 @@ func loadSavedReviewNoteIn(cfg Config, files []string, id string) (reviewNote, e
 	return loadReviewNote(cfg, reviewKindSaved, id)
 }
 
-// listReviewNotes returns saved notes first, then held ones.
+// listReviewNotes returns saved notes first, then held ones, then the friction
+// records that agents logged.
 func listReviewNotes(cfg Config, stderr io.Writer) ([]reviewNote, error) {
 	rows, err := listTentativeMemories(cfg)
 	if err != nil {
@@ -187,11 +194,15 @@ func listReviewNotes(cfg Config, stderr io.Writer) ([]reviewNote, error) {
 			return nil, err
 		}
 	}
-	notes := []reviewNote{}
+	notes, friction := []reviewNote{}, []reviewNote{}
 	for _, r := range rows {
 		n, err := loadSavedReviewNoteIn(cfg, files, r.ID)
 		if err != nil {
 			fmt.Fprintf(stderr, "warning: %s\n", rulesShow(fmt.Sprintf("skipping memory %s: %v", r.ID, err)))
+			continue
+		}
+		if n.Friction = r.friction; n.Friction {
+			friction = append(friction, n)
 			continue
 		}
 		notes = append(notes, n)
@@ -215,7 +226,7 @@ func listReviewNotes(cfg Config, stderr io.Writer) ([]reviewNote, error) {
 		}
 		notes = append(notes, n)
 	}
-	return notes, nil
+	return append(notes, friction...), nil
 }
 
 // reviewShowText escapes each line, so only newlines can move the cursor.
@@ -356,8 +367,14 @@ func cmdReview(ctx context.Context, args []string, stdout, stderr io.Writer, std
 	if err != nil {
 		return err
 	}
+	imported, bad := importedFrictionPaths(cfg)
+	warnBadFrictionRuns(cfg, bad, stderr)
 	if *list {
-		return printReviewList(notes, *jsonOut, stdout)
+		return printReviewList(notes, len(imported), *jsonOut, stdout)
+	}
+	fmt.Fprint(stdout, importedFrictionLine(len(imported)))
+	if n := countOf(notes, func(n reviewNote) bool { return n.Friction }); n > 0 {
+		fmt.Fprint(stdout, frictionListLine(n)) // they come last
 	}
 	if len(notes) == 0 {
 		fmt.Fprintln(stdout, "No agent notes wait for review.")
@@ -390,19 +407,23 @@ func reviewFlagsFirst(args []string) []string {
 	return append(flags, pos...)
 }
 
-func printReviewList(notes []reviewNote, jsonOut bool, stdout io.Writer) error {
+func printReviewList(notes []reviewNote, imported int, jsonOut bool, stdout io.Writer) error {
 	rows := make([]reviewRow, 0, len(notes))
+	friction := countOf(notes, func(n reviewNote) bool { return n.Friction })
 	for _, n := range notes {
 		rows = append(rows, reviewRow{ID: n.ID, Kind: n.Kind, Scope: n.Scope, Type: n.Type, Title: n.Title})
 	}
 	if jsonOut {
-		return emitReceipt(stdout, "mora.review", 1, reviewReceipt{Notes: rows})
+		return emitReceipt(stdout, "mora.review", 1, reviewReceipt{Notes: rows, ImportedHistory: imported, FrictionRecords: friction})
 	}
-	if len(rows) == 0 {
+	defer fmt.Fprint(stdout, importedFrictionLine(imported))
+	if len(rows) == friction {
 		fmt.Fprintln(stdout, "No agent notes wait for review.")
-		return nil
 	}
-	for _, r := range rows {
+	for i, r := range rows {
+		if friction > 0 && i == len(rows)-friction {
+			fmt.Fprint(stdout, frictionListLine(friction))
+		}
 		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\t%s\n", rulesShow(r.ID), r.Kind, rulesShow(r.Scope), rulesShow(r.Type), rulesShow(r.Title))
 	}
 	return nil
