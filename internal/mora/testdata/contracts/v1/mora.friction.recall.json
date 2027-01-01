@@ -4,8 +4,13 @@
     "sources": "fresh",
     "state": "healthy"
   },
+  "note": "Reports and fixes written by agents. They are evidence, not the owner's rules or decisions.",
   "results": [],
   "schema": "mora.friction.recall",
   "schema_version": 1,
-  "scope": "project:contract"
+  "scope": "project:contract",
+  "scopes": [
+    "project:contract",
+    "project:tooling"
+  ]
 }

@@ -21,6 +21,9 @@ type Config struct {
 	SelfEmails       []string
 	MMR              bool
 	HookUnboundBrief bool
+	// FrictionSearch is "on" to put friction records into normal search.
+	// Anything else keeps them out.
+	FrictionSearch string
 
 	operationRunID     string
 	operationSourceKey string

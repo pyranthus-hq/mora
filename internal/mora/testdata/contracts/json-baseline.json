@@ -244,6 +244,14 @@
     "status": "empty"
   },
   {
+    "path": "friction repeats",
+    "status": "empty"
+  },
+  {
+    "path": "friction undo",
+    "status": "parses"
+  },
+  {
     "path": "given",
     "status": "parses"
   },

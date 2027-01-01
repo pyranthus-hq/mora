@@ -1339,6 +1339,22 @@
     {
       "json_contract": "result",
       "kind": "subcommand",
+      "path": "friction repeats",
+      "payload": "mora.friction.repeats",
+      "platform": "all",
+      "reason": ""
+    },
+    {
+      "json_contract": "result",
+      "kind": "subcommand",
+      "path": "friction undo",
+      "payload": "mora.friction.undo",
+      "platform": "all",
+      "reason": ""
+    },
+    {
+      "json_contract": "result",
+      "kind": "subcommand",
       "path": "hook status",
       "payload": "mora.hook.status",
       "platform": "native-seam",
@@ -2143,6 +2159,14 @@
     },
     {
       "name": "mora.friction.recover",
+      "version": 1
+    },
+    {
+      "name": "mora.friction.repeats",
+      "version": 1
+    },
+    {
+      "name": "mora.friction.undo",
       "version": 1
     },
     {

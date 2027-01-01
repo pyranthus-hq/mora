@@ -266,7 +266,7 @@ func stageUpsert(ctx context.Context, cfg Config, tx *sql.Tx, m Memory) error {
 	if err := markVectorTextChanged(ctx, tx, m.ID); err != nil {
 		return err
 	}
-	if m.DeletedAt == "" {
+	if inSearchIndex(cfg, m) {
 		path, err := memoryPath(cfg, m)
 		if err != nil {
 			return err

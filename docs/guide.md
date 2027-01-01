@@ -724,7 +724,9 @@ agent marker is not authority proof.
 While agent notes wait for review, Mora says so: the `write_memory` result
 (`review_notice`), `mora brief`, the MCP brief, the session-start hook and
 `mora doctor` show the count of saved and held notes. Nothing is shown when
-both counts are 0.
+both counts are 0. Friction records are not in this count, because agents log
+them all the time. `mora review --list` shows them after the other notes, with
+their own count.
 
 When you keep a note in `mora review`, it becomes owner-confirmed. A saved note
 loses `mora-tentative` and gains `mora-owner-confirmed-<digest>` in the same
@@ -1051,41 +1053,100 @@ v0.17.2 release. The v0.17.2 binary reports `unknown command "friction"`. Run
 `mora capabilities --json` to list the commands in your installed version.
 
 Run friction commands from a bound project. In an unbound folder, pass
-`--scope project:name` before the query or JSON input. A bound folder always
-uses its own scope. Commands return JSON.
+`--scope project:name`. A bound folder uses its own scope, or
+`--scope project:tooling`. Commands return JSON.
 
 ```sh
-mora friction log <<'JSON'
-{"author":"codex","source":"codex","symptom":"Pending spec reversed a criterion","expected":"Approval card matches the reviewed draft","evidence":"card:original"}
-JSON
-
-mora friction recover <<'JSON'
-{"report_id":"<saved report ID>","author":"codex","source":"codex","outcome":"worked","summary":"Relaunch restored a reviewable draft","applies_when":"The pending card cannot be edited","evidence":"card:comparison","run_unblocked":true,"defect_open":true}
-JSON
-
+mora friction log "Pending spec reversed a criterion" --category tool \
+  --signature spec-reversed --expected "The card matches the draft"
+mora friction log "Browser helper closes at once" --scope project:tooling
+mora friction recover REPORT-ID --outcome worked --summary "Relaunch gave a new draft" \
+  --applies-when "The card cannot be edited" --evidence-ref file:/tmp/card.txt
 mora friction recall "How do I fix a reversed criterion on a pending spec?"
+mora friction repeats --since 14d
 ```
 
-Use short, opaque evidence labels. `at` is optional for native capture and
-accepts RFC 3339 timestamps. The recovery outcome is `worked`, `failed`, or
-`counterexample`. `defect_open` describes the underlying defect independently
-of whether the attempt unblocked the run. Capture honors the vault's MCP write
-policy. A pending proposal becomes visible to recall after approval. The
-`searchable` field on a write receipt describes the general search index.
-Project friction recall reads committed vault records and includes index health.
+`project:tooling` is for a shared tool that breaks, in any project. It is the
+only scope that a bound folder reaches besides its own, and only friction
+records use it that way: a normal note in that scope does not appear in recall.
 
-To import Drona history, prepare a redacted JSON packet with `scope`, a
-`report`, and a `recoveries` array. Use the capture fields above, preserve the
-original scope, `at`, and author, set `source` to `drona`, and add each record's
-original Drona ID as `source_id`. Omit `report_id` on imported recoveries.
-Keep credentials, private client material, and raw traces on the source host.
+- **log** also takes `--task`, `--environment`, `--reporter` and more than one
+  `--evidence-ref`. Categories are `tool`, `retrieval`, `memory`, `docs`, `config`
+  and `workflow`. The signature is a stable key that repeats of one problem share.
+  With no evidence flag, the report points at the agent session, or at the folder.
+- **recover** takes a Mora report ID, or the ID of an imported Drona report. The
+  outcome is `worked`, `failed`, or `counterexample`.
+- **log** and **recover** also take a JSON record on stdin when you give no text.
+  The fields are `author`, `source`, `evidence`, `at`, `symptom`, `expected`,
+  `category`, `signature` and `task` for a report, and `report_id`, `summary`,
+  `outcome`, `applies_when`, `run_unblocked` and `defect_open` for a recovery.
+- **recall** returns your project and `project:tooling`. Each result has its
+  scope, the problem, every recovery, and `fix`: `worked`, `worked once, later
+  failed or disproved`, or `no fix known`. Results rank by the rare words that they
+  share with the query. One common word is not a match, but the full words of a report are. An ID returns its report.
+- **repeats** counts reports for each signature, with the first and last date.
 
-Run `mora friction import < packet.json` to stage the packet. Inspect each
-pending ID with `mora mcp proposals show ID`. CLI approval currently fails
-closed as described above, so imported proposals remain pending. Replaying
-the packet reuses matching pending proposals or saved records. A later packet
-can include additional recoveries for the same report. Conflicting content
-for an existing source ID is refused.
+Capture honors the vault's MCP write policy. A pending proposal becomes visible
+to recall after approval. Friction records are agent-written notes: `provenance`
+is `authored`, and `trust` is `tentative` until you confirm one.
+
+#### Friction records and normal search
+
+Friction records, logged or imported, are not in normal search. Agents write
+many of them, and they would push your other notes out of the results.
+
+- **How to find one.** `mora friction recall` finds it by text or ID, and
+  `mora read ID` reads it. Both show that an agent wrote it. The `log` and
+  `recover` receipts say `"searchable": false` and give the command in
+  `find_with`.
+- **The review notice.** Normal search and the notice follow the same rule. A
+  record that the notice leaves out is always out of normal search too. So an
+  agent cannot use the friction form to get a searchable note past the notice.
+- **To put them into normal search,** add `friction_search = "on"` to
+  `config.toml` and run `mora index rebuild`. The notice then counts them too.
+- **An existing vault** needs no manual step. No release put friction records
+  into the index. If a development build did, the first write or sync with this
+  version starts the rebuild that removes them.
+
+#### Import Drona history
+
+`mora friction import --drona ~/.drona` copies the reports and recoveries of a
+Drona store into the vault. It only reads the store. From an unbound folder it
+imports every project. From a bound folder it imports that project and
+`project:tooling`. Reports with no project go to `project:drona-unscoped`.
+
+- **No approval.** Under `tentative` and `open`, the records save at once and
+  never enter the proposal queue. Every one is a `fact` with the
+  `mora-tentative` tag, also under `open`. `propose` and `readonly` refuse the
+  import.
+- **Scope.** A report with a damaged scope assignment, or one that conflicts
+  with the scope in the report, is refused. If Mora cannot read the project of
+  the folder, the import and the undo stop.
+- **Refusals.** The import refuses and counts a record that looks like a secret,
+  has sensitive words, or talks to agents. If only an evidence path fails the
+  check, the record saves without it and its text says so.
+- **IDs.** The import checks that each Drona ID matches the content. This finds
+  damage. It does not prove where a store came from: a program that can run
+  commands on your machine can build a false one. Its records would still be
+  unconfirmed agent notes.
+- **Review.** `mora review` and `mora confirm --list` leave unchanged imported
+  records out and print how many there are. An edited record comes back into the
+  list. The mark is a receipt in the state directory, so no tag or text can set it.
+  Mora warns about a receipt that it cannot read, and shows its records in the
+  list.
+- **Repeat key.** A report gets the key `tool:error-class:resource` from the
+  fields that Drona recorded. Without an error class it gets no key.
+- **Repeat.** A second import adds only what is new. A later recovery joins its
+  report. Different content for a saved ID is refused.
+- **Undo.** `mora friction undo` lists the imports. `mora friction undo RUN-ID`
+  shows what it would remove, and `--apply` removes it. Records that changed,
+  that you confirmed or that a newer import wrote stay. A bound folder can undo
+  only imports of its own project and the tooling. The lines in `agent-writes.log` stay too.
+- **Search.** Imported history follows the same rule as all friction records: it
+  is not in normal search.
+
+`mora friction import < packet.json` still stages one reviewed packet with
+`scope`, a `report`, and a `recoveries` array for approval.
 
 ### Project brief
 
