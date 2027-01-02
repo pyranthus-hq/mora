@@ -43,9 +43,9 @@ func seedSourceFile(t *testing.T, cfg Config, m Memory) string {
 
 func legacyCalendarEvent(id string, syncedAt string) Memory {
 	return Memory{
-		ID: id, Scope: "global", Type: "event", Title: "Legacy sync", Source: "calendar",
-		Provider: "calendar", ProviderID: "ev1", CreatedAt: "2026-07-01T09:00:00Z",
-		LastSynced: syncedAt, Text: "legacy body",
+		ID: id, Scope: "global", Type: "event", Title: "Fresh sync", Source: "calendar",
+		Provider: "calendar", ProviderID: "ev1", CreatedAt: instanceMigrationNow,
+		LastSynced: syncedAt, Text: "fresh body",
 	}
 }
 
@@ -66,7 +66,7 @@ func calendarEventMM(account, syncedAt string) memory.MappedMemory {
 // account-suffixed sync publishes the canonical twin and retires the legacy
 // file. Idempotent: a second sync is a no-op.
 func TestInstanceMigrationSupersedesLegacyTwin(t *testing.T) {
-	cfg := coreBIngestInitCfg(t)
+	cfg := connected(t, "calendar", "work")
 	legacyPath := seedSourceFile(t, cfg, legacyCalendarEvent("calendar_event/ev1", "2026-07-01T09:00:00Z"))
 	canonicalPath := filepath.Join(sourcesRoot(cfg), "calendar", "calendar_event_ev1@work.md")
 
@@ -98,7 +98,7 @@ func TestInstanceMigrationSupersedesLegacyTwin(t *testing.T) {
 // is not provably the SAME provider object stays, and so does one that is
 // strictly newer than the record being written.
 func TestInstanceMigrationNeverRemovesNonTwins(t *testing.T) {
-	cfg := coreBIngestInitCfg(t)
+	cfg := connected(t, "calendar", "work")
 
 	t.Run("different provider object", func(t *testing.T) {
 		other := legacyCalendarEvent("calendar_event/ev1", "2026-07-01T09:00:00Z")
@@ -268,7 +268,7 @@ func TestCanonicalInstanceTwinRejectsLabeledUnsuffixed(t *testing.T) {
 // that is a symlink (possibly aliasing the legacy file itself) must never
 // authorize removing the legacy file.
 func TestInstanceMigrationLeavesLegacyWhenCanonicalIsSymlink(t *testing.T) {
-	cfg := coreBIngestInitCfg(t)
+	cfg := connected(t, "calendar", "work")
 	legacyPath := seedSourceFile(t, cfg, legacyCalendarEvent("calendar_event/ev1", "2026-07-01T09:00:00Z"))
 	canonicalPath := filepath.Join(sourcesRoot(cfg), "calendar", "calendar_event_ev1@work.md")
 	if err := os.Symlink(legacyPath, canonicalPath); err != nil {

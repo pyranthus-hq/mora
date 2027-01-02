@@ -1519,6 +1519,48 @@ func writeMappedMemory(cfg Config, mm memory.MappedMemory) error {
 }
 
 func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error) {
+	wrote, _, err := writeMappedMemoryKept(cfg, mm)
+	return wrote, err
+}
+
+// accountWriter is the write step of one Google source's sync, and the report to
+// print when that sync ends.
+//
+// A labeled account stamps Account so the instance key composes "gmail:work" —
+// separate watermark, digest section, and three-state per mailbox instead of
+// collapsing into the default account's; and tags StableID ("…@work") because a
+// meeting shared across both mailboxes carries the SAME iCal UID — untagged, the
+// second account's copy would collide with (and clobber) the first's.
+func accountWriter(cfg Config, s Source) (write func(memory.MappedMemory) (bool, error), report func(io.Writer)) {
+	kept, first := 0, ""
+	write = func(mm memory.MappedMemory) (bool, error) {
+		if s.Account != "" {
+			// New account-labelled Gmail evidence uses the same account-qualified
+			// parent as its memory ID. Historical bare refs remain readable; this
+			// only changes newly mapped records and never adopts a foreign parent.
+			canonicalizeGmailMappedRefs(&mm, s.Account)
+			mm.Account = s.Account
+			mm.StableID = mm.StableID + "@" + s.Account
+		}
+		wrote, why, err := writeMappedMemoryKept(cfg, mm)
+		if why != "" {
+			if kept++; kept == 1 {
+				first = why
+			}
+		}
+		return wrote, err
+	}
+	report = func(w io.Writer) {
+		if kept > 0 {
+			fmt.Fprintf(w, "warn: kept %d unsuffixed source file(s) beside the copies of account %q, first: %s\n", kept, s.Account, first)
+		}
+	}
+	return write, report
+}
+
+// writeMappedMemoryKept also says why an unsuffixed file stayed beside the
+// record, for the sync to count.
+func writeMappedMemoryKept(cfg Config, mm memory.MappedMemory) (wrote bool, kept string, err error) {
 	if runID := cfg.OperationRunID(); runID != "" {
 		if mm.Meta == nil {
 			mm.Meta = map[string]any{}
@@ -1542,11 +1584,11 @@ func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error)
 	// returns an error (fail-closed) rather than resurrecting.
 	g, release, err := governanceWriteLease(cfg)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer release()
 	if sup, _ := g.suppresses(mm); sup {
-		return false, nil
+		return false, "", nil
 	}
 	// Derive the canonical record/path and skip decision inside the held lease so
 	// the whole check→skip→write remains one critical section.
@@ -1561,12 +1603,11 @@ func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error)
 		// carries this provider object's current state, so the sync-time
 		// legacy-instance migration (#495) can safely retire its unsuffixed
 		// pre-#475 twin. Best-effort; never fails the sync.
-		migrateLegacyInstanceFile(cfg, mm)
-		return false, nil
+		return false, migrateLegacyInstanceFile(cfg, mm), nil
 	}
 	body, err := renderMemory(m)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if testHookMappedWriteCritical != nil {
 		testHookMappedWriteCritical() // test seam: assert the lease is held ACROSS the write (#113).
@@ -1578,11 +1619,11 @@ func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error)
 	// returns above wrote no new file and reach neither line.
 	sourceKey := ingestJournalKey(cfg, ingestpkg.SourceKey(mm.Provider, mm.Account))
 	if jerr := ingestpkg.EnsureJournalHeader(cfg, sourceKey, ingestPublishSeams()); jerr != nil {
-		return false, jerr
+		return false, "", jerr
 	}
 	cfg.NoteOperationPublish()
 	if err := atomicio.Write(out, body, 0o644); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if testHookPostConnectorPublish != nil {
 		// Test seam (matrix 34a): a SIGKILL in the publish->journal-line window. The
@@ -1594,8 +1635,7 @@ func writeMappedMemoryDetailed(cfg Config, mm memory.MappedMemory) (bool, error)
 	ingestpkg.RecordPublishedPath(cfg, sourceKey, out, ingestPublishSeams())
 	// Fresh publish: the suffixed file is now canonical, so retire the legacy
 	// unsuffixed twin for the SAME provider object (#495). Best-effort.
-	migrateLegacyInstanceFile(cfg, mm)
-	return true, nil
+	return true, migrateLegacyInstanceFile(cfg, mm), nil
 }
 
 // ingestJournalKey is the journal key a publish must use: the key the running
@@ -1693,25 +1733,9 @@ func ingestGoogleDetailed(ctx context.Context, cfg Config, s Source, kind google
 		noun = "events"
 	}
 	prog := newProgress(out, s.Name, noun)
+	writeAccount, reportKept := accountWriter(cfg, s)
 	write := func(mm memory.MappedMemory) (bool, error) {
-		// Account-scoped provenance (the sourceInstanceKey multi-account seam):
-		// a labeled account stamps Account so the instance key composes
-		// "gmail:work" — separate watermark, digest section, and three-state per
-		// mailbox instead of collapsing into the default account's; and tags
-		// StableID ("…@work") because a meeting shared across both mailboxes
-		// carries the SAME iCal UID — untagged, the second account's copy would
-		// collide with (and clobber) the first's.
-		if s.Account != "" {
-			// New account-labelled Gmail evidence uses the same account-qualified
-			// parent as its memory ID. Historical bare refs remain readable; this
-			// only changes newly mapped records and never adopts a foreign parent.
-			if kind == google.KindGmailThread {
-				canonicalizeGmailMappedRefs(&mm, s.Account)
-			}
-			mm.Account = s.Account
-			mm.StableID = mm.StableID + "@" + s.Account
-		}
-		wrote, err := writeMappedMemoryDetailed(cfg, mm)
+		wrote, err := writeAccount(mm)
 		if err != nil {
 			return false, err
 		}
@@ -1726,6 +1750,7 @@ func ingestGoogleDetailed(ctx context.Context, cfg Config, s Source, kind google
 		Status: st, WriteResult: write, Checkpoint: func(status *memory.SyncStatus) error { return memory.SaveStatus(statusPath, status) },
 	})
 	prog.done()
+	reportKept(os.Stderr)
 	result := sourceIngestResultFromMemory(res)
 	if kind == google.KindGmailThread {
 		stats := fetcher.GmailRunStats()

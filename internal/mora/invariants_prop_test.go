@@ -91,6 +91,16 @@ func vaultBytes(rt *rapid.T, cfg Config) map[string]string {
 func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	pinRapid(t, 50)
 	base := propConfig(t)
+	// A connected default account is what keeps its unsuffixed files.
+	var sources []Source
+	for _, typ := range []string{"gmail", "calendar"} {
+		for _, account := range []string{"", "home", "work"} {
+			sources = append(sources, Source{Name: typ + "-" + account, Type: typ, Account: account})
+		}
+	}
+	if err := saveSources(base, sources); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	type fetched struct {
 		item    memory.Item
@@ -98,12 +108,7 @@ func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	}
 	item := rapid.Custom(func(rt *rapid.T) fetched {
 		id := rapid.SampledFrom([]string{"a", "A1", "a_1", "b/2"}).Draw(rt, "id")
-		// An object belongs either to the default account or to named ones.
-		// Default plus named for one object is outside this test.
-		var account string
-		if id == "a_1" || id == "b/2" {
-			account = rapid.SampledFrom([]string{"home", "work"}).Draw(rt, "account")
-		}
+		account := rapid.SampledFrom([]string{"", "home", "work"}).Draw(rt, "account")
 		return fetched{account: account, item: memory.Item{
 			Kind:       rapid.SampledFrom([]memory.ItemKind{"gmail_thread", "calendar_event"}).Draw(rt, "kind"),
 			ProviderID: id,
@@ -147,6 +152,44 @@ func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 			if len(after) != len(seen) {
 				rt.Fatalf("vault holds %d files for %d provider objects %v", len(after), len(seen), slices.Sorted(maps.Keys(seen)))
 			}
+		}
+	})
+}
+
+// Rule: a file left from before an account had a label goes on that account's
+// first sync, whatever read/star labels either side has, and a second sync
+// changes nothing.
+func TestPropResyncRetiresLeftovers(t *testing.T) {
+	pinRapid(t, 12)
+	base := propConfig(t)
+	if err := saveSources(base, []Source{{Name: "gmail-work", Type: "gmail", Account: "work"}, {Name: "calendar-work", Type: "calendar", Account: "work"}}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	rapid.Check(t, func(rt *rapid.T) {
+		cfg := freshDirs(rt, base, root)
+		it := memory.Item{
+			Kind:       rapid.SampledFrom([]memory.ItemKind{"gmail_thread", "calendar_event"}).Draw(rt, "kind"),
+			ProviderID: rapid.SampledFrom([]string{"a", "a_1", "b/2"}).Draw(rt, "id"),
+			Title:      rapid.SampledFrom([]string{"plan", " plan ", "café ☕", ""}).Draw(rt, "title"),
+			Body:       rapid.StringMatching(`[a-z é\n]{0,40}`).Draw(rt, "body"),
+			OccurredAt: time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC),
+		}
+		mapped := func(at string) memory.MappedMemory {
+			it.Meta = map[string]any{"labels": []string{rapid.SampledFrom([]string{"UNREAD", "STARRED"}).Draw(rt, "label")}}
+			m := memory.MapItem(it, "personal", 24)
+			m.LastSynced = at
+			return m
+		}
+		must(rt, writeMappedMemory(cfg, mapped("2026-07-01T00:00:00Z"))) // unsuffixed, as before the label
+		write, _ := accountWriter(cfg, Source{Name: "work", Type: "gmail", Account: "work"})
+		_, err := write(mapped("2026-07-02T00:00:00Z"))
+		must(rt, err)
+		after := vaultBytes(rt, cfg)
+		wrote, err := write(mapped("2026-07-03T00:00:00Z"))
+		must(rt, err)
+		if wrote || len(after) != 1 || !maps.Equal(after, vaultBytes(rt, cfg)) {
+			rt.Fatalf("want one named file that a second sync leaves alone: %d files, rewrote=%v", len(after), wrote)
 		}
 	})
 }
