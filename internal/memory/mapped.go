@@ -75,6 +75,10 @@ func hashMeta(meta map[string]any) map[string]any {
 	return out
 }
 
+// ContentMeta returns meta without the volatile keys, for a caller that compares
+// what two records say.
+func ContentMeta(meta map[string]any) map[string]any { return hashMeta(meta) }
+
 // CanonicalMeta encodes Meta as the single deterministic JSON line mora persists
 // (`meta: {...}`) and folds into ContentHash. json.Marshal of a map emits
 // sorted keys on one line, so the bytes are stable across runs and independent of

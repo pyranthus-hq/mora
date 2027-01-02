@@ -299,12 +299,12 @@ func deriveCommitments(mems []Memory, cfg Config, now time.Time, governance gove
 	return applyTeachCommitments(materializeCommitments(mems, cfg, now), governance, cfg)
 }
 
-func storeCommitments(ctx context.Context, tx *sql.Tx, generation string, commitments []Commitment, mems []Memory) error {
+func storeCommitments(ctx context.Context, tx *sql.Tx, generation string, commitments []Commitment, mems []Memory, sources ...Source) error {
 	memByID := make(map[string]Memory, len(mems))
 	for _, m := range mems {
 		memByID[m.ID] = m
 	}
-	return insertCommitmentRows(ctx, tx, generation, commitments, memByID)
+	return insertCommitmentRows(ctx, tx, generation, commitments, memByID, sources...)
 }
 
 // insertCommitmentRows persists derived commitments with a deterministic twin
@@ -315,7 +315,7 @@ func storeCommitments(ctx context.Context, tx *sql.Tx, generation string, commit
 // a raw SQLite UNIQUE-constraint crash. Two memories that are NOT twins derive
 // genuinely distinct commitments even when an evidence ref collides; that stays
 // a hard, explicit error rather than a silent merge.
-func insertCommitmentRows(ctx context.Context, tx *sql.Tx, generation string, commitments []Commitment, memByID map[string]Memory) error {
+func insertCommitmentRows(ctx context.Context, tx *sql.Tx, generation string, commitments []Commitment, memByID map[string]Memory, sources ...Source) error {
 	stmt, err := tx.PrepareContext(ctx,
 		`INSERT INTO commitments (generation, row_key, commitment_id, memory_id, payload)
 		 VALUES (?, ?, ?, ?, ?)`)
@@ -356,8 +356,12 @@ func insertCommitmentRows(ctx context.Context, tx *sql.Tx, generation string, co
 				if keep.ID == prevMemID {
 					continue // the already-inserted row is already the canonical (suffixed) twin
 				}
-				fmt.Fprintf(os.Stderr, "warn: duplicate commitment %s derived by twin files; keeping suffixed %s over legacy %s\n",
-					cid, memoryDisplayRef(memByID, keep.ID), memoryDisplayRef(memByID, drop.ID))
+				// With the default account connected both files are live copies,
+				// which is no fault to warn about.
+				if !defaultAccountSyncs(sources, drop.Provider) {
+					fmt.Fprintf(os.Stderr, "warn: duplicate commitment %s derived by twin files; keeping suffixed %s over legacy %s\n",
+						cid, memoryDisplayRef(memByID, keep.ID), memoryDisplayRef(memByID, drop.ID))
+				}
 				if _, err := delStmt.ExecContext(ctx, cid); err != nil {
 					return err
 				}

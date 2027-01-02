@@ -1,10 +1,16 @@
 package mora
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	commitmentpkg "github.com/pyranthus-hq/mora/internal/commitment"
+	"github.com/pyranthus-hq/mora/internal/google"
 	ingestpkg "github.com/pyranthus-hq/mora/internal/ingest"
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
@@ -108,10 +114,8 @@ func TestLeftoverWithoutDefaultAccount(t *testing.T) {
 		"date":  func(m *Memory) { m.CreatedAt = "2020-01-01T00:00:00Z" },
 		"mark":  func(m *Memory) { m.DeletedAt = "2026-07-01T00:00:00Z" },
 		"extra": func(m *Memory) { m.Meta = map[string]any{"mine": "kept"} },
-		"text":  func(m *Memory) { m.Text += "\n\nMy own line." },
-		"title": func(m *Memory) { m.Title = "My title" },
-		"tags":  func(m *Memory) { m.Tags = append(m.Tags, "mine") },
-		"scope": func(m *Memory) { m.Scope = "project:mine" },
+		"type":  func(m *Memory) { m.Type = "decision" },
+		"cut":   func(m *Memory) { m.Truncated = true },
 	}
 	for _, provider := range twinProviders {
 		for name, edit := range edits {
@@ -169,6 +173,126 @@ func TestItemLeavingOneAccountKeepsTheOther(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// gmailThread is a thread as the Gmail mapper hands it to the write step.
+func gmailThread(retrieved string, labels ...string) memory.MappedMemory {
+	mm := google.MapItem(memory.Item{
+		Kind: "gmail_thread", ProviderID: "t1", Title: "Calibration sheet",
+		Body:       "From: other@example.com\n\nCould you send the calibration sheet?",
+		OccurredAt: time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC), Tags: []string{"gmail"},
+		Meta: map[string]any{
+			"from": []string{"other@example.com"}, "labels": labels, "retrieved_at": retrieved,
+			"messages": []commitmentpkg.GmailMessage{{
+				MessageRef: "gmail_thread/t1#m1", Sender: "other@example.com",
+				At: "2026-08-01T10:00:00Z", BlockRefs: []string{"body"},
+			}},
+		},
+	}, "personal", 16*1024)
+	mm.LastSynced = retrieved
+	return mm
+}
+
+// An old Gmail file has bare message refs and the labels of its day. Neither is
+// a reason to keep it, and nor is a default source that never syncs.
+func TestGmailLeftoverFromTheRealMapperGoes(t *testing.T) {
+	disabled := false
+	for name, extra := range map[string][]Source{
+		"no default source": nil,
+		"disabled default":  {{Name: "gmail", Type: "gmail", Enabled: &disabled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := coreBIngestInitCfg(t)
+			work := Source{Name: "gmail-work", Type: "gmail", Account: "work"}
+			if err := saveSources(cfg, append(extra, work)); err != nil {
+				t.Fatal(err)
+			}
+			old, _ := ingestpkg.PrepareMapped(gmailThread("2026-08-01T11:00:00Z", "UNREAD"), nil)
+			path := seedSourceFile(t, cfg, old)
+			write, _ := accountWriter(cfg, work)
+			if _, err := write(gmailThread("2026-08-02T11:00:00Z", "IMPORTANT")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("the leftover is still there: %v", err)
+			}
+		})
+	}
+}
+
+// Lines an owner adds by hand: a meta line that does not decode may hold
+// anything, and a decision block is not written for this type of record.
+func TestLeftoverWithHandAddedLineStays(t *testing.T) {
+	for name, line := range map[string]string{
+		"corrupt meta": "meta: {broken",
+		"decision":     `decision: {"as_of":"2026-07-01T00:00:00Z","durability":"durable","flip_conditions":[],"complete":false}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := connected(t, "calendar", "work")
+			old, _ := ingestpkg.PrepareMapped(twinRecord("calendar", "", "2026-07-01T00:00:00Z"), nil)
+			path := seedSourceFile(t, cfg, old)
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := strings.Replace(string(body), "\n---\n", "\n"+line+"\n---\n", 1)
+			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			syncTwin(t, cfg, twinRecord("calendar", "work", "2026-07-02T00:00:00Z"))
+			if readTwin(t, cfg, "calendar", "") != edited {
+				t.Fatal("the edited file was removed or changed")
+			}
+		})
+	}
+}
+
+func TestOneWarningLineForEachSync(t *testing.T) {
+	cfg := connected(t, "calendar", "work")
+	for _, id := range []string{"x1", "x2", "x3"} {
+		old := twinRecord("calendar", "", "2026-07-01T00:00:00Z")
+		old.StableID, old.ProviderID, old.Title = "calendar_item/"+id, id, "My title"
+		m, _ := ingestpkg.PrepareMapped(old, nil)
+		seedSourceFile(t, cfg, m)
+	}
+	var report bytes.Buffer
+	stderr := captureStderr(t, func() {
+		write, done := accountWriter(cfg, Source{Name: "calendar-work", Type: "calendar", Account: "work"})
+		for _, id := range []string{"x1", "x2", "x3"} {
+			mm := twinRecord("calendar", "", "2026-07-02T00:00:00Z")
+			mm.StableID, mm.ProviderID = "calendar_item/"+id, id
+			if _, err := write(mm); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done(&report)
+	})
+	if stderr != "" || strings.Count(report.String(), "\n") != 1 || !strings.Contains(report.String(), "kept 3 ") {
+		t.Fatalf("want one line that counts 3 files, got report %q and stderr %q", report.String(), stderr)
+	}
+}
+
+func TestRebuildIsQuietAboutTwoLiveCopies(t *testing.T) {
+	t.Setenv("MORA_EMBEDDER", "")
+	cfg := connected(t, "gmail", "", "work")
+	cfg.SelfEmails = []string{"self@example.com"}
+	for _, m := range []Memory{gmailTwinMemory("gmail_thread/t1", "", "Sheet"), gmailTwinMemory("gmail_thread/t1@work", "work", "Sheet")} {
+		seedSourceFile(t, cfg, m)
+	}
+	if _, err := createVaultMarkerIfAbsent(cfg, "v_twin"); err != nil {
+		t.Fatal(err)
+	}
+	stderr := captureStderr(t, func() {
+		if _, err := rebuildIndex(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(stderr, "duplicate commitment") {
+		t.Fatalf("two live copies are not a fault:\n%s", stderr)
+	}
+	if total, suffixed := countCommitmentRows(t, cfg); total != 1 || suffixed != 1 {
+		t.Fatalf("commitments rows total=%d suffixed=%d, want one", total, suffixed)
 	}
 }
 

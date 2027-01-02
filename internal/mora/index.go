@@ -629,7 +629,7 @@ func rebuildIndexWithPolicy(ctx context.Context, cfg Config, policy rebuildPolic
 	}
 	stampNow := indexClock().UTC()
 	commitmentGeneration := commitmentGenerationOf(vault.manifestLines, cfg, stampNow)
-	if err := storeCommitments(ctx, tx, commitmentGeneration, draft.commitmentsFor(key, governance, vault, cfg, stampNow), parsed); err != nil {
+	if err := storeCommitments(ctx, tx, commitmentGeneration, draft.commitmentsFor(key, governance, vault, cfg, stampNow), parsed, loadSourcesOrEmpty(cfg)...); err != nil {
 		return count, err
 	}
 

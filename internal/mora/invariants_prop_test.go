@@ -156,6 +156,44 @@ func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	})
 }
 
+// Rule: a file left from before an account had a label goes on that account's
+// first sync, whatever read/star labels either side has, and a second sync
+// changes nothing.
+func TestPropResyncRetiresLeftovers(t *testing.T) {
+	pinRapid(t, 12)
+	base := propConfig(t)
+	if err := saveSources(base, []Source{{Name: "gmail-work", Type: "gmail", Account: "work"}, {Name: "calendar-work", Type: "calendar", Account: "work"}}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	rapid.Check(t, func(rt *rapid.T) {
+		cfg := freshDirs(rt, base, root)
+		it := memory.Item{
+			Kind:       rapid.SampledFrom([]memory.ItemKind{"gmail_thread", "calendar_event"}).Draw(rt, "kind"),
+			ProviderID: rapid.SampledFrom([]string{"a", "a_1", "b/2"}).Draw(rt, "id"),
+			Title:      rapid.SampledFrom([]string{"plan", " plan ", "café ☕", ""}).Draw(rt, "title"),
+			Body:       rapid.StringMatching(`[a-z é\n]{0,40}`).Draw(rt, "body"),
+			OccurredAt: time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC),
+		}
+		mapped := func(at string) memory.MappedMemory {
+			it.Meta = map[string]any{"labels": []string{rapid.SampledFrom([]string{"UNREAD", "STARRED"}).Draw(rt, "label")}}
+			m := memory.MapItem(it, "personal", 24)
+			m.LastSynced = at
+			return m
+		}
+		must(rt, writeMappedMemory(cfg, mapped("2026-07-01T00:00:00Z"))) // unsuffixed, as before the label
+		write, _ := accountWriter(cfg, Source{Name: "work", Type: "gmail", Account: "work"})
+		_, err := write(mapped("2026-07-02T00:00:00Z"))
+		must(rt, err)
+		after := vaultBytes(rt, cfg)
+		wrote, err := write(mapped("2026-07-03T00:00:00Z"))
+		must(rt, err)
+		if wrote || len(after) != 1 || !maps.Equal(after, vaultBytes(rt, cfg)) {
+			rt.Fatalf("want one named file that a second sync leaves alone: %d files, rewrote=%v", len(after), wrote)
+		}
+	})
+}
+
 // propCorpus draws memories that all match "quartz neil patel" and that differ
 // only by a same-length filler word, so most of their scores tie.
 func propCorpus(rt *rapid.T, scopes []string) []Memory {
