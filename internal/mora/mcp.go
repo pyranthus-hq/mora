@@ -208,7 +208,8 @@ func handleMCP(ctx context.Context, req jsonRPCRequest) jsonRPCResponse {
 	return mcppkg.Dispatch(ctx, req,
 		func() any {
 			cfg, err := loadConfigFor(ctx)
-			return withProjectInstruction(ctx, mcppkg.InitializeResult(BuildVersion, configMCPWritePolicy(cfg), err == nil), err == nil)
+			policy := configMCPWritePolicy(cfg)
+			return withProjectInstruction(ctx, mcppkg.InitializeResult(BuildVersion, policy, err == nil), err == nil, policy)
 		},
 		func() any { return map[string]any{"tools": mcppkg.RenderTools(mcpSessionToolCatalog(ctx))} },
 		func(ctx context.Context, name string, args map[string]any) any {

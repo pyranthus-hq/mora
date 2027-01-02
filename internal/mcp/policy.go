@@ -87,9 +87,12 @@ var projectInstructionScope = regexp.MustCompile(`^project:[A-Za-z0-9._-]{1,64}$
 // folder prepends to its instructions. The folder path never goes in. The scope goes
 // in, quoted, only when it is a plain project name; any other scope could read as
 // an instruction, so the sentence stays generic.
-func ProjectInstruction(scope string) string {
+func ProjectInstruction(scope, policy string) string {
 	const lead = "Before changing code in this project, search Mora for past decisions. "
-	const rest = " Call brief first for the owner's rules of this project; write_memory without a scope uses that project."
+	rest := " Call brief first for the owner's rules of this project."
+	if policy != WritePolicyReadonly {
+		rest = " Call brief first for the owner's rules of this project; write_memory without a scope uses that project."
+	}
 	if projectInstructionScope.MatchString(scope) {
 		return lead + `This server was started for project "` + scope + `".` + rest
 	}
