@@ -43,9 +43,9 @@ func seedSourceFile(t *testing.T, cfg Config, m Memory) string {
 
 func legacyCalendarEvent(id string, syncedAt string) Memory {
 	return Memory{
-		ID: id, Scope: "global", Type: "event", Title: "Legacy sync", Source: "calendar",
+		ID: id, Scope: "global", Type: "event", Title: "Fresh sync", Source: "calendar",
 		Provider: "calendar", ProviderID: "ev1", CreatedAt: "2026-07-01T09:00:00Z",
-		LastSynced: syncedAt, Text: "legacy body",
+		LastSynced: syncedAt, Text: "fresh body",
 	}
 }
 

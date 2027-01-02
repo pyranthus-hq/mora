@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,11 @@ import (
 // opening refs (provider-identity message refs, internal/google/gmail.go), and
 // `mora index rebuild` dies on the commitments UNIQUE constraint.
 //
+// An unsuffixed file is not always residue. The default account writes the same
+// name, so while a default source of that type is connected the two files are
+// two live copies, and removing one only makes the next default sync write it
+// again.
+//
 // migrateLegacyInstanceFile is the sync-time migration: called from the single
 // connector-write chokepoint (writeMappedMemoryDetailed) AFTER the canonical
 // instance-suffixed file is confirmed on disk, it removes the legacy unsuffixed
@@ -36,6 +42,10 @@ import (
 //  4. Currency: a strictly NEWER last_synced on the legacy file keeps it (the
 //     vault is user evidence; the migration may only retire evidence that the
 //     canonical file carries at least as currently).
+//  5. No default source of that type is configured, enabled or not. A source
+//     list that cannot be read keeps the file.
+//  6. The canonical file has the same title, text, scope and tags, so an owner
+//     edit (or an older version of the item) is never lost.
 //
 // Every failure mode is a no-op with a stderr warning, never a sync error:
 // migration is best-effort cleanup, and the rebuild-side twin defense
@@ -65,7 +75,8 @@ func migrateLegacyInstanceFile(cfg Config, mm memory.MappedMemory) {
 	}
 	// The canonical file must itself prove it is the suffixed form of this
 	// record before anything is retired on its authority.
-	if canon, err := parseVaultMemory(cfg, canonicalPath); err != nil || canon.ID != mm.StableID {
+	canon, err := parseVaultMemory(cfg, canonicalPath)
+	if err != nil || canon.ID != mm.StableID {
 		warnLegacyInstance("canonical file failed identity check; leaving legacy in place", legacyPath, canonicalPath, err)
 		return
 	}
@@ -79,8 +90,20 @@ func migrateLegacyInstanceFile(cfg Config, mm memory.MappedMemory) {
 		// that are not twins are distinct memories, not duplicates.
 		return
 	}
+	sources, err := loadSources(cfg)
+	if err != nil {
+		warnLegacyInstance("source list unreadable; leaving in place", legacyPath, canonicalPath, err)
+		return
+	}
+	if slices.ContainsFunc(sources, func(s Source) bool { return s.Type == mm.Provider && s.Account == "" }) {
+		return // the default account's live copy
+	}
 	if legacyInstanceNewer(parsed.LastSynced, mm.LastSynced) {
 		warnLegacyInstance("legacy file has a newer last_synced; leaving in place", legacyPath, canonicalPath, nil)
+		return
+	}
+	if parsed.Title != canon.Title || parsed.Text != canon.Text || parsed.Scope != canon.Scope || !slices.Equal(parsed.Tags, canon.Tags) {
+		warnLegacyInstance("legacy file differs from the canonical; leaving in place", legacyPath, canonicalPath, nil)
 		return
 	}
 	if err := os.Remove(legacyPath); err != nil {
