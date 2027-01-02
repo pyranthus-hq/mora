@@ -173,6 +173,9 @@ func setupRemainingChecks() []string {
 }
 
 func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {
+	if len(args) > 0 && args[0] == "agent-instructions" {
+		return cmdSetupAgentInstructions(ctx, args[1:], stdout, stdin)
+	}
 	if len(args) > 0 && args[0] == "status" {
 		fs := flag.NewFlagSet("setup status", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)

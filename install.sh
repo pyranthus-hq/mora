@@ -247,6 +247,10 @@ Wire Mora into your agents ONCE (then every session has it):
   claude mcp add mora -s user -- mora mcp serve
   codex  mcp add mora -- mora mcp serve
 
+Optional, from your project folder, with a confirmation prompt:
+  mora setup agent-instructions install CLAUDE.md
+  # Use AGENTS.md for Codex. To undo, use remove in place of install.
+
 Next steps (macOS + Linux unless noted):
   mora doctor                     # check readiness
   mora connect google             # Gmail + Calendar, read-only (OAuth)
