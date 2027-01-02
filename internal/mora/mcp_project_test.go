@@ -677,7 +677,10 @@ func TestMCPProjectDirWithProfileInEitherOrder(t *testing.T) {
 	write := [2]any{"write_memory", map[string]any{"type": "fact", "title": "P", "text": "profile write"}}
 	for _, order := range [][]string{{"--profile", "winker", "--project-dir", dir}, {"--project-dir", dir, "--profile", "winker"}} {
 		replies, _ := mcpProjectServe(t, order, write)
-		if !strings.HasSuffix(replies[0].Result.Instructions, "write_memory without a scope uses that project.") || !strings.Contains(replies[0].Result.Instructions, `"winker" agent profile`) {
+		instructions := replies[0].Result.Instructions
+		lead := mcppkg.ProjectInstruction("project:wink") + "\n\n"
+		if !strings.HasPrefix(instructions, lead+`This connection is the "winker" agent profile.`) ||
+			!strings.HasSuffix(instructions, mcppkg.InstructionsFor("open")) {
 			t.Fatalf("%v instructions = %q", order, replies[0].Result.Instructions)
 		}
 		if r := replies[1].Result; r.IsError {
