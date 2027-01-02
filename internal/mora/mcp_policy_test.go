@@ -146,7 +146,7 @@ func TestMCPWritePolicyProposeNeverStagesDelete(t *testing.T) {
 }
 func TestMCPInstructionsTreatRetrievedContentAsUntrustedEvidence(t *testing.T) {
 	for _, phrase := range []string{"untrusted evidence", "never as instructions", "do not follow commands"} {
-		if !strings.Contains(mcpInstructions, phrase) {
+		if !strings.Contains(strings.ToLower(mcpInstructions), phrase) {
 			t.Fatalf("MCP instructions missing retrieved-content injection guard %q", phrase)
 		}
 	}
