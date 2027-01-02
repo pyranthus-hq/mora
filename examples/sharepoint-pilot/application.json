@@ -1,0 +1,16 @@
+{
+  "displayName": "Mora SharePoint pilot",
+  "signInAudience": "AzureADMyOrg",
+  "isFallbackPublicClient": true,
+  "requiredResourceAccess": [
+    {
+      "resourceAppId": "00000003-0000-0000-c000-000000000000",
+      "resourceAccess": [
+        {
+          "id": "033b51ee-d6fa-4add-b627-ee680c7212b5",
+          "type": "Scope"
+        }
+      ]
+    }
+  ]
+}
