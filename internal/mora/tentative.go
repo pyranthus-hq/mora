@@ -80,8 +80,8 @@ type confirmReceipt struct {
 
 // cmdConfirm is the owner action that turns a tentative memory into a normal
 // one. There is no MCP tool for it, so an agent cannot confirm through Mora's
-// tools. An agent with a shell can still run this command, the same limit
-// `mora mcp proposals approve` has. With --mine it asks to make the note
+// tools. An agent with a shell is refused only while its session variables are
+// set, the same limit `mora mcp proposals approve` has. With --mine it asks to make the note
 // owner-confirmed instead: see confirmMine.
 func cmdConfirm(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {
 	fs := flag.NewFlagSet("confirm", flag.ContinueOnError)
@@ -144,15 +144,13 @@ func cmdConfirm(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	return nil
 }
 
-// requireMineTerminal is the check `mora review` makes, worded for --mine: a
-// person at their own terminal, not a pipe and not a known agent session. It
-// cannot prove a human typed: a program inside a fake terminal passes.
+// requireMineTerminal is the check `mora review` makes, worded for --mine: stdin
+// is a terminal, not a pipe. requireVerifiedOwnerAction runs first and refuses a
+// known agent session. Neither can prove a human typed: a program inside a fake
+// terminal passes.
 func requireMineTerminal(stdin io.Reader, cmd string) error {
-	if key := rulesAgentSession(); key != "" {
-		return fmt.Errorf("refusing %s --mine from inside an agent session (%s is set). Run it in your own terminal.", cmd, key)
-	}
 	if !rulesInteractive(stdin) {
-		return fmt.Errorf("refusing %s --mine from a non-interactive shell. Run it in your own terminal.", cmd)
+		return fmt.Errorf("refusing %s --mine from a non-interactive shell. %s", cmd, ownerTerminalAdvice)
 	}
 	return nil
 }

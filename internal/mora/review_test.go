@@ -158,18 +158,17 @@ func TestReviewWalkKeepsRejectsAndSkips(t *testing.T) {
 
 func TestReviewWalkRefusesOutsideOwnTerminal(t *testing.T) {
 	cfg := reviewSetup(t)
-	withUnavailableOwnerVerifier(t)
 	id := reviewSaved(t, "Stay put")
 	clearAgentEnv(t)
 
 	_, err := reviewWalk(t, strings.NewReader("k\n"))
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if err == nil || err.Error() != reviewRefusal {
 		t.Fatalf("non-terminal: %v", err)
 	}
 	reviewTerminal(t)
 	t.Setenv("CLAUDECODE", "1")
 	_, err = reviewWalk(t, strings.NewReader("k\n"))
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if !errors.Is(err, errOwnerActionInAgentSession) {
 		t.Fatalf("agent session: %v", err)
 	}
 	if !reviewTentative(t, cfg, id) {

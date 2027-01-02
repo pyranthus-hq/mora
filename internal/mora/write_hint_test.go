@@ -27,7 +27,7 @@ func TestWriteHintsThatAPlainNoteIsUnconfirmed(t *testing.T) {
 	const hint = "saved as unconfirmed"
 
 	reviewTerminal(t)
-	if _, errText := writeHintRun(t, "", args...); !strings.Contains(errText, hint) || !strings.Contains(errText, "trusted native verifier") {
+	if _, errText := writeHintRun(t, "", args...); !strings.Contains(errText, hint) || !strings.Contains(errText, "--mine") {
 		t.Fatalf("terminal: no hint on stderr: %q", errText)
 	}
 	if out, _ := writeHintRun(t, "", args...); strings.Contains(out, hint) {

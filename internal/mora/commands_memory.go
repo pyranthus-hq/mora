@@ -121,8 +121,9 @@ func cmdWrite(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 	// never silently loses its write. createMemory sets m.ID and m.Path.
 	var op pendingOp
 	var opts []createOption
-	// Raw CLI capture follows the configured policy even when no environment
-	// marker identifies the caller. Markers are not authority evidence.
+	// A plain write follows the configured policy for every caller, in and outside
+	// an agent session. Only --mine asks the owner rule, which reads the markers of
+	// an agent session.
 	tentative := false
 	if *mine {
 		if !askOwner(stderr, stdin, m, "Save this as your own statement?") {
@@ -164,7 +165,7 @@ func cmdWrite(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 		if lerr := appendAgentWriteLog(cfg, time.Now(), "write", m, "cli"); lerr != nil {
 			fmt.Fprintf(stderr, "warning: memory %s saved, but %s could not be appended: %v\n", m.ID, agentWriteLogName, lerr)
 		}
-		fmt.Fprintln(stderr, "saved as a tentative capture: it stays out of authoritative recall until a verified owner decision is available")
+		fmt.Fprintln(stderr, "saved as a tentative capture: it stays out of authoritative recall until the owner confirms it with `mora review` in their own terminal")
 	}
 	m = decorateDecision(m, time.Now())
 	done := func(indexed bool) error {
@@ -179,7 +180,7 @@ func cmdWrite(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 			// own note, but without --mine it is stored as unconfirmed. Say so
 			// once, on stderr. Agents, pipes and --json never get the hint.
 			if !tentative && rulesInteractive(stdin) {
-				fmt.Fprintln(stderr, "note: saved as unconfirmed. Owner-confirmed promotion requires a trusted native verifier.")
+				fmt.Fprintln(stderr, "note: saved as unconfirmed. Pass --mine to save it as your own statement (it asks you to confirm here).")
 			}
 			return nil
 		}

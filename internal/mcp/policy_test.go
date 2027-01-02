@@ -48,6 +48,9 @@ func TestMutationAction(t *testing.T) {
 		if action != tc.action {
 			t.Errorf("(%s,%s) action=%q", tc.policy, tc.tool, action)
 		}
+		if err != nil && strings.Contains(err.Error(), "mcp-write-policy") {
+			t.Errorf("(%s,%s) tells an agent to change the policy: %v", tc.policy, tc.tool, err)
+		}
 		if tc.errContains == "" && err != nil {
 			t.Errorf("(%s,%s) err=%v", tc.policy, tc.tool, err)
 		}

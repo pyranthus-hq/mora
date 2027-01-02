@@ -168,9 +168,9 @@ mora write --mine --scope project:my-app --type decision \
 mora brief --project .
 ```
 
-`--mine` (and `mora review` below) ask a question at a real terminal and refuse inside an agent session or an IDE-agent terminal, so run them in a plain terminal window.
+`--mine` (and `mora review` below) ask a question at a real terminal and refuse inside a Claude Code or Codex session, so run them in a plain terminal window. Every other command that decides for you (`mora confirm`, `mora mcp proposals approve` and `reject`, `mora forget`, `mora teach`, `mora merge`) refuses there too.
 
-Without `--mine`, `mora write` saves the note but the brief lists it under `Notes, not instructions`, not under `Owner rules`. At a terminal, outside an agent session, it prints one extra stderr line saying so and pointing at `--mine`. Run from inside an agent session (`CLAUDECODE`, `CODEX_SANDBOX` and the other session variables `--mine` refuses on), it saves the note as an unreviewed agent note instead, tagged `mora-tentative`: it waits in `mora review`, stays out of the prompt-recall hook (a project decision can still show in the session brief under `Notes, not instructions`), and prints one stderr line saying so. `mora confirm <id>` and `mora mcp proposals approve` refuse inside an agent session too. Run inside a bound folder, `mora write` defaults to that project's scope and says so on stderr; `--scope` overrides it.
+Without `--mine`, `mora write` saves the note as unconfirmed. Under the default write policy a note that passes the hold checks gets the `mora-tentative` tag in any terminal, and one stderr line says so; a held note goes to the proposal queue. It waits in `mora review` and stays out of the prompt-recall hook; a project decision can still show in the session brief under `Notes, not instructions`, not under `Owner rules`. Run inside a bound folder, `mora write` defaults to that project's scope and says so on stderr; `--scope` overrides it.
 
 ### 3. Inspect delivery, review agent notes, or undo
 
@@ -248,12 +248,12 @@ What Mora does **not** do:
 
 ## Agent write policy
 
-This policy governs the MCP `write_memory` and `delete_memory` tools, the loopback HTTP `/call` route, and paired companion captures. It does not gate connectors, tasks, or `mora teach` in your terminal, and `mora write` only inside an agent session (see the table):
+This policy governs the MCP `write_memory` and `delete_memory` tools, the loopback HTTP `/call` route, and paired companion captures. It also decides what a plain `mora write` or `mora handoff write` does, and inside a Claude Code or Codex session it gates `mora delete`, `mora undo` and task changes. In your own terminal those three work under every policy. It does not gate connectors or `mora teach`:
 
 | How it is saved | Waits for your approval? |
 | --- | --- |
-| `mora write` in Terminal | No. Saved at once (`--mine` marks it owner-confirmed after you confirm in your terminal). Run inside an agent session, it saves tentative like an MCP write and waits for `mora review`; it does not run the hold checks. |
-| `mora handoff write` | No. Saved at once as `type: handoff` (`--mine` marks it owner-confirmed). |
+| `mora write` in Terminal | Without `--mine` it follows the policy like an MCP write: by default it saves as tentative or is held, and waits for `mora review`. With `--mine` it is saved at once and marked owner-confirmed after you confirm in your terminal. |
+| `mora handoff write` | The same as `mora write`, saved as `type: handoff`. |
 | Connectors (files, mail, calendar, messages, GitHub) | No. Saved at once as read-only source evidence. |
 | `mora teach ... --yes` corrections | No. Saved at once, and reversible with `mora teach undo`. |
 | An agent's `write_memory` call over MCP | **Default (`tentative`):** low-risk notes save at once with a `mora-tentative` tag (`save now, review later` via `mora review`). High-risk notes wait in the proposal queue. Under `propose`, all agent writes wait for approval. |
@@ -273,8 +273,8 @@ Run `mora review` in your own terminal to step through saved tentative notes and
 **Honest limits:**
 
 - The deterministic hold filter is coarse. It does not catch a false claim written in plain words.
-- An agent that can run shell commands can invoke `mora write`, `mora confirm`, or `mora mcp proposals approve` directly, so MCP write policy is not a sandbox against a shell-capable agent.
-- `mora review` and `--mine` check stdin and known Claude Code / Codex session variables, not every IDE harness, and a process using a pseudo-terminal or writing vault files directly can forge the owner-confirmed tag. It is a review record, not a cryptographic signature.
+- An agent that can run shell commands can invoke `mora write` directly, and `mora confirm` or `mora mcp proposals approve` if it hides its session variables, so MCP write policy is not a sandbox against a shell-capable agent.
+- The check on your decisions reads the session variables of Claude Code and Codex; `mora review` and `--mine` also need a terminal. It does not stop an agent that hides its variables and uses a false terminal, another agent such as Cursor, or any other program that runs as you and writes vault files directly. Owner-confirmed is a review record, not a cryptographic signature.
 - `mora teach memory retract` and `mora teach undo` hide a memory from current retrieval and keep history; `mora undo <id>` deletes an agent-written file and logs the undo. Neither erases text from agents or shared peers that already read it.
 
 ### Switching policy (`tentative`, `propose`, `open`, `readonly`)
@@ -285,6 +285,8 @@ mora config mcp-write-policy propose   # agents can only propose through MCP; wr
 mora config mcp-write-policy open      # agent writes save at once; MCP deletes allowed
 mora config mcp-write-policy readonly  # agent writes and deletes refused
 ```
+
+Inside a Claude Code or Codex session Mora refuses a change to a looser policy. Run that command in your own terminal.
 
 To inspect and decide held proposals directly:
 

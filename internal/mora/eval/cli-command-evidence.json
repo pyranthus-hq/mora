@@ -341,7 +341,7 @@
         "json": {"status": "test", "tests": ["TestCLIRegistryJSONSurfacesAreByteClean/config/--json"], "reason": "config show supports JSON; setters return text."},
         "state": {"status": "test", "tests": ["TestCoreA_CmdConfigShowAndSet", "TestCoreA_WriteConfigPreservesForeignLines", "TestMCPWritePolicyConfigRoundTripAndRejectsInvalid"]},
         "error": {"status": "test", "tests": ["TestCoreA_LoadConfigErrorPropagates", "TestCoreA_FlagParseErrors", "TestMCPWritePolicyConfigRoundTripAndRejectsInvalid"]},
-        "refusal": {"status": "not_applicable", "reason": "Configuration setters validate values but have no separate permission prompt."}
+        "refusal": {"status": "test", "tests": ["TestAgentSessionCannotLoosenTheWritePolicy"]}
       }
     },
     {
@@ -594,7 +594,7 @@
         "json": {"status": "test", "tests": ["TestRulesListJSON"], "reason": "list --json emits mora.rules.list; the other rules commands print text."},
         "state": {"status": "test", "tests": ["TestRulesApproveCompilesActive", "TestRulesEditedFileShowsChangedAndCompileDrops", "TestRulesOffRemovesFromActive", "TestRulesImportRefusesReplayAfterOff"]},
         "error": {"status": "test", "tests": ["TestRulesAddRejectsPythonOnlySyntax", "TestRulesApproveWrongIDRefuses", "TestRulesVerifyRefusesTamperedGrant"]},
-        "refusal": {"status": "test", "tests": ["TestRulesApproveRefusesNonInteractive", "TestRulesApproveRefusesInsideAgentSession", "TestRulesGrantRefusesInsideAgentSession", "TestRulesImportNeedsAPersonWhenSignersAreWritable"]}
+        "refusal": {"status": "test", "tests": ["TestRulesApproveRefusesNonInteractive", "TestRulesApproveRefusesInsideAgentSession", "TestRulesGrantRefusesOutsideOwnTerminal", "TestRulesImportNeedsAPersonWhenSignersAreWritable"]}
       }
     },
     {

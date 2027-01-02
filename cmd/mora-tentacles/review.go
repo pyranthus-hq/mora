@@ -184,9 +184,14 @@ func reviewAct(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := command(ctx, moraBin(), cmd...); err != nil {
+	var stderr bounded
+	if _, err := commandStderr(ctx, &stderr, moraBin(), cmd...); err != nil {
 		if ctx.Err() != nil {
 			return fail("Mora took too long. Refresh to see what changed.")
+		}
+		// Only the code is read. The text of Mora can name private things.
+		if strings.Contains(stderr.String(), "ERR_OWNER_ACTION_IN_AGENT_SESSION") {
+			return fail("Nothing changed. Mora Status was started from an agent session, and Mora refuses owner actions there. Quit Mora Status and open it from Finder.")
 		}
 		return fail("Mora could not complete the action. This version of Status may lack the owner verification or write authority required by Mora. Refresh to see what changed.")
 	}

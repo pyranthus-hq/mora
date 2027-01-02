@@ -177,6 +177,17 @@ func TestReviewActOwnerRefusalExplainsCompatibilityWithoutLeaking(t *testing.T) 
 	}
 }
 
+func TestReviewActInAgentSessionSaysOpenFromFinder(t *testing.T) {
+	fakeMora(t, "echo 'mora: ERR_OWNER_ACTION_IN_AGENT_SESSION: secret /private/path' >&2\nexit 1\n")
+	out, stderr, err := capture(t, func() error { return reviewAct([]string{"keep", "saved", "mem_1"}) })
+	if err == nil || !strings.Contains(out, "started from an agent session") || !strings.Contains(out, "open it from Finder") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if strings.Contains(out+stderr, "secret") || strings.Contains(out+stderr, "/private/path") || strings.Contains(out+stderr, "ERR_OWNER") {
+		t.Fatalf("child output leaked: %q %q", out, stderr)
+	}
+}
+
 func TestReviewListFlagsRedactedAndUnreadableNotes(t *testing.T) {
 	list := `{"notes":[{"id":"p_1","kind":"held","scope":"g","type":"t","title":"a"},{"id":"p_2","kind":"held","scope":"g","type":"t","title":"b"},{"id":"mem_3","kind":"saved","scope":"g","type":"t","title":"c"}]}`
 	fakeMora(t, `case "$1 $2 $3 $4" in

@@ -36,33 +36,46 @@ func configMCPWritePolicy(c Config) string {
 }
 
 // cliCaptureAction applies the configured mutation policy to raw CLI capture.
-// It is intentionally independent of environment markers: those describe a
-// caller, not authority or the configured storage disposition.
+// Capture itself reads no environment marker. The task, delete and undo gates
+// below do: they ask the owner rule first, and that rule reads the markers of an
+// agent session. They come here only when it refuses. See owner_action.go for
+// what the markers do not prove.
 func cliCaptureAction(cfg Config) (string, error) {
 	return mcppkg.MutationAction(configMCPWritePolicy(cfg), "write_memory")
 }
 
+// cliTaskMutationAllowed lets the owner change tasks under every write policy.
+// Inside an agent session the configured policy still decides.
 func cliTaskMutationAllowed(cfg Config) error {
+	owner := requireVerifiedOwnerAction(ownerAction{Kind: "task.write"})
+	if owner == nil {
+		return nil
+	}
 	action, err := cliCaptureAction(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w. %w", err, owner)
 	}
 	if action != mcppkg.ActionExecute {
-		return fmt.Errorf("task mutation refused: mcp_write_policy=%s; tasks have no exact pending-operation queue yet", configMCPWritePolicy(cfg))
+		return fmt.Errorf("task mutation refused: mcp_write_policy=%s; tasks have no exact pending-operation queue yet. %w", configMCPWritePolicy(cfg), owner)
 	}
 	return nil
 }
 
-// cliDestructiveMutationAllowed keeps irreversible raw CLI operations inside
+// cliDestructiveMutationAllowed lets the owner delete and undo under every write
+// policy. Inside an agent session it keeps these irreversible operations inside
 // the same explicit policy boundary as capture. --force changes undo's target
 // eligibility only; it never grants mutation authority.
 func cliDestructiveMutationAllowed(cfg Config, operation string) error {
+	owner := requireVerifiedOwnerAction(ownerAction{Kind: "memory." + operation})
+	if owner == nil {
+		return nil
+	}
 	action, err := cliCaptureAction(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w. %w", err, owner)
 	}
 	if action != mcppkg.ActionExecute {
-		return fmt.Errorf("%s refused: mcp_write_policy=%s does not authorize destructive CLI mutations", operation, configMCPWritePolicy(cfg))
+		return fmt.Errorf("%s refused: mcp_write_policy=%s does not authorize destructive CLI mutations. %w", operation, configMCPWritePolicy(cfg), owner)
 	}
 	return nil
 }
@@ -97,15 +110,27 @@ func stageCLICapture(cfg Config, m Memory, heldBecause []string) (any, error) {
 	return stageMCPWriteProposalHeld(cfg, args, "cli", heldBecause)
 }
 
+// writePolicyRank orders the write policies from strictest to loosest.
+var writePolicyRank = map[string]int{mcpWritePolicyReadonly: 0, mcpWritePolicyPropose: 1, mcppkg.WritePolicyTentative: 2, mcpWritePolicyOpen: 3}
+
+// requireOwnerToLoosenWritePolicy makes a change to a looser write policy an
+// owner action. The policy decides what an agent session may do, so a session
+// must not widen it. The same or a stricter policy needs no owner.
+func requireOwnerToLoosenWritePolicy(from, to, kind, target string) error {
+	if writePolicyRank[to] <= writePolicyRank[from] {
+		return nil
+	}
+	return requireVerifiedOwnerAction(ownerAction{Kind: kind, TargetID: target})
+}
+
 // agentWritePolicy is the write mode a profile-bound call really gets: the
 // stricter of the vault's mcp_write_policy and the profile's own write
 // setting (readonly < propose < tentative < open). A profile can narrow the
 // vault but never widen it. The handshake and dispatch both call this, so the
 // text and the authority agree (AGENTS.md rule 3).
 func agentWritePolicy(vault, profile string) string {
-	rank := map[string]int{mcpWritePolicyReadonly: 0, mcpWritePolicyPropose: 1, mcppkg.WritePolicyTentative: 2, mcpWritePolicyOpen: 3}
-	v, vok := rank[mcppkg.NormalizeWritePolicy(vault)]
-	p, pok := rank[profile]
+	v, vok := writePolicyRank[mcppkg.NormalizeWritePolicy(vault)]
+	p, pok := writePolicyRank[profile]
 	if !vok || !pok {
 		return mcpWritePolicyReadonly // unknown value: fail closed
 	}
@@ -326,6 +351,13 @@ func cmdMCPProposals(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		if err := refuseDashLedPositional("mcp proposals recover", "proposal id", args[1]); err != nil {
 			return err
+		}
+		// --close turns an unfinished approval into a rejection: a new decision.
+		// The other forms finish or reopen the one the owner made.
+		if closeIt {
+			if err := requireVerifiedOwnerAction(ownerAction{Kind: "proposal.reject", TargetID: args[1]}); err != nil {
+				return err
+			}
 		}
 		defer drainReconcileOrWarn(stderr)
 		text := stdout

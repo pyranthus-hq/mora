@@ -23,12 +23,9 @@ import (
 
 const rulesUsage = "usage: mora rules add|test|approve|off|list|compile|grant|verify|import"
 
-// rulesRefusal is printed when approve or off runs where an agent could have
-// typed it. Only a person at their own terminal may change what warns.
-const rulesRefusal = "refusing to change rule approval from a non-interactive shell or from inside an agent session. Run this in your own terminal."
-
-// rulesAgentRefusal names the variable that marked the shell as an agent's.
-const rulesAgentRefusal = "refusing to change rule approval from inside an agent session (%s is set). Run this in your own terminal."
+// rulesRefusal is printed when a rule approval changes without a terminal. Only
+// a person at their own terminal may change what warns.
+const rulesRefusal = "refusing to change rule approval from a non-interactive shell. " + ownerTerminalAdvice
 
 // rulesInteractive and rulesReadConfirm are swapped in tests. Production asks
 // for a real terminal on stdin, as confirmVaultRepoint does.
@@ -230,11 +227,9 @@ func rulesAgentSession() string {
 	return ""
 }
 
-// rulesRequireTerminal refuses unless a person is at their own terminal.
+// rulesRequireTerminal refuses unless stdin is a terminal. The agent session
+// check is requireVerifiedOwnerAction's, which every caller runs first.
 func rulesRequireTerminal(stdin io.Reader) error {
-	if key := rulesAgentSession(); key != "" {
-		return fmt.Errorf(rulesAgentRefusal, key)
-	}
 	if !rulesInteractive(stdin) {
 		return errors.New(rulesRefusal)
 	}
@@ -287,10 +282,10 @@ func rulesApprove(ctx context.Context, args []string, stdout io.Writer, stdin io
 		return errors.New("use mora rules off <id> to turn a rule off")
 	}
 	id := pos[0]
-	if err := rulesRequireTerminal(stdin); err != nil {
+	if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.approve", TargetID: id}); err != nil {
 		return err
 	}
-	if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.approve", TargetID: id}); err != nil {
+	if err := rulesRequireTerminal(stdin); err != nil {
 		return err
 	}
 	cfg, err := loadConfigFor(ctx)
@@ -347,10 +342,10 @@ func rulesOff(ctx context.Context, args []string, stdout io.Writer, stdin io.Rea
 		return errors.New("usage: mora rules off <id>")
 	}
 	id := pos[0]
-	if err := rulesRequireTerminal(stdin); err != nil {
+	if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.off", TargetID: id}); err != nil {
 		return err
 	}
-	if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.off", TargetID: id}); err != nil {
+	if err := rulesRequireTerminal(stdin); err != nil {
 		return err
 	}
 	cfg, err := loadConfigFor(ctx)

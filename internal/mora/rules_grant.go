@@ -73,6 +73,9 @@ func rulesGrant(ctx context.Context, args []string, stdout io.Writer, stdin io.R
 	if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.grant", TargetID: id}); err != nil {
 		return err
 	}
+	if err := rulesRequireTerminal(stdin); err != nil {
+		return err
+	}
 	cfg, err := loadConfigFor(ctx)
 	if err != nil {
 		return err
@@ -186,7 +189,7 @@ func rulesImport(ctx context.Context, args []string, stdout io.Writer, stdin io.
 		return err
 	}
 	trusted := rulesSignersTrusted(signerPath)
-	g, _, body, sig, err := rulesVerifyGrant(ctx, path, signerPath, *scope)
+	g, r, body, sig, err := rulesVerifyGrant(ctx, path, signerPath, *scope)
 	if err != nil {
 		return err
 	}
@@ -195,10 +198,13 @@ func rulesImport(ctx context.Context, args []string, stdout io.Writer, stdin io.
 		return err
 	}
 	if !trusted {
-		if err := rulesRequireTerminal(stdin); err != nil {
-			return err
-		}
 		if err := requireVerifiedOwnerAction(ownerAction{Kind: "rule.import", TargetID: g.Rule.ID, Revision: g.Rule.Hash}); err != nil {
+			return fmt.Errorf("%s is writable by this account, so a person must confirm: %w", *signers, err)
+		}
+		if err := rulesRequireTerminal(stdin); err != nil {
+			return fmt.Errorf("%s is writable by this account, so a person must confirm: %w", *signers, err)
+		}
+		if err := rulesConfirm(stdout, stdin, g.Rule.ID, rulesGrantLines(g, r)); err != nil {
 			return err
 		}
 	}

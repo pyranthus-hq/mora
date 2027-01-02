@@ -177,6 +177,9 @@ func cmdConfig(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if err != nil {
 			return err
 		}
+		if err := requireOwnerToLoosenWritePolicy(configMCPWritePolicy(cfg), policy, "policy.loosen", ""); err != nil {
+			return err
+		}
 		cfg.MCPWritePolicy = policy
 		key = "mcp-write-policy"
 	default:

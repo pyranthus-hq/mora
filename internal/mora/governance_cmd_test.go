@@ -144,7 +144,7 @@ func TestUnforget_RevokesSuppression(t *testing.T) {
 	}
 }
 
-func TestUnforget_RefusesWithoutVerifiedOwner(t *testing.T) {
+func TestUnforget_RefusesInsideAgentSession(t *testing.T) {
 	cfg := coreBIngestInitCfg(t)
 	entry, err := appendGovernanceEntry(cfg, govEntry{
 		Kind: govKindForget, Action: govActionSuppress,
@@ -153,9 +153,9 @@ func TestUnforget_RefusesWithoutVerifiedOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withUnavailableOwnerVerifier(t)
-	if err := cmdUnforget(testCtx(t), []string{entry.ID, "--yes"}, ioDiscard{}, ioDiscard{}); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("unforget without verifier = %v", err)
+	t.Setenv("CLAUDECODE", "1")
+	if err := cmdUnforget(testCtx(t), []string{entry.ID, "--yes"}, ioDiscard{}, ioDiscard{}); !errors.Is(err, errOwnerActionInAgentSession) {
+		t.Fatalf("unforget in an agent session = %v", err)
 	}
 	g, err := loadGovernance(cfg)
 	if err != nil || len(g.activeSuppress()) != 1 {

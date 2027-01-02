@@ -122,17 +122,25 @@ func TestRulesGrantVerifyImportRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRulesGrantRefusesInsideAgentSession(t *testing.T) {
+func TestRulesGrantRefusesOutsideOwnTerminal(t *testing.T) {
 	key, _ := grantTestKey(t, grantTestName)
 	withTempHome(t)
 	run(t, "rules", "add", "--id", "no-sudo", "--match", `^\s*sudo\b`, "--message", "Do not use sudo here.")
 	stubRulesTerminal(t, "no-sudo")
 	run(t, "rules", "approve", "no-sudo", "--mode", "warn")
-	t.Setenv("CLAUDECODE", "1")
-	_, err := runErr(t, "rules", "grant", "no-sudo", "--to", "team:platform", "--as", grantTestName, "--key", key)
-	if err == nil || !strings.Contains(err.Error(), "CLAUDECODE") {
-		t.Fatalf("err = %v", err)
+	refused := func(want string) {
+		t.Helper()
+		_, err := runErr(t, "rules", "grant", "no-sudo", "--to", "team:platform", "--as", grantTestName, "--key", key)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
 	}
+	rulesInteractive = func(io.Reader) bool { return false }
+	refused(rulesRefusal)
+	stubRulesTerminal(t, "another-rule")
+	refused("the typed id did not match")
+	t.Setenv("CLAUDECODE", "1")
+	refused("CLAUDECODE")
 	if found, _ := filepath.Glob(filepath.Join(mustConfig(t).VaultDir, "grants", "*")); len(found) != 0 {
 		t.Fatalf("files written: %v", found)
 	}
@@ -259,18 +267,26 @@ func TestRulesImportNeedsAPersonWhenSignersAreWritable(t *testing.T) {
 	withTempHome(t)
 	cfg := mustConfig(t)
 	stubSignersTrusted(t, false)
+	refused := func(want string) {
+		t.Helper()
+		_, err := runErr(t, "rules", "import", grant, "--signers", signers, "--scope", "factory:aeth-forge")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+		if _, err := os.Stat(rules.RulePath(cfg.VaultDir, "no-sudo")); !os.IsNotExist(err) {
+			t.Fatalf("rule file written: %v", err)
+		}
+	}
+	stubRulesTerminal(t, "no-sudo")
 	if err := os.Setenv("CLAUDECODE", "1"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runErr(t, "rules", "import", grant, "--signers", signers, "--scope", "factory:aeth-forge")
+	refused("inside an agent session")
 	os.Unsetenv("CLAUDECODE")
-	if err == nil || !strings.Contains(err.Error(), "inside an agent session") {
-		t.Fatalf("err = %v", err)
-	}
-	if _, err := os.Stat(rules.RulePath(cfg.VaultDir, "no-sudo")); !os.IsNotExist(err) {
-		t.Fatalf("rule file written: %v", err)
-	}
-	withTestVerifiedOwnerAction(t)
+	rulesInteractive = func(io.Reader) bool { return false }
+	refused("a person must confirm: " + rulesRefusal)
+	stubRulesTerminal(t, "another-rule")
+	refused("the typed id did not match")
 	stubRulesTerminal(t, "no-sudo")
 	run(t, "rules", "import", grant, "--signers", signers, "--scope", "factory:aeth-forge")
 	if ids := rulesActiveIDs(t, cfg); strings.Join(ids, ",") != "no-sudo" {
