@@ -18,7 +18,6 @@ func formatRecallContext(m []Memory, t float64, n time.Time) string {
 }
 func recallLine(m Memory, n time.Time) string { return RecallLine(m, n) }
 func clipRunes(s string, n int) string        { return ClipRunes(s, n) }
-func memoryAge(s string, n time.Time) string  { return MemoryAge(s, n) }
 func TestHk_SkipRecallPromptStopwordAfterLength(t *testing.T) {
 	if !skipRecallPrompt("      continue      ") {
 		t.Fatal("a padded stopword must still be skipped via the trim/lowercase switch")
@@ -50,7 +49,7 @@ func TestHk_FormatRecallContextSkipsBlankLine(t *testing.T) {
 
 func TestHk_FormatRecallContextByteLimit(t *testing.T) {
 	now := time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
-	bigTitle := strings.Repeat("A", 420) // ~420 bytes/line, so line 2 blows the 800 cap
+	bigTitle := strings.Repeat("A", 320) // ~320 bytes/line, so line 2 blows the 800 cap
 	body := strings.Repeat("word ", 80)
 	mems := []Memory{
 		{ID: "first", Title: bigTitle, Source: "test", CreatedAt: now.Format(time.RFC3339), Text: body, Score: -1},
@@ -86,7 +85,7 @@ func TestHk_RecallLineFallbacks(t *testing.T) {
 
 	// Empty title -> id is used as the title; empty source -> "memory"; scope appended.
 	line = recallLine(Memory{ID: "xyz", Source: "", Scope: "proj", CreatedAt: created, Text: "some body"}, now)
-	if !strings.Contains(line, "- xyz [memory/proj,") {
+	if !strings.Contains(line, "- xyz [memory, scope: proj,") {
 		t.Fatalf("title/source fallbacks wrong, got %q", line)
 	}
 	if !strings.Contains(line, "id: xyz") || !strings.Contains(line, "some body") {
@@ -107,25 +106,6 @@ func TestHk_ClipRunes(t *testing.T) {
 	// Multi-byte runes must be counted by rune, not byte.
 	if got := clipRunes("héllo wörld", 4); got != "héll..." {
 		t.Fatalf("clipRunes rune counting = %q, want %q", got, "héll...")
-	}
-}
-
-func TestHk_MemoryAge(t *testing.T) {
-	now := time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
-	cases := []struct {
-		created string
-		want    string
-	}{
-		{"not-a-timestamp", "unknown"},
-		{now.Add(48 * time.Hour).Format(time.RFC3339), "in the future"},
-		{now.Format(time.RFC3339), "today"},
-		{now.Add(-25 * time.Hour).Format(time.RFC3339), "1d"},
-		{now.Add(-72 * time.Hour).Format(time.RFC3339), "3d"},
-	}
-	for _, c := range cases {
-		if got := memoryAge(c.created, now); got != c.want {
-			t.Fatalf("memoryAge(%q) = %q, want %q", c.created, got, c.want)
-		}
 	}
 }
 

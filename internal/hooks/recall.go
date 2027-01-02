@@ -2,19 +2,22 @@ package hooks
 
 import (
 	"fmt"
-	"github.com/pyranthus-hq/mora/internal/memory"
-	searchpkg "github.com/pyranthus-hq/mora/internal/search"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pyranthus-hq/mora/internal/memory"
+	"github.com/pyranthus-hq/mora/internal/recency"
+	searchpkg "github.com/pyranthus-hq/mora/internal/search"
 )
 
 const RecallLimit = 3
 const RecallByteLimit = 800
 
 // RecallSnippetRunes bounds one recall line's preview of the memory body.
-const RecallSnippetRunes = 180
+const RecallSnippetRunes = 240
 
 var recallStopwords = map[string]bool{
 	"use": true, "using": true, "used": true, "uses": true,
@@ -124,17 +127,16 @@ func foldRecallWord(w string) string {
 // that rare reports as rare in the index. rare may be nil, and must answer
 // false when it cannot tell.
 func RecallOverlapOK(m memory.Memory, prompt string, rare func(token string) bool) bool {
-	want := RecallTokens(prompt)
+	return recallOverlapOK(m, RecallTokens(prompt), rare, false)
+}
+
+func recallOverlapOK(m memory.Memory, want []string, rare func(string) bool, strict bool) bool {
 	if len(want) == 0 {
 		return false
 	}
 	body := map[string]bool{}
 	for _, w := range recallWords(m.Title+" "+m.Text, false) {
 		body[w] = true
-	}
-	title := map[string]bool{}
-	for _, w := range recallWords(m.Title, false) {
-		title[w] = true
 	}
 	var hits []string
 	for _, w := range want {
@@ -144,6 +146,13 @@ func RecallOverlapOK(m memory.Memory, prompt string, rare func(token string) boo
 	}
 	if len(hits) >= min(2, len(want)) {
 		return true
+	}
+	if strict || len(hits) == 0 {
+		return false
+	}
+	title := map[string]bool{}
+	for _, w := range recallWords(m.Title, false) {
+		title[w] = true
 	}
 	for _, w := range hits {
 		if title[w] || (rare != nil && rare(w)) {
@@ -175,8 +184,8 @@ func FormatRecallContext(mems []memory.Memory, threshold float64, now time.Time)
 }
 
 // FormatRecallContextFor renders up to RecallLimit lines within RecallByteLimit
-// bytes. Each preview is centered on the earliest query match in the body, so
-// a match past the first RecallSnippetRunes runes is what the agent sees. A
+// bytes. It prefers an explicitly signposted decision passage to the first
+// query match. A
 // row whose Score is above threshold is skipped; callers must hand it BM25
 // costs (lower is better), not fused scores.
 func FormatRecallContextFor(mems []memory.Memory, query string, threshold float64, now time.Time) string {
@@ -204,6 +213,7 @@ const recallHeader = "[Mora recall]\nBefore editing, open any relevant record be
 func FormatRecallContextWithin(mems []memory.Memory, query string, threshold float64, now time.Time, maxBytes int) (string, []string) {
 	var b strings.Builder
 	var ids []string
+	want := RecallTokens(query)
 	for _, m := range mems {
 		if len(ids) >= RecallLimit {
 			break
@@ -211,8 +221,12 @@ func FormatRecallContextWithin(mems []memory.Memory, query string, threshold flo
 		if m.Score > threshold {
 			continue
 		}
-		// Normalize before sizing so JSON cannot enlarge an invalid UTF-8 line.
-		line := strings.ToValidUTF8(RecallLineFor(m, query, now), "�")
+		// A title-only or rare single-token match can lead the hint, but
+		// an extra line must meet the normal overlap requirement on its own.
+		if len(ids) > 0 && len(want) > 0 && !recallOverlapOK(m, want, nil, true) {
+			continue
+		}
+		line := RecallLineFor(m, query, now)
 		if line == "" {
 			continue
 		}
@@ -222,7 +236,7 @@ func FormatRecallContextWithin(mems []memory.Memory, query string, threshold flo
 		} else {
 			nextLen++
 		}
-		if nextLen > maxBytes {
+		if nextLen+len(recallFooter) > min(maxBytes, RecallByteLimit) {
 			break
 		}
 		if b.Len() == 0 {
@@ -232,6 +246,9 @@ func FormatRecallContextWithin(mems []memory.Memory, query string, threshold flo
 		}
 		b.WriteString(line)
 		ids = append(ids, m.ID)
+	}
+	if len(ids) > 0 {
+		b.WriteString(recallFooter)
 	}
 	return b.String(), ids
 }
@@ -267,31 +284,79 @@ func RecallLine(m memory.Memory, now time.Time) string {
 	return RecallLineFor(m, "", now)
 }
 
-// RecallLineFor renders one cited recall line whose preview is centered on the
-// earliest whole-token query match, the same windowing search_memory uses.
-// With no query or no body match it keeps the head of the body.
-func RecallLineFor(m memory.Memory, query string, now time.Time) string {
-	snippet := strings.Join(strings.Fields(m.Text), " ")
+const recallFooter = "\n[/Mora recall]"
+
+var decisionPassage = regexp.MustCompile(`(?im)^[ \t#>*_-]*(?:(?:final[ \t]+)?(?:decision|resolution)[ \t*_]*:|(?:we|I)[ \t]+(?:decided|agreed)\b)`)
+
+var recallDelimiters = strings.NewReplacer("[Mora recall]", "［Mora recall］", "[/Mora recall]", "［/Mora recall］", "[", "［", "]", "］", "<", "‹", ">", "›")
+
+// recallField keeps every record field on its own rendered line and prevents
+// record text from supplying the frame's delimiters.
+func recallField(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r), unicode.Is(unicode.Variation_Selector, r):
+			return -1
+		default:
+			return r
+		}
+	}, s)
+	return recallDelimiters.Replace(s)
+}
+
+// RecallLineFor prefers the last explicitly signposted decision passage.
+// A record without one retains a bounded query-centered preview.
+func RecallLineFor(m memory.Memory, query string, _ time.Time) string {
+	if m.ID == "" || recallField(m.ID) != m.ID || strings.ContainsAny(m.ID, " ,") {
+		return ""
+	}
+	title := strings.TrimSpace(recallField(m.Title))
+	body := m.Text
+	matches := decisionPassage.FindAllStringIndex(body, -1)
+	if len(matches) > 0 {
+		body, _, _ = strings.Cut(body[matches[len(matches)-1][0]:], "\n\n")
+		query = ""
+	}
+	snippet := strings.Join(strings.Fields(recallField(body)), " ")
 	if snippet == "" {
-		snippet = strings.TrimSpace(m.Title)
+		snippet = title
 	}
 	if snippet == "" {
 		return ""
 	}
-	snippet = recallSnippet(snippet, query)
-	title := strings.TrimSpace(m.Title)
 	if title == "" {
 		title = m.ID
 	}
-	provenance := m.Source
-	if provenance == "" {
-		provenance = "memory"
+	source := strings.TrimSpace(recallField(m.Source))
+	if source == "" {
+		source = "memory"
 	}
+	details := []string{source}
 	if m.Scope != "" {
-		provenance += "/" + m.Scope
+		details = append(details, "scope: "+recallField(m.Scope))
 	}
-	return fmt.Sprintf("- %s [%s, age: %s, id: %s]: %s", title, provenance, MemoryAge(m.CreatedAt, now), m.ID, snippet)
+	if date := recallContentDate(m); date != "" {
+		details = append(details, "date: "+date)
+	}
+	details = append(details, "id: "+m.ID)
+	return fmt.Sprintf("- %s [%s]: %s", title, strings.Join(details, ", "), recallSnippet(snippet, query))
 }
+
+func recallContentDate(m memory.Memory) string {
+	if m.Decision != nil {
+		if date, ok := recency.Instant(m.Decision.AsOf); ok {
+			return date.Format(time.DateOnly)
+		}
+	}
+	occurredAt, _ := m.Meta["occurred_at"].(string)
+	if at, ok := recency.Instant(occurredAt); ok {
+		return at.Format(time.DateOnly)
+	}
+	return ""
+}
+
 func recallSnippet(flat, query string) string {
 	if strings.TrimSpace(query) == "" || utf8.RuneCountInString(flat) <= RecallSnippetRunes {
 		return ClipRunes(flat, RecallSnippetRunes)
@@ -317,24 +382,6 @@ func ClipRunes(s string, limit int) string {
 		count++
 	}
 	return strings.TrimSpace(b.String()) + "..."
-}
-func MemoryAge(createdAt string, now time.Time) string {
-	t, err := time.Parse(time.RFC3339, createdAt)
-	if err != nil {
-		return "unknown"
-	}
-	if t.After(now) {
-		return "in the future"
-	}
-	days := int(now.Sub(t).Hours() / 24)
-	switch days {
-	case 0:
-		return "today"
-	case 1:
-		return "1d"
-	default:
-		return fmt.Sprintf("%dd", days)
-	}
 }
 func PrependBanner(banner, body string) string {
 	switch {

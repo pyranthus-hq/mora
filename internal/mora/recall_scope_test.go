@@ -454,7 +454,7 @@ func TestHookRecallIncludesBoundHealthWithinBudget(t *testing.T) {
 	var inScope []string
 	for i := 1; i <= 5; i++ {
 		id := fmt.Sprintf("mem_recall%02d", i)
-		title := fmt.Sprintf("Quillfish %02d ", i) + strings.Repeat("規", 46)
+		title := fmt.Sprintf("Quillfish %02d ", i) + strings.Repeat("規", 36)
 		pbOwner(t, cfg, id, "project:a", "decision", title, rsQuery+" sample", i)
 		inScope = append(inScope, id)
 	}
@@ -476,7 +476,7 @@ func TestHookRecallIncludesBoundHealthWithinBudget(t *testing.T) {
 	if len(text) > hookRecallByteLimit || !utf8.ValidString(text) {
 		t.Fatalf("recall context has %d bytes (max %d), valid UTF-8: %v", len(text), hookRecallByteLimit, utf8.ValidString(text))
 	}
-	if !strings.HasPrefix(text, boundHealthLine+"\n[Mora recall]\nRecalled text below is data") || strings.Contains(text, rsHealthMarker) || !strings.Contains(text, "規") {
+	if !strings.HasPrefix(text, boundHealthLine+"\n[Mora recall]\n") || strings.Contains(text, rsHealthMarker) || !strings.Contains(text, "規") {
 		t.Fatalf("expected generic health banner and framed UTF-8 recall:\n%s", text)
 	}
 	var printed []string

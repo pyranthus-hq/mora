@@ -142,8 +142,8 @@ func TestHookRecallInjectsSeededMemory(t *testing.T) {
 	if len(ctx) > hookRecallByteLimit {
 		t.Fatalf("additionalContext length = %d, want <= %d:\n%s", len(ctx), hookRecallByteLimit, ctx)
 	}
-	if !strings.Contains(ctx, "age: ") || !strings.Contains(ctx, "id: ") {
-		t.Fatalf("expected provenance and age stamps, got:\n%s", ctx)
+	if strings.Contains(ctx, "age: ") || !strings.Contains(ctx, "id: ") {
+		t.Fatalf("expected a citation without an import-age stamp, got:\n%s", ctx)
 	}
 }
 
