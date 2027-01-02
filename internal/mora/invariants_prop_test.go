@@ -91,6 +91,16 @@ func vaultBytes(rt *rapid.T, cfg Config) map[string]string {
 func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	pinRapid(t, 50)
 	base := propConfig(t)
+	// A connected default account is what keeps its unsuffixed files.
+	var sources []Source
+	for _, typ := range []string{"gmail", "calendar"} {
+		for _, account := range []string{"", "home", "work"} {
+			sources = append(sources, Source{Name: typ + "-" + account, Type: typ, Account: account})
+		}
+	}
+	if err := saveSources(base, sources); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	type fetched struct {
 		item    memory.Item
@@ -98,12 +108,7 @@ func TestPropResyncOfSameDataChangesNothing(t *testing.T) {
 	}
 	item := rapid.Custom(func(rt *rapid.T) fetched {
 		id := rapid.SampledFrom([]string{"a", "A1", "a_1", "b/2"}).Draw(rt, "id")
-		// An object belongs either to the default account or to named ones.
-		// Default plus named for one object is outside this test.
-		var account string
-		if id == "a_1" || id == "b/2" {
-			account = rapid.SampledFrom([]string{"home", "work"}).Draw(rt, "account")
-		}
+		account := rapid.SampledFrom([]string{"", "home", "work"}).Draw(rt, "account")
 		return fetched{account: account, item: memory.Item{
 			Kind:       rapid.SampledFrom([]memory.ItemKind{"gmail_thread", "calendar_event"}).Draw(rt, "kind"),
 			ProviderID: id,
