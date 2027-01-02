@@ -454,7 +454,7 @@ func TestHookRecallIncludesBoundHealthWithinBudget(t *testing.T) {
 	var inScope []string
 	for i := 1; i <= 5; i++ {
 		id := fmt.Sprintf("mem_recall%02d", i)
-		title := fmt.Sprintf("Quillfish %02d ", i) + strings.Repeat("規", 36)
+		title := fmt.Sprintf("Quillfish %02d ", i) + strings.Repeat("規", 46)
 		pbOwner(t, cfg, id, "project:a", "decision", title, rsQuery+" sample", i)
 		inScope = append(inScope, id)
 	}

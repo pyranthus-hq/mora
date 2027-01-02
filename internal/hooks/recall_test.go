@@ -49,7 +49,7 @@ func TestHk_FormatRecallContextSkipsBlankLine(t *testing.T) {
 
 func TestHk_FormatRecallContextByteLimit(t *testing.T) {
 	now := time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
-	bigTitle := strings.Repeat("A", 320) // ~320 bytes/line, so line 2 blows the 800 cap
+	bigTitle := strings.Repeat("A", 420) // ~420 bytes/line, so line 2 blows the 800 cap
 	body := strings.Repeat("word ", 80)
 	mems := []Memory{
 		{ID: "first", Title: bigTitle, Source: "test", CreatedAt: now.Format(time.RFC3339), Text: body, Score: -1},
@@ -85,7 +85,7 @@ func TestHk_RecallLineFallbacks(t *testing.T) {
 
 	// Empty title -> id is used as the title; empty source -> "memory"; scope appended.
 	line = recallLine(Memory{ID: "xyz", Source: "", Scope: "proj", CreatedAt: created, Text: "some body"}, now)
-	if !strings.Contains(line, "- xyz [memory, scope: proj,") {
+	if !strings.Contains(line, "- xyz [memory, proj,") {
 		t.Fatalf("title/source fallbacks wrong, got %q", line)
 	}
 	if !strings.Contains(line, "id: xyz") || !strings.Contains(line, "some body") {
