@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -42,10 +43,10 @@ import (
 //  4. Currency: a strictly NEWER last_synced on the legacy file keeps it (the
 //     vault is user evidence; the migration may only retire evidence that the
 //     canonical file carries at least as currently).
-//  5. No default source of that type is configured, enabled or not. A source
-//     list that cannot be read keeps the file.
-//  6. The canonical file has the same title, text, scope and tags, so an owner
-//     edit (or an older version of the item) is never lost.
+//  5. The source list names this account's source and no default source of that
+//     type, enabled or not. A missing or unreadable list keeps the file.
+//  6. The canonical file holds all the legacy file says (holdsAll), so an owner
+//     edit or an older version of the item is not lost.
 //
 // Every failure mode is a no-op with a stderr warning, never a sync error:
 // migration is best-effort cleanup, and the rebuild-side twin defense
@@ -95,14 +96,22 @@ func migrateLegacyInstanceFile(cfg Config, mm memory.MappedMemory) {
 		warnLegacyInstance("source list unreadable; leaving in place", legacyPath, canonicalPath, err)
 		return
 	}
-	if slices.ContainsFunc(sources, func(s Source) bool { return s.Type == mm.Provider && s.Account == "" }) {
+	connected := func(account string) bool {
+		return slices.ContainsFunc(sources, func(s Source) bool { return s.Type == mm.Provider && s.Account == account })
+	}
+	if connected("") {
 		return // the default account's live copy
+	}
+	if !connected(mm.Account) {
+		// A missing source list reads as empty, which proves nothing.
+		warnLegacyInstance("source list does not name this account; leaving in place", legacyPath, canonicalPath, nil)
+		return
 	}
 	if legacyInstanceNewer(parsed.LastSynced, mm.LastSynced) {
 		warnLegacyInstance("legacy file has a newer last_synced; leaving in place", legacyPath, canonicalPath, nil)
 		return
 	}
-	if parsed.Title != canon.Title || parsed.Text != canon.Text || parsed.Scope != canon.Scope || !slices.Equal(parsed.Tags, canon.Tags) {
+	if !holdsAll(canon, parsed) {
 		warnLegacyInstance("legacy file differs from the canonical; leaving in place", legacyPath, canonicalPath, nil)
 		return
 	}
@@ -130,6 +139,18 @@ func isLegacyInstanceTwin(parsed Memory, baseID string, mm memory.MappedMemory) 
 		mm.ProviderID != "" &&
 		parsed.ProviderID == mm.ProviderID &&
 		parsed.Account == ""
+}
+
+// holdsAll reports whether canon carries everything legacy says. Meta that only
+// canon has is fine, and the run that wrote a file is not part of what it says.
+func holdsAll(canon, legacy Memory) bool {
+	for key, value := range legacy.Meta {
+		if key != "ingest_correlation_id" && !reflect.DeepEqual(canon.Meta[key], value) {
+			return false
+		}
+	}
+	return legacy.Title == canon.Title && legacy.Text == canon.Text && legacy.Scope == canon.Scope &&
+		slices.Equal(legacy.Tags, canon.Tags) && legacy.CreatedAt == canon.CreatedAt && legacy.DeletedAt == canon.DeletedAt
 }
 
 // legacyInstanceNewer reports whether the legacy file's last_synced parses on

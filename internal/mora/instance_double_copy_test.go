@@ -105,6 +105,9 @@ func TestDefaultAndNamedAccountCopiesBothStay(t *testing.T) {
 func TestLeftoverWithoutDefaultAccount(t *testing.T) {
 	edits := map[string]func(*Memory){
 		"none":  nil,
+		"date":  func(m *Memory) { m.CreatedAt = "2020-01-01T00:00:00Z" },
+		"mark":  func(m *Memory) { m.DeletedAt = "2026-07-01T00:00:00Z" },
+		"extra": func(m *Memory) { m.Meta = map[string]any{"mine": "kept"} },
 		"text":  func(m *Memory) { m.Text += "\n\nMy own line." },
 		"title": func(m *Memory) { m.Title = "My title" },
 		"tags":  func(m *Memory) { m.Tags = append(m.Tags, "mine") },
@@ -169,16 +172,24 @@ func TestItemLeavingOneAccountKeepsTheOther(t *testing.T) {
 	}
 }
 
-// A source list that cannot be read decides nothing, so the file stays.
-func TestUnreadableSourceListKeepsLeftover(t *testing.T) {
-	cfg := connected(t, "calendar", "work")
-	old, _ := ingestpkg.PrepareMapped(twinRecord("calendar", "", "2026-07-01T00:00:00Z"), nil)
-	seedSourceFile(t, cfg, old)
-	if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "sources.json"), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	syncTwin(t, cfg, twinRecord("calendar", "work", "2026-07-02T00:00:00Z"))
-	if readTwin(t, cfg, "calendar", "") == "" {
-		t.Fatal("the file was removed although the source list cannot be read")
+// A source list that is missing or cannot be read decides nothing, so the file
+// stays.
+func TestDoubtfulSourceListKeepsLeftover(t *testing.T) {
+	for name, spoil := range map[string]func(path string) error{
+		"missing":    os.Remove,
+		"unreadable": func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := connected(t, "calendar", "work")
+			old, _ := ingestpkg.PrepareMapped(twinRecord("calendar", "", "2026-07-01T00:00:00Z"), nil)
+			seedSourceFile(t, cfg, old)
+			if err := spoil(filepath.Join(cfg.ConfigDir, "sources.json")); err != nil {
+				t.Fatal(err)
+			}
+			syncTwin(t, cfg, twinRecord("calendar", "work", "2026-07-02T00:00:00Z"))
+			if readTwin(t, cfg, "calendar", "") == "" {
+				t.Fatal("the file was removed on a doubtful source list")
+			}
+		})
 	}
 }
