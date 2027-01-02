@@ -47,15 +47,16 @@ func cliCaptureAction(cfg Config) (string, error) {
 // cliTaskMutationAllowed lets the owner change tasks under every write policy.
 // Inside an agent session the configured policy still decides.
 func cliTaskMutationAllowed(cfg Config) error {
-	if requireVerifiedOwnerAction(ownerAction{Kind: "task.write"}) == nil {
+	owner := requireVerifiedOwnerAction(ownerAction{Kind: "task.write"})
+	if owner == nil {
 		return nil
 	}
 	action, err := cliCaptureAction(cfg)
 	if err != nil {
-		return fmt.Errorf("%w. %s", err, ownerTerminalAdvice)
+		return fmt.Errorf("%w. %w", err, owner)
 	}
 	if action != mcppkg.ActionExecute {
-		return fmt.Errorf("task mutation refused: mcp_write_policy=%s; tasks have no exact pending-operation queue yet. %s", configMCPWritePolicy(cfg), ownerTerminalAdvice)
+		return fmt.Errorf("task mutation refused: mcp_write_policy=%s; tasks have no exact pending-operation queue yet. %w", configMCPWritePolicy(cfg), owner)
 	}
 	return nil
 }
@@ -65,15 +66,16 @@ func cliTaskMutationAllowed(cfg Config) error {
 // the same explicit policy boundary as capture. --force changes undo's target
 // eligibility only; it never grants mutation authority.
 func cliDestructiveMutationAllowed(cfg Config, operation string) error {
-	if requireVerifiedOwnerAction(ownerAction{Kind: "memory." + operation}) == nil {
+	owner := requireVerifiedOwnerAction(ownerAction{Kind: "memory." + operation})
+	if owner == nil {
 		return nil
 	}
 	action, err := cliCaptureAction(cfg)
 	if err != nil {
-		return fmt.Errorf("%w. %s", err, ownerTerminalAdvice)
+		return fmt.Errorf("%w. %w", err, owner)
 	}
 	if action != mcppkg.ActionExecute {
-		return fmt.Errorf("%s refused: mcp_write_policy=%s does not authorize destructive CLI mutations. %s", operation, configMCPWritePolicy(cfg), ownerTerminalAdvice)
+		return fmt.Errorf("%s refused: mcp_write_policy=%s does not authorize destructive CLI mutations. %w", operation, configMCPWritePolicy(cfg), owner)
 	}
 	return nil
 }

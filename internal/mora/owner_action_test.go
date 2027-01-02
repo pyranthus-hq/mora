@@ -2,6 +2,7 @@ package mora
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,7 @@ func TestCLIDestructivePolicyRefusesBeforeMutationAndOpenExecutes(t *testing.T) 
 				if err := writeConfig(cfg); err != nil {
 					t.Fatal(err)
 				}
-				if err := operation.run(m); err == nil || !strings.Contains(err.Error(), ownerTerminalAdvice) {
+				if err := operation.run(m); !errors.Is(err, errOwnerActionInAgentSession) || !strings.Contains(err.Error(), ownerTerminalAdvice) {
 					t.Fatalf("%s %s = %v", policy, operation.name, err)
 				}
 				if _, err := findMemory(cfg, m.ID); err != nil {
@@ -173,8 +174,8 @@ func TestCLICaptureAndTaskPolicyMatrix(t *testing.T) {
 			if policy.write == mcpWritePolicyOpen && taskAddErr != nil {
 				t.Fatalf("open task add = %v", taskAddErr)
 			}
-			if policy.write != mcpWritePolicyOpen && taskAddErr == nil {
-				t.Fatal("non-open task mutation succeeded")
+			if policy.write != mcpWritePolicyOpen && !errors.Is(taskAddErr, errOwnerActionInAgentSession) {
+				t.Fatalf("non-open task add = %v", taskAddErr)
 			}
 			doneErr := Run(testCtx(t), []string{"tasks", "done", "policy task"}, ioDiscard{}, ioDiscard{}, nil)
 			syncErr := Run(testCtx(t), []string{"tasks", "sync", "--write"}, ioDiscard{}, ioDiscard{}, nil)
