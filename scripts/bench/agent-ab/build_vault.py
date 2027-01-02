@@ -23,11 +23,23 @@ def main():
 
     # The seed types (gmail, imessage, ...) are not in the tentative allow list, so
     # the default policy would hold every note. Seed this sandbox under `open`, then
-    # go back to the default so that later checks run as a normal install does. A
-    # release that has no such setting saves every note anyway, so its error is fine.
+    # set `tentative`, the value of an unset policy, so that later checks run as a
+    # normal install does. A release that has no such setting saves every note, so
+    # only that error is fine. Mora refuses `open` inside an agent session: run this
+    # script in your own terminal.
     def write_policy(value):
-        subprocess.run(["mora", "config", "mcp-write-policy", value],
-                       env=env, capture_output=True)
+        r = subprocess.run(["mora", "config", "mcp-write-policy", value],
+                           env=env, capture_output=True, text=True)
+        if r.returncode != 0 and "unknown config key" not in r.stderr:
+            sys.exit(f"cannot set mcp-write-policy {value}: {r.stderr.strip()}")
+
+    # A held note also exits 0; its receipt names a proposal and the vault has no note.
+    def held(stdout):
+        try:
+            return "proposal" in json.loads(stdout)
+        except ValueError:
+            return False
+
     write_policy("open")
 
     ok = 0
@@ -43,7 +55,9 @@ def main():
              "--title", m.get("title", "(untitled)"),
              "--text", text],
             env=env, capture_output=True, text=True)
-        if r.returncode == 0:
+        if r.returncode == 0 and held(r.stdout):
+            print(f"  WARN held, not saved: {m.get('title','?')[:50]}", file=sys.stderr)
+        elif r.returncode == 0:
             ok += 1
         else:
             print(f"  WARN write failed: {m.get('title','?')[:50]} :: {r.stderr.strip()[:120]}", file=sys.stderr)

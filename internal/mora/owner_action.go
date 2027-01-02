@@ -27,7 +27,17 @@ type ownerAction struct {
 }
 
 // ownerActionVerifier is the one place that decides whether an owner action may
-// run. A native proof can replace it here without a change to the commands.
+// run. A native proof can replace it here without a change to the commands, if it
+// keeps two things that the commands take from this rule:
+//
+//   - It refuses inside a known agent session. rulesRequireTerminal,
+//     requireMineTerminal and the change to a looser write policy have no check of
+//     their own for that.
+//   - It allows "memory.delete", "memory.undo" and "task.write" for an owner in an
+//     ordinary terminal. A refusal there falls back to the write policy, and the
+//     default policy then stops the owner.
+//
+// TestReplacementOwnerRuleMustKeepBothBehaviours pins both.
 var ownerActionVerifier = refuseOwnerActionInAgentSession
 
 // refuseOwnerActionInAgentSession refuses every owner action while a variable of

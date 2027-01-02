@@ -370,3 +370,101 @@ func TestNoMCPToolGetsOwnerPower(t *testing.T) {
 		})
 	}
 }
+
+// The policy decides what an agent session may do, so a session cannot widen it.
+// The same policy or a stricter one is allowed: an agent-run setup needs that.
+func TestAgentSessionCannotLoosenTheWritePolicy(t *testing.T) {
+	order := []string{mcpWritePolicyReadonly, mcpWritePolicyPropose, mcppkg.WritePolicyTentative, mcpWritePolicyOpen}
+	for from, current := range append(order, "") { // "" is a config with no policy line
+		rank := from
+		if current == "" {
+			rank = 2 // the shipped default is tentative
+		}
+		for to, next := range order {
+			t.Run(current+" to "+next, func(t *testing.T) {
+				cfg := reviewSetup(t)
+				cfg.MCPWritePolicy = current
+				if err := writeConfig(cfg); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("CODEX_THREAD_ID", "1")
+				_, _, err := mineRun(t, strings.NewReader(""), "config", "mcp-write-policy", next)
+				if to <= rank {
+					if got := mustConfig(t).MCPWritePolicy; err != nil || got != next {
+						t.Fatalf("a policy that is not looser: saved %q, err %v", got, err)
+					}
+					return
+				}
+				if !errors.Is(err, errOwnerActionInAgentSession) || strings.Contains(err.Error(), "mcp-write-policy") {
+					t.Fatalf("err = %v", err)
+				}
+				if got := mustConfig(t).MCPWritePolicy; got != current {
+					t.Fatalf("a refused change saved %q", got)
+				}
+				clearAgentEnv(t)
+				run(t, "config", "mcp-write-policy", next)
+				if got := mustConfig(t).MCPWritePolicy; got != next {
+					t.Fatalf("the owner's change saved %q", got)
+				}
+			})
+		}
+	}
+}
+
+// A profile has its own write policy, so `agents update` is a second way in.
+func TestAgentSessionCannotLoosenAnAgentProfile(t *testing.T) {
+	reviewSetup(t)
+	run(t, "agents", "add", "helper", "--read-scopes", "global", "--write", "propose")
+	write := func() string {
+		t.Helper()
+		s, err := loadAgentsStore(mustConfig(t))
+		if err != nil || len(s.Profiles) != 1 {
+			t.Fatalf("profiles: %v, %v", s.Profiles, err)
+		}
+		return s.Profiles[0].Write
+	}
+	t.Setenv("CLAUDECODE", "1")
+	_, _, err := mineRun(t, strings.NewReader(""), "agents", "update", "helper", "--write", "open")
+	if !errors.Is(err, errOwnerActionInAgentSession) || write() != "propose" {
+		t.Fatalf("looser profile: saved %q, err %v", write(), err)
+	}
+	run(t, "agents", "update", "helper", "--write", "readonly")
+	if _, _, err := mineRun(t, strings.NewReader(""), "agents", "update", "helper", "--write", "propose"); !errors.Is(err, errOwnerActionInAgentSession) {
+		t.Fatalf("back to propose: %v", err)
+	}
+	run(t, "agents", "update", "helper", "--read-scopes", "global,personal") // not the write policy
+	clearAgentEnv(t)
+	run(t, "agents", "update", "helper", "--write", "open")
+	if write() != "open" {
+		t.Fatalf("the owner's change saved %q", write())
+	}
+}
+
+// shippedOwnerRule is the rule of the binary, read before any fixture pins one.
+var shippedOwnerRule = ownerActionVerifier
+
+// The commands take two things from the one rule, so a replacement must keep
+// both. This runs the commands on the rule that ships, not on a pinned one.
+func TestReplacementOwnerRuleMustKeepBothBehaviours(t *testing.T) {
+	t.Run("an agent session is refused", func(t *testing.T) {
+		for _, c := range ownerCommands() {
+			args, typed := c.setup(t)
+			stubRulesTerminal(t, "no-sudo")
+			ownerActionVerifier = shippedOwnerRule // after the fixtures, which pin a rule
+			t.Setenv("CLAUDECODE", "1")
+			if _, _, err := mineRun(t, strings.NewReader(typed), args...); !errors.Is(err, errOwnerActionInAgentSession) {
+				t.Errorf("%s inside an agent session: %v", c.name, err)
+			}
+			clearAgentEnv(t)
+		}
+	})
+	t.Run("the owner can delete, undo and edit tasks", func(t *testing.T) {
+		clearAgentEnv(t)
+		reviewSetup(t) // the default policy, which does not authorize these by itself
+		ownerActionVerifier = shippedOwnerRule
+		run(t, "undo", reviewSaved(t, "Undo me"))
+		run(t, "delete", minePlain(t), "--yes")
+		run(t, "tasks", "add", "owner task")
+		run(t, "tasks", "done", "owner task")
+	})
+}

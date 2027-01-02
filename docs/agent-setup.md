@@ -171,6 +171,7 @@ Only if the user explicitly approved changing the vault's MCP write policy:
 ```bash
 "$mora_bin" config mcp-write-policy "$mora_policy"   # tentative, propose, or readonly
 ```
+If Mora answers `ERR_OWNER_ACTION_IN_AGENT_SESSION`, the new policy is looser than the current one. Ask the user to run the command in their own terminal.
 
 ### 2c. Bind Project & Wire Approved Coding Agents
 
@@ -310,5 +311,5 @@ Print a concise summary containing:
    - Cursor MCP: remove only the `"$mora_server"` key added to `~/.cursor/mcp.json` or `.cursor/mcp.json` (or restore its previous value).
    - Claude Code hooks: `"$mora_bin" hook uninstall --project` from `"$mora_repo"` (only if this run installed project hooks) or `"$mora_bin" hook uninstall` (only if this run installed global hooks).
    - Project binding: `"$mora_bin" project unbind "$mora_repo"` (if newly bound; if an existing binding was replaced, restore its prior scope and `--owner-only` setting).
-   - Write policy: `"$mora_bin" config mcp-write-policy <prior-policy>` (only if changed).
+   - Write policy: `"$mora_bin" config mcp-write-policy <prior-policy>` (only if changed). The user runs it in their own terminal, because Mora can refuse a looser policy inside an agent session.
    - Connectors (if any were enabled): explain the three distinct levels honestly — stopping future ingest (`"$mora_bin" connectors disable <type>`, which is type-wide and keeps credentials and indexed records), revoking the default Google token (`"$mora_bin" disconnect google`, which leaves imported records and should not be used to roll back a named `--account`), and purging retained records (`mora forget` / `mora delete`).

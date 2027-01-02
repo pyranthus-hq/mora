@@ -341,7 +341,7 @@
         "json": {"status": "test", "tests": ["TestCLIRegistryJSONSurfacesAreByteClean/config/--json"], "reason": "config show supports JSON; setters return text."},
         "state": {"status": "test", "tests": ["TestCoreA_CmdConfigShowAndSet", "TestCoreA_WriteConfigPreservesForeignLines", "TestMCPWritePolicyConfigRoundTripAndRejectsInvalid"]},
         "error": {"status": "test", "tests": ["TestCoreA_LoadConfigErrorPropagates", "TestCoreA_FlagParseErrors", "TestMCPWritePolicyConfigRoundTripAndRejectsInvalid"]},
-        "refusal": {"status": "not_applicable", "reason": "Configuration setters validate values but have no separate permission prompt."}
+        "refusal": {"status": "test", "tests": ["TestAgentSessionCannotLoosenTheWritePolicy"]}
       }
     },
     {

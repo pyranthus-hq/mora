@@ -698,6 +698,9 @@ func agentsUpdate(cfg Config, args []string, stdout io.Writer) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
+	if err := requireOwnerToLoosenWritePolicy(s.Profiles[i].Write, p.Write, "agent-profile.loosen", name); err != nil {
+		return err
+	}
 	s.Profiles[i] = p
 	if err := saveAgentsStore(cfg, s); err != nil {
 		return err

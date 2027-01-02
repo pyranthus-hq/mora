@@ -695,7 +695,13 @@ mora config mcp-write-policy readonly
 - `open` allows `write_memory` and `delete_memory`. You must choose it.
 - `propose` stores write proposals in the local config directory. It does not
   add them to the vault before approval. It refuses deletes.
-- `readonly` refuses writes and deletes.
+- `readonly` refuses writes and deletes by agents. It does not stop the owner's
+  own commands: outside an agent session `mora delete`, `undo` and the task
+  commands still work.
+
+Inside a Claude Code or Codex session Mora refuses a change to a looser policy,
+in the order `readonly` < `propose` < `tentative` < `open`. A change to a stricter
+policy works there. To loosen the policy, run the command in your own terminal.
 
 On a successful MCP `write_memory`, `memory.path` is a vault-relative,
 slash-delimited receipt path (for example, `memories/global/mem_x.md`), never an
@@ -749,7 +755,10 @@ Mora Status app calls `confirm`, `undo` and `mcp proposals approve` and `reject`
 
 `mora undo`, `mora delete`, `mora tasks add`, `tasks done` and
 `tasks sync --write` work outside an agent session under every
-`mcp_write_policy`. Inside one they need `mcp_write_policy=open`.
+`mcp_write_policy`, `readonly` included: that policy limits agents, not you.
+Inside one they need `mcp_write_policy=open`. A change to a looser policy, with
+`mora config mcp-write-policy` or `mora agents update --write`, is an owner action
+too, so an agent session cannot open this gate for itself.
 
 Mora knows an agent session by these variables: `CLAUDECODE`, `CODEX_SANDBOX`,
 `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`, `CODEX_CI` and
@@ -759,7 +768,8 @@ rules. It is not proof that a person acted. It does not stop:
 - an agent that removes these variables and, where a terminal is needed, uses a
   false terminal and types the answer;
 - other agents, such as Cursor or Antigravity, whose variables Mora does not know;
-- any other program that runs as you. It can also change the vault files directly.
+- any other program that runs as you. It can also change the vault files or
+  `config.toml` directly, or start Mora with another config folder.
 
 To see every agent note that waits for you, saved or held, and to keep or
 reject each one in a single pass:
@@ -932,7 +942,8 @@ enforces the limits at its tool gate, not in the agent's prompt:
   `mcp_write_policy`, in the order `readonly` < `propose` < `tentative` < `open`
   (`readonly` is strictest). So `--write open` never overrides a vault set to
   `readonly` or `propose`. The `initialize` reply and the tool gate both use this
-  effective mode. A profile cannot use `tentative`.
+  effective mode. A profile cannot use `tentative`. `update` refuses a looser
+  `--write` inside an agent session.
 - `--tools`: the tools the agent can call. The default is `search_memory`,
   `read_memory`, `list_memory`, and `write_memory`. Mora can filter the results
   of these four record by record. Any other tool, `delete_memory` included,

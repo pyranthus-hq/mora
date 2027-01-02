@@ -121,8 +121,9 @@ func cmdWrite(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 	// never silently loses its write. createMemory sets m.ID and m.Path.
 	var op pendingOp
 	var opts []createOption
-	// Raw CLI capture follows the configured policy even when no environment
-	// marker identifies the caller. Markers are not authority evidence.
+	// A plain write follows the configured policy for every caller, in and outside
+	// an agent session. Only --mine asks the owner rule, which reads the markers of
+	// an agent session.
 	tentative := false
 	if *mine {
 		if !askOwner(stderr, stdin, m, "Save this as your own statement?") {

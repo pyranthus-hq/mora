@@ -57,7 +57,7 @@ func MutationAction(policy, tool string) (string, error) {
 	}
 	switch policy {
 	case WritePolicyReadonly:
-		return ActionRefuse, fmt.Errorf("MCP mutation refused: mcp_write_policy=%s; change it locally with `mora config mcp-write-policy open`", policy)
+		return ActionRefuse, fmt.Errorf("MCP mutation refused: mcp_write_policy=%s; the owner chose to let agents read only", policy)
 	case WritePolicyPropose:
 		if tool == "delete_memory" {
 			return ActionRefuse, errors.New("MCP delete refused: mcp_write_policy=propose never stages destructive deletes; the owner must run `mora delete <id>` locally")

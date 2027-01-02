@@ -286,6 +286,8 @@ mora config mcp-write-policy open      # agent writes save at once; MCP deletes 
 mora config mcp-write-policy readonly  # agent writes and deletes refused
 ```
 
+Inside a Claude Code or Codex session Mora refuses a change to a looser policy. Run that command in your own terminal.
+
 To inspect and decide held proposals directly:
 
 ```bash

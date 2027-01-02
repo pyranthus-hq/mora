@@ -333,12 +333,17 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return n, nil
 }
 func command(ctx context.Context, bin string, args ...string) ([]byte, error) {
+	return commandStderr(ctx, io.Discard, bin, args...)
+}
+
+// commandStderr is command with the error output of the child sent to stderr.
+func commandStderr(ctx context.Context, stderr io.Writer, bin string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, bin, args...)
 	cancelProcessTree(c)
 	c.WaitDelay = time.Second
 	var out bounded
 	c.Stdout = &out
-	c.Stderr = io.Discard
+	c.Stderr = stderr
 	e := c.Run()
 	if out.overflow {
 		return nil, errors.New("command output exceeded limit")
