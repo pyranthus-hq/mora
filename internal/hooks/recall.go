@@ -345,14 +345,18 @@ func RecallLineFor(m memory.Memory, query string, _ time.Time) string {
 }
 
 func recallContentDate(m memory.Memory) string {
-	if m.Decision != nil {
-		if date, ok := recency.Instant(m.Decision.AsOf); ok {
-			return date.Format(time.DateOnly)
-		}
-	}
 	occurredAt, _ := m.Meta["occurred_at"].(string)
 	if at, ok := recency.Instant(occurredAt); ok {
 		return at.Format(time.DateOnly)
+	}
+	if m.Decision != nil {
+		at, ok := recency.Instant(m.Decision.AsOf)
+		created, _ := recency.Instant(m.CreatedAt)
+		// Legacy decisions and CLI writes without --as-of inherit the
+		// record creation time. That default is not an independent date.
+		if ok && !at.Equal(created) {
+			return at.Format(time.DateOnly)
+		}
 	}
 	return ""
 }

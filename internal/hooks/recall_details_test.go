@@ -23,12 +23,12 @@ func TestRecallDetailsUseContentDateAndLastDecision(t *testing.T) {
 		!strings.Contains(got, "Use JSON lines.") || strings.Contains(got, "complaint") || strings.Contains(got, "Try YAML") {
 		t.Fatalf("unexpected recall line: %q", got)
 	}
+	note.Meta = nil
 	note.Decision = &memory.DecisionValidity{AsOf: "2025-03-04T12:30:00Z"}
 	if got := RecallLineFor(note, "export format", now); !strings.Contains(got, "date: 2025-03-04") {
 		t.Fatalf("decision as-of date missing: %q", got)
 	}
-	note.Decision = nil
-	note.Meta = nil
+	note.Decision.AsOf = "2026-06-16T07:00:00-05:00"
 	if got := RecallLineFor(note, "export format", now); strings.Contains(got, "date:") || strings.Contains(got, "age:") {
 		t.Fatalf("import date leaked into preview: %q", got)
 	}

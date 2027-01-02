@@ -12,7 +12,7 @@ import (
 func TestSetupAgentInstructionsConsentAndBytePreservation(t *testing.T) {
 	withTempHome(t)
 	t.Chdir(t.TempDir())
-	for _, key := range []string{"CLAUDE_CODE", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE"} {
+	for _, key := range rulesAgentEnv {
 		t.Setenv(key, "")
 	}
 	interactive := rulesInteractive
