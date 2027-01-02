@@ -594,7 +594,7 @@
         "json": {"status": "test", "tests": ["TestRulesListJSON"], "reason": "list --json emits mora.rules.list; the other rules commands print text."},
         "state": {"status": "test", "tests": ["TestRulesApproveCompilesActive", "TestRulesEditedFileShowsChangedAndCompileDrops", "TestRulesOffRemovesFromActive", "TestRulesImportRefusesReplayAfterOff"]},
         "error": {"status": "test", "tests": ["TestRulesAddRejectsPythonOnlySyntax", "TestRulesApproveWrongIDRefuses", "TestRulesVerifyRefusesTamperedGrant"]},
-        "refusal": {"status": "test", "tests": ["TestRulesApproveRefusesNonInteractive", "TestRulesApproveRefusesInsideAgentSession", "TestRulesGrantRefusesInsideAgentSession", "TestRulesImportNeedsAPersonWhenSignersAreWritable"]}
+        "refusal": {"status": "test", "tests": ["TestRulesApproveRefusesNonInteractive", "TestRulesApproveRefusesInsideAgentSession", "TestRulesGrantRefusesOutsideOwnTerminal", "TestRulesImportNeedsAPersonWhenSignersAreWritable"]}
       }
     },
     {

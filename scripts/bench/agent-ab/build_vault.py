@@ -21,6 +21,15 @@ def main():
     subprocess.run(["mora", "init", "--vault", os.path.join(cfg, "vault")],
                    env=env, check=True, capture_output=True)
 
+    # The seed types (gmail, imessage, ...) are not in the tentative allow list, so
+    # the default policy would hold every note. Seed this sandbox under `open`, then
+    # go back to the default so that later checks run as a normal install does. A
+    # release that has no such setting saves every note anyway, so its error is fine.
+    def write_policy(value):
+        subprocess.run(["mora", "config", "mcp-write-policy", value],
+                       env=env, capture_output=True)
+    write_policy("open")
+
     ok = 0
     for m in mems:
         meta = f"From: {m.get('from','')} | Participants: {', '.join(m.get('participants',[]))} | Date: {m.get('date','')} | Source: {m.get('source','')}"
@@ -39,6 +48,7 @@ def main():
         else:
             print(f"  WARN write failed: {m.get('title','?')[:50]} :: {r.stderr.strip()[:120]}", file=sys.stderr)
 
+    write_policy("tentative")
     subprocess.run(["mora", "index", "rebuild"], env=env, check=True, capture_output=True)
     # smoke test: the vault must be queryable
     probe = subprocess.run(["mora", "search", "Northwind pilot", "--json"],

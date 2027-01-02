@@ -2,7 +2,7 @@ package mora
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"go/parser"
 	"go/token"
 	"io"
@@ -143,12 +143,11 @@ func TestRulesApproveRefusesInsideAgentSession(t *testing.T) {
 		subRun(t, key, func(t *testing.T) {
 			stubRulesTerminal(t, "compound-cd")
 			t.Setenv(key, "1")
-			want := fmt.Sprintf(rulesAgentRefusal, key)
 			for _, args := range [][]string{
 				{"rules", "approve", "compound-cd", "--mode", "warn"},
 				{"rules", "off", "compound-cd"},
 			} {
-				if _, err := runErr(t, args...); err == nil || err.Error() != want {
+				if _, err := runErr(t, args...); !errors.Is(err, errOwnerActionInAgentSession) || !strings.Contains(err.Error(), key) {
 					t.Fatalf("%v: err = %v", args, err)
 				}
 			}

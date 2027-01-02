@@ -37,7 +37,8 @@ Avoid these deprecated, non-existent, or unsafe commands and assumptions:
 - **DO NOT** invent types such as `note`, `log`, `status`, `rule`, `preference`, `memory`, or `summary` — under the default `tentative` MCP write policy, any unrecognized type is held in the proposal queue instead of saving.
 - **Owner-only actions:** Keep confirming, reviewing, and approving notes as explicit user actions in the user's own terminal (`mora review`, `mora confirm ID --mine`, `mora write --mine`, `mora mcp proposals approve`). Note the binary-level limits honestly:
   - In `v0.17.2`, `mora write --mine`, `mora confirm --mine`, and interactive `mora review` require a real terminal and refuse inside recognized Claude Code / Codex sessions (these env checks do not detect Cursor), whereas plain `mora confirm` and `mora mcp proposals approve` do not enforce a terminal gate — the agent must still never invoke them on the user's behalf.
-  - In newer `main` builds, owner-authority mutation routes fail closed with `ERR_OWNER_VERIFICATION_UNAVAILABLE` until a trusted native owner verifier is enabled, even in the user's terminal.
+  - In newer `main` builds, every owner action (also plain `mora confirm`, `mora mcp proposals approve` and `reject`, `mora forget`, `mora teach` and `mora merge`) is refused inside a recognized Claude Code / Codex session with `ERR_OWNER_ACTION_IN_AGENT_SESSION`, and works in the user's own terminal. When you see this error, give the user the command to run. Never clear the session variables or use a false terminal to get past it.
+  - This check is not proof of a person. It does not stop an agent that hides its variables and uses a false terminal, an agent that Mora does not recognize (such as Cursor), or another program that runs as the user.
 
 ### Google OAuth & macOS permission caveats
 - **Google OAuth (`mora connect google`):**
@@ -298,11 +299,11 @@ Print a concise summary containing:
 2. **Redacted verification results** (`version`, `doctor --json --strict` summary, brief scope check, isolated search smoke check, hook status, MCP registration status + pending fresh-session check).
 3. **Owner next steps (version-specific):**
    - Start a fresh session in each wired agent and run a `brief` call to confirm live MCP connectivity.
-   - On `v0.17.2`, to save an owner-confirmed rule in the user's own terminal:
+   - To save an owner-confirmed rule in the user's own terminal:
      ```bash
      "$mora_bin" write --mine --scope "$mora_scope" --type decision --title "Short title" --text "The rule and why"
      ```
-     To review and adopt existing tentative agent notes in the user's own terminal: run `"$mora_bin" review` (or `"$mora_bin" confirm <memory-id> --mine`). *(On newer `main` builds, note that CLI owner-confirmation routes currently fail closed pending the native owner verifier.)*
+     To review and adopt existing tentative agent notes in the user's own terminal: run `"$mora_bin" review` (or `"$mora_bin" confirm <memory-id> --mine`).
 4. **Change-specific rollback commands (list ONLY the exact commands that undo changes made in this run):**
    - Claude Code MCP: `claude mcp remove "$mora_server" --scope local` (from `"$mora_repo"`) or `claude mcp remove "$mora_server" --scope user` (whichever was added).
    - Codex MCP: `codex mcp remove "$mora_server"` (in the same config root).

@@ -20,6 +20,7 @@ const (
 	reviewUsage     = "usage: mora review [--list [--json] | --show saved|held ID --json]"
 	reviewKindSaved = "saved"
 	reviewKindHeld  = "held"
+	reviewRefusal   = "refusing to walk through agent notes from a non-interactive shell. " + ownerTerminalAdvice + " `mora review --list` works anywhere."
 )
 
 // reviewNote is one agent note that waits for the owner. Digest binds a held
@@ -357,6 +358,9 @@ func cmdReview(ctx context.Context, args []string, stdout, stderr io.Writer, std
 	if !*list {
 		if err := requireVerifiedOwnerAction(ownerAction{Kind: "review.decide"}); err != nil {
 			return err
+		}
+		if !rulesInteractive(stdin) {
+			return errors.New(reviewRefusal)
 		}
 	}
 	cfg, err := loadConfigFor(ctx)

@@ -705,9 +705,8 @@ arbitrary filesystem path.
 
 An explicit policy is never changed. v0.15.3 resolved an unset policy to
 `propose`. v0.15.2 and earlier resolved it to `open`. Writes still queued from
-v0.15.3 stay queued: `mora doctor` prints how many are pending. CLI approval
-currently fails closed with `ERR_OWNER_VERIFICATION_UNAVAILABLE`, so those
-proposals remain pending.
+v0.15.3 stay queued: `mora doctor` prints how many are pending, and you can
+approve or reject them (see below).
 
 A tentative memory shows in search, read, plain `mora list` and context with a
 `"trust":"tentative"` label. This holds for every type and scope. Event-window
@@ -721,20 +720,46 @@ tentative `decision` in a bound project's scope can still appear there, under
 A tentative note is a vault file. `mora sync git` uploads vault files to your
 own git remote, tentative notes included, and the tag travels with the file.
 `mora backup` also archives them. `mora share` leaves tentative notes out.
-Run `mora confirm --list` before you sync if you want to review first. Listing
-works today:
+Run `mora confirm --list` before you sync if you want to review first:
 
 ```bash
 mora confirm --list            # list tentative memories
-mora confirm <memory-id>       # currently refused (see below)
+mora confirm <memory-id>       # remove the tentative tag from one
 ```
 
-Confirming a note needs a trusted native owner verifier, and none is installed
-in this release. `mora confirm <memory-id>` therefore exits with
-`ERR_OWNER_VERIFICATION_UNAVAILABLE`, changes nothing, and the note stays
-tentative. `mora confirm` has no MCP tool. Both forms accept `--json`. Plain
-`mora confirm` never makes a note owner-confirmed; `mora confirm <id> --mine`
-(see owner-confirmed below) is refused the same way today.
+`mora confirm <memory-id>` is an owner action (see
+[Owner actions](#owner-actions)). It has no MCP tool. Both forms accept
+`--json`. Plain `mora confirm` never makes a note owner-confirmed; use
+`mora confirm <id> --mine` for that (see owner-confirmed below).
+
+#### Owner actions
+
+Some commands decide for you: `mora review`, `confirm`, `mcp proposals approve`
+and `reject`, `write --mine`, `handoff write --mine`, `rules approve`, `off`,
+`grant` and `import`, `forget`, `unforget`, `teach`, and `merge`. Mora refuses
+all of them inside a Claude Code or Codex session, changes nothing, and exits
+with `ERR_OWNER_ACTION_IN_AGENT_SESSION`. Run the command in your own terminal,
+outside an agent session. (`rules import` needs no such check when root owns the
+signers file; see [Sign a rule for another
+machine](#sign-a-rule-for-another-machine).)
+
+`mora review`, the `--mine` commands and the `rules` commands also need a real
+terminal and your typed answer. The others work without a terminal, because the
+Mora Status app calls `confirm`, `undo` and `mcp proposals approve` and `reject`.
+
+`mora undo`, `mora delete`, `mora tasks add`, `tasks done` and
+`tasks sync --write` work outside an agent session under every
+`mcp_write_policy`. Inside one they need `mcp_write_policy=open`.
+
+Mora knows an agent session by these variables: `CLAUDECODE`, `CODEX_SANDBOX`,
+`CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`, `CODEX_CI` and
+`CODEX_MANAGED_BY_NPM`. This check stops mistakes and agents that follow the
+rules. It is not proof that a person acted. It does not stop:
+
+- an agent that removes these variables and, where a terminal is needed, uses a
+  false terminal and types the answer;
+- other agents, such as Cursor or Antigravity, whose variables Mora does not know;
+- any other program that runs as you. It can also change the vault files directly.
 
 To see every agent note that waits for you, saved or held, and to keep or
 reject each one in a single pass:
@@ -753,11 +778,9 @@ neither authorizes a Keep or Discard decision. The command accepts only pending
 `saved` and `held` IDs, does not prompt, and makes no vault, state, index, or
 proposal-queue changes.
 
-`mora review --list` and `--show` are read-only. Keep and reject require a
-verified owner action bound to the shown revision and digest. No production
-owner verifier is installed yet, so the interactive decision path returns
-`ERR_OWNER_VERIFICATION_UNAVAILABLE`; a terminal, typed response, or cleared
-agent marker is not authority proof.
+`mora review --list` and `--show` are read-only and work anywhere. The walk needs
+your own terminal, outside an agent session, and an answer for each note. If a
+note changes after it was shown, Mora does nothing and shows it again.
 
 While agent notes wait for review, Mora says so: the `write_memory` result
 (`review_notice`), `mora brief`, the MCP brief, the session-start hook and
@@ -778,10 +801,8 @@ of those fields (`OwnerConfirmedFields` and `OwnerConfirmedDigest` in
 exact text in their own terminal. Agents are told to treat such a note as your
 own words. The keep logs an `owner-confirm` line.
 
-These actions need a trusted native owner verifier. None is installed in this
-release, so their mutating path fails closed with
-`ERR_OWNER_VERIFICATION_UNAVAILABLE`; a terminal, typed response, or cleared
-agent marker is not authority:
+Three commands make a note owner-confirmed. Each needs your own terminal and your
+typed answer:
 
 ```bash
 mora review                       # the keep action
@@ -789,7 +810,7 @@ mora write --mine ...             # a new note, saved as your own statement
 mora confirm <memory-id> --mine   # an existing agent note
 ```
 
-Plain `mora write` and plain `mora confirm` never set it, in any terminal (inside an agent session a plain `mora write` saves tentative).
+Plain `mora write` and plain `mora confirm` never set it, in any terminal.
 `--mine` needs your own terminal: it refuses, saves nothing and exits non-zero
 when stdin is not a terminal or an agent session variable is set. In your own
 terminal it prints the note (scope, type, title, the other fields the digest
@@ -822,17 +843,13 @@ reads `needs_review`, and so does any decision that is not owner-confirmed.
 
 Owner-confirmed is a record, not a signature, and Mora cannot prove that a human
 typed the answer. The terminal check stops an agent that pipes input or runs in
-a session it recognizes: the variables it reads are those Claude Code and Codex
-set (`CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`,
-`CODEX_THREAD_ID`, `CODEX_CI`, `CODEX_MANAGED_BY_NPM`). It does not detect
-Cursor or Antigravity sessions. A program that runs Mora inside a fake terminal
-and types `y` passes, and a program that can write vault files can write the tag
-itself.
+a session it recognizes. [Owner actions](#owner-actions) lists what it does not
+stop.
 
 The hold filter is coarse. It does not stop a false claim written in plain
-words. An agent with a shell can invoke `mora confirm` or `mora mcp proposals
-approve`, but those owner actions currently fail closed without a trusted
-verifier. Tentative is a review aid, not a sandbox.
+words. An agent with a shell can also hide its session variables and run
+`mora confirm` or `mora mcp proposals approve`. Tentative is a review aid, not a
+sandbox.
 
 Every agent write that reaches the vault (MCP stdio, the loopback HTTP
 `/call` route, companion captures, and approved proposals) appends one line to
@@ -846,21 +863,21 @@ mora undo --force <memory-id>  # any memory
 ```
 
 `mora undo` uses the same delete path as `mora delete`, updates the index, and
-appends an `undo` line to the log. Both destructive CLI routes require an
-explicit `mcp_write_policy=open`; tentative, propose, and readonly refuse
-before mutation, and `--force` does not bypass that policy.
+appends an `undo` line to the log. In your own terminal both work under every
+write policy. Inside an agent session both need `mcp_write_policy=open`, and
+`--force` does not bypass that.
 
 Inspect staged writes locally:
 
 ```bash
 mora mcp proposals list
 mora mcp proposals show <proposal-id>
+mora mcp proposals approve <proposal-id>   # save it to the vault
+mora mcp proposals reject <proposal-id>    # drop it
 ```
 
-CLI `mora mcp proposals approve <proposal-id>` and `reject <proposal-id>`
-require a trusted owner verifier. No production verifier is installed yet, so
-both return `ERR_OWNER_VERIFICATION_UNAVAILABLE` and pending proposals remain
-pending.
+`approve` and `reject` are [owner actions](#owner-actions): Mora refuses them
+inside an agent session.
 
 `mora mcp proposals show <proposal-id> [--json]` is a local, read-only inspection.
 Both forms print an indented `mora.mcp.proposals` v1 JSON receipt with an
@@ -1806,24 +1823,17 @@ searched, corrected, backed up, and shared. Connector data stays read-only.
 
 Run inside a bound project folder, `mora write` defaults to that project's
 scope and prints a notice on stderr; `--scope` overrides it. Without `--mine`
-the note is saved as unconfirmed, and at a terminal outside an agent session
-`mora write` adds one stderr line saying so (no line for pipes or `--json`); the
-saved note is the same either way. Run inside an agent session (the session
-variables `--mine` refuses on), `mora write` instead saves an unreviewed agent
-note: it carries the `mora-tentative` tag like an MCP write under the default
-policy, appears in `mora review`, stays out of the prompt-recall hook (a
-decision can still show in the project brief as an unconfirmed note), and
-prints one stderr line saying so. An agent session cannot clear the tag: `mora
-confirm <id>` and `mora mcp proposals approve` refuse there. These owner actions
-also currently fail closed outside an agent session because no production owner
-verifier is installed. It does not run the hold checks an MCP write gets (credential-like or
-hidden text), and piped stdin alone does not count as an agent session.
+the note is saved as unconfirmed and follows `mcp_write_policy` in any terminal.
+Under the default policy it runs the same hold checks as an MCP write, carries
+the `mora-tentative` tag, appears in `mora review`, and stays out of the
+prompt-recall hook (a decision can still show in the project brief as an
+unconfirmed note). One stderr line says so.
 
 Add `--mine` to save the note as your own statement, owner-confirmed. It needs
 your own terminal and a typed yes (see owner-confirmed under agent writes).
 `mora write --json` emits the `mora.write` v1 receipt with the saved memory's
 id, path, scope, type, and title, plus `owner_confirmed` (present only when it
-is true), `trust` (`"tentative"` for an agent-session write, absent otherwise)
+is true), `trust` (`"tentative"` for a tentative save, absent otherwise)
 and `index_updated`. A `false` `index_updated` means
 the vault write succeeded but the derived search index needs a later rebuild;
 the accompanying human warning stays on stderr.
@@ -2048,11 +2058,10 @@ decision log lives under `entries`, and is `[]` when there is no history.
 
 ### Delete or forget
 
-`mora delete <id> --yes` removes one local memory only with explicit
-`mcp_write_policy=open`. A connector can create it again on the next sync.
-`forget --yes` changes durable governance and likewise needs a trusted owner
-verifier; list and `--dry-run` stay read-only. Use `forget` for a lasting local
-block:
+`mora delete <id> --yes` removes one local memory. Inside an agent session it
+needs `mcp_write_policy=open`. A connector can create the memory again on the
+next sync. `forget --yes` is an [owner action](#owner-actions); list and
+`--dry-run` stay read-only. Use `forget` for a lasting local block:
 
 ```bash
 mora forget --chat imessage_chat/<guid> --dry-run

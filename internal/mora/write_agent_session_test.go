@@ -116,7 +116,7 @@ func TestWriteMineIsStillRefusedInAnAgentSession(t *testing.T) {
 	reviewTerminal(t)
 	t.Setenv("CLAUDECODE", "1")
 	_, _, err := mineRun(t, strings.NewReader(mineYes), mineArgs("write", "--mine")...)
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if !errors.Is(err, errOwnerActionInAgentSession) {
 		t.Fatalf("--mine in an agent session: %v", err)
 	}
 	if rows, err := listTentativeMemories(cfg); err != nil || len(rows) != 0 {

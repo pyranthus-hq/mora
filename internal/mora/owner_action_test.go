@@ -2,9 +2,6 @@ package mora
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,13 +10,6 @@ import (
 	mcppkg "github.com/pyranthus-hq/mora/internal/mcp"
 	"github.com/pyranthus-hq/mora/internal/memory"
 )
-
-func withUnavailableOwnerVerifier(t *testing.T) {
-	t.Helper()
-	previous := ownerActionVerifier
-	ownerActionVerifier = func(ownerAction) error { return errOwnerVerificationUnavailable }
-	t.Cleanup(func() { ownerActionVerifier = previous })
-}
 
 // legacyOpenPolicy is an explicit fixture choice for tests that exercise the
 // historical direct-write kernel. It is never installed by TestMain or shared
@@ -34,79 +24,21 @@ func legacyOpenPolicy(t *testing.T) {
 	}
 }
 
-// withTestVerifiedOwnerAction is an explicit, per-test verifier for legacy
-// kernel/provenance fixtures. It is never installed by TestMain, and public
-// route tests keep the production-unavailable verifier unless they opt in.
+// withTestVerifiedOwnerAction pins the terminal rule that production uses, so
+// these fixtures keep their meaning when a native proof replaces the default.
 func withTestVerifiedOwnerAction(t *testing.T) {
 	t.Helper()
 	previous := ownerActionVerifier
-	ownerActionVerifier = func(action ownerAction) error {
-		if action.Kind == "" {
-			return errors.New("test owner verifier requires an action kind")
-		}
-		if key := rulesAgentSession(); key != "" {
-			if strings.HasPrefix(action.Kind, "rule.") {
-				return fmt.Errorf(rulesAgentRefusal, key)
-			}
-			return fmt.Errorf("refusing %s from inside an agent session (%s is set). The owner can run it from their own terminal.", action.Kind, key)
-		}
-		return nil
-	}
+	ownerActionVerifier = refuseOwnerActionInAgentSession
 	t.Cleanup(func() { ownerActionVerifier = previous })
 }
 
-func TestPublicOwnerActionsFailClosedWithoutVerifier(t *testing.T) {
-	cfg := reviewSetup(t)
-	withUnavailableOwnerVerifier(t)
-	clearAgentEnv(t) // A cleared marker and a fake terminal are still not proof.
-	previousInteractive := rulesInteractive
-	rulesInteractive = func(io.Reader) bool { return true }
-	t.Cleanup(func() { rulesInteractive = previousInteractive })
-
-	if _, _, err := mineRun(t, strings.NewReader("yes\n"), append(mineArgs("write", "--mine"), "--json")...); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared write --mine = %v", err)
-	}
-	note := reviewSaved(t, "Public confirm denial")
-	if err := Run(testCtx(t), []string{"confirm", note}, ioDiscard{}, ioDiscard{}, strings.NewReader("yes\n")); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared confirm = %v", err)
-	}
-	if !reviewTentative(t, cfg, note) {
-		t.Fatal("denied confirm changed the memory")
-	}
-	held := reviewHeld(t, "Public proposal denial")
-	if err := Run(testCtx(t), []string{"mcp", "proposals", "approve", held}, ioDiscard{}, ioDiscard{}, nil); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared proposal approval = %v", err)
-	}
-	if d, err := readMCPProposalDecision(cfg, held); err != nil || d != nil {
-		t.Fatalf("denied proposal approval changed state: %v, %v", d, err)
-	}
-	run(t, "rules", "add", "--template", "compound-cd")
-	if err := Run(testCtx(t), []string{"rules", "approve", "compound-cd", "--mode", "warn"}, ioDiscard{}, ioDiscard{}, strings.NewReader("compound-cd\n")); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared rule approval = %v", err)
-	}
-	if err := cmdForget(testCtx(t), []string{"--chat", "owner-proof-probe", "--yes"}, ioDiscard{}, ioDiscard{}); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared forget = %v", err)
-	}
-	if err := cmdUnforget(testCtx(t), []string{"owner-proof-probe", "--yes"}, ioDiscard{}, ioDiscard{}); !errors.Is(err, errOwnerVerificationUnavailable) {
-		t.Fatalf("marker-cleared unforget = %v", err)
-	}
-	for name, args := range map[string][]string{
-		"handoff mine":    {"handoff", "write", "--mine"},
-		"teach memory":    {"teach", "memory", "correct"},
-		"teach consent":   {"teach", "consent", "enable"},
-		"merge":           {"merge", "confirm"},
-		"rule off":        {"rules", "off", "compound-cd"},
-		"rule grant":      {"rules", "grant", "compound-cd", "--to", "project:demo", "--as", "owner", "--key", "/missing.pub"},
-		"proposal reject": {"mcp", "proposals", "reject", "missing"},
-	} {
-		if err := Run(testCtx(t), args, ioDiscard{}, ioDiscard{}, strings.NewReader("yes\n")); !errors.Is(err, errOwnerVerificationUnavailable) {
-			t.Fatalf("marker-cleared %s = %v", name, err)
-		}
-	}
-}
-
+// Inside an agent session the write policy decides. Outside one the owner may act
+// under every policy: see TestOwnerDeletesUndoesAndEditsTasksUnderEveryPolicy.
 func TestCLIDestructivePolicyRefusesBeforeMutationAndOpenExecutes(t *testing.T) {
 	withTempHome(t)
+	clearAgentEnv(t)
+	t.Setenv("CLAUDECODE", "1")
 	run(t, "init")
 	cfg := mustConfig(t)
 	cfg.MCPWritePolicy = mcppkg.WritePolicyTentative
@@ -135,7 +67,7 @@ func TestCLIDestructivePolicyRefusesBeforeMutationAndOpenExecutes(t *testing.T) 
 				if err := writeConfig(cfg); err != nil {
 					t.Fatal(err)
 				}
-				if err := operation.run(m); err == nil {
+				if err := operation.run(m); err == nil || !strings.Contains(err.Error(), ownerTerminalAdvice) {
 					t.Fatalf("%s %s = %v", policy, operation.name, err)
 				}
 				if _, err := findMemory(cfg, m.ID); err != nil {
@@ -162,6 +94,8 @@ func TestCLIDestructivePolicyRefusesBeforeMutationAndOpenExecutes(t *testing.T) 
 }
 
 func TestCLICaptureAndTaskPolicyMatrix(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("CLAUDECODE", "1") // the task rows are the agent session rule
 	for _, policy := range []struct {
 		name       string
 		write      string

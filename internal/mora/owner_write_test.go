@@ -157,16 +157,15 @@ func TestWriteMineSavesNothingWithoutAYes(t *testing.T) {
 
 func TestWriteMineRefusesOutsideTheOwnerTerminal(t *testing.T) {
 	reviewSetup(t)
-	withUnavailableOwnerVerifier(t)
 	clearAgentEnv(t)
 
-	// A pipe and a terminal-looking stdin are not trusted owner authority.
+	// A pipe: the real terminal check, not the test fake.
 	_, _, err := mineRun(t, strings.NewReader(mineYes), mineArgs("write", "--mine")...)
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
 		t.Fatalf("pipe: %v", err)
 	}
 	_, _, err = mineRun(t, nil, mineArgs("write", "--mine")...)
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if err == nil {
 		t.Fatal("nil stdin was accepted")
 	}
 
@@ -179,7 +178,7 @@ func TestWriteMineRefusesOutsideTheOwnerTerminal(t *testing.T) {
 			}
 			defer os.Unsetenv(key)
 			_, _, err := mineRun(t, strings.NewReader(mineYes), mineArgs("write", "--mine")...)
-			if !errors.Is(err, errOwnerVerificationUnavailable) {
+			if !errors.Is(err, errOwnerActionInAgentSession) || !strings.Contains(err.Error(), key) {
 				t.Fatalf("%s set: err = %v", key, err)
 			}
 		}()
@@ -301,13 +300,12 @@ func TestConfirmMineAsksThenConfersOwnerConfirmed(t *testing.T) {
 
 func TestConfirmMineRefusesOutsideTheOwnerTerminal(t *testing.T) {
 	cfg := reviewSetup(t)
-	withUnavailableOwnerVerifier(t)
 	clearAgentEnv(t)
 	id := minePlain(t)
 	before, _ := os.ReadFile(ownerMemory(t, cfg, id).Path)
 
 	_, _, err := mineRun(t, strings.NewReader(mineYes), "confirm", id, "--mine")
-	if !errors.Is(err, errOwnerVerificationUnavailable) {
+	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
 		t.Fatalf("pipe: %v", err)
 	}
 	reviewTerminal(t)
@@ -318,7 +316,7 @@ func TestConfirmMineRefusesOutsideTheOwnerTerminal(t *testing.T) {
 			}
 			defer os.Unsetenv(key)
 			_, _, err := mineRun(t, strings.NewReader(mineYes), "confirm", id, "--mine")
-			if !errors.Is(err, errOwnerVerificationUnavailable) {
+			if !errors.Is(err, errOwnerActionInAgentSession) || !strings.Contains(err.Error(), key) {
 				t.Fatalf("%s set: err = %v", key, err)
 			}
 		}()
