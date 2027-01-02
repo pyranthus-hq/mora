@@ -114,7 +114,7 @@ func TestLeftoverWithoutDefaultAccount(t *testing.T) {
 		"date":  func(m *Memory) { m.CreatedAt = "2020-01-01T00:00:00Z" },
 		"mark":  func(m *Memory) { m.DeletedAt = "2026-07-01T00:00:00Z" },
 		"extra": func(m *Memory) { m.Meta = map[string]any{"mine": "kept"} },
-		"type":  func(m *Memory) { m.Type = "decision" },
+		"type":  func(m *Memory) { m.Type = "fact" },
 		"cut":   func(m *Memory) { m.Truncated = true },
 	}
 	for _, provider := range twinProviders {
