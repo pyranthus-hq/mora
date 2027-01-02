@@ -336,6 +336,13 @@ func cmdMCPProposals(ctx context.Context, args []string, stdout, stderr io.Write
 		if err := refuseDashLedPositional("mcp proposals recover", "proposal id", args[1]); err != nil {
 			return err
 		}
+		// --close turns an unfinished approval into a rejection: a new decision.
+		// The other forms finish or reopen the one the owner made.
+		if closeIt {
+			if err := requireVerifiedOwnerAction(ownerAction{Kind: "proposal.reject", TargetID: args[1]}); err != nil {
+				return err
+			}
+		}
 		defer drainReconcileOrWarn(stderr)
 		text := stdout
 		if jsonOut {

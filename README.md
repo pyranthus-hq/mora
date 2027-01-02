@@ -170,7 +170,7 @@ mora brief --project .
 
 `--mine` (and `mora review` below) ask a question at a real terminal and refuse inside a Claude Code or Codex session, so run them in a plain terminal window. Every other command that decides for you (`mora confirm`, `mora mcp proposals approve` and `reject`, `mora forget`, `mora teach`, `mora merge`) refuses there too.
 
-Without `--mine`, `mora write` saves the note as unconfirmed. Under the default write policy it gets the `mora-tentative` tag in any terminal, and one stderr line says so. It waits in `mora review` and stays out of the prompt-recall hook; a project decision can still show in the session brief under `Notes, not instructions`, not under `Owner rules`. Run inside a bound folder, `mora write` defaults to that project's scope and says so on stderr; `--scope` overrides it.
+Without `--mine`, `mora write` saves the note as unconfirmed. Under the default write policy a note that passes the hold checks gets the `mora-tentative` tag in any terminal, and one stderr line says so; a held note goes to the proposal queue. It waits in `mora review` and stays out of the prompt-recall hook; a project decision can still show in the session brief under `Notes, not instructions`, not under `Owner rules`. Run inside a bound folder, `mora write` defaults to that project's scope and says so on stderr; `--scope` overrides it.
 
 ### 3. Inspect delivery, review agent notes, or undo
 
@@ -252,7 +252,7 @@ This policy governs the MCP `write_memory` and `delete_memory` tools, the loopba
 
 | How it is saved | Waits for your approval? |
 | --- | --- |
-| `mora write` in Terminal | Yes, without `--mine`: it follows the policy and the hold checks like an MCP write. With `--mine` it is saved at once and marked owner-confirmed after you confirm in your terminal. |
+| `mora write` in Terminal | Without `--mine` it follows the policy like an MCP write: by default it saves as tentative or is held, and waits for `mora review`. With `--mine` it is saved at once and marked owner-confirmed after you confirm in your terminal. |
 | `mora handoff write` | The same as `mora write`, saved as `type: handoff`. |
 | Connectors (files, mail, calendar, messages, GitHub) | No. Saved at once as read-only source evidence. |
 | `mora teach ... --yes` corrections | No. Saved at once, and reversible with `mora teach undo`. |

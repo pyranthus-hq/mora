@@ -739,9 +739,9 @@ and `reject`, `write --mine`, `handoff write --mine`, `rules approve`, `off`,
 `grant` and `import`, `forget`, `unforget`, `teach`, and `merge`. Mora refuses
 all of them inside a Claude Code or Codex session, changes nothing, and exits
 with `ERR_OWNER_ACTION_IN_AGENT_SESSION`. Run the command in your own terminal,
-outside an agent session. (`rules import` needs no such check when root owns the
-signers file; see [Sign a rule for another
-machine](#sign-a-rule-for-another-machine).)
+outside an agent session. There is one exception: `rules import` needs no such
+check when the signers file is protected by root; see [Sign a rule for another
+machine](#sign-a-rule-for-another-machine).
 
 `mora review`, the `--mine` commands and the `rules` commands also need a real
 terminal and your typed answer. The others work without a terminal, because the
@@ -909,9 +909,10 @@ does not reset that proposal. Successful commands keep the existing receipt shap
 
 If a process stops after claiming a decision, the outcome may be unresolved.
 `show` and `list` label any remaining pending file with the recorded decision
-status and memory ID. Do not approve it again or remove its decision record:
-reconcile that ID and the vault manually before recovery. There is no automatic
-retry or recovery command for an interrupted decision. These guarantees require
+status and memory ID. Do not approve it again or remove its decision record: run
+`mora mcp proposals recover <proposal-id>`. It finishes the decision if it can, or
+asks for `--retry` (the note waits again) or `--close` (reject it, an
+[owner action](#owner-actions)). These guarantees require
 all deciding processes to use this version and the same retained state directory;
 older binaries and manually deleted state can bypass them.
 
@@ -1824,7 +1825,9 @@ searched, corrected, backed up, and shared. Connector data stays read-only.
 Run inside a bound project folder, `mora write` defaults to that project's
 scope and prints a notice on stderr; `--scope` overrides it. Without `--mine`
 the note is saved as unconfirmed and follows `mcp_write_policy` in any terminal.
-Under the default policy it runs the same hold checks as an MCP write, carries
+`open` saves it at once, `propose` queues it, and `readonly` refuses it. Under the
+default policy it runs the same hold checks as an MCP write; a held note goes to
+the proposal queue. A note that passes carries
 the `mora-tentative` tag, appears in `mora review`, and stays out of the
 prompt-recall hook (a decision can still show in the project brief as an
 unconfirmed note). One stderr line says so.

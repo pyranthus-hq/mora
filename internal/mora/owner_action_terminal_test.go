@@ -116,6 +116,15 @@ func ownerCommands() []ownerCommand {
 		}},
 		{"mcp proposals approve", held("approve")},
 		{"mcp proposals reject", held("reject")},
+		{"mcp proposals recover --close", func(t *testing.T) ([]string, string) {
+			cfg := reviewSetup(t)
+			id := reviewHeld(t, "Owner table")
+			if err := writeMCPProposalDecision(cfg, &mcpProposalDecision{Version: 1, ProposalID: id, Action: "approve", Status: "attempted",
+				MemoryID: "mem_interrupted", ArgumentsSHA256: strings.Repeat("a", 64), AttemptedAt: "2027-01-02T00:00:00Z"}); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"mcp", "proposals", "recover", id, "--close"}, ""
+		}},
 		{"rules approve", func(t *testing.T) ([]string, string) {
 			rule(t, false)
 			return []string{"rules", "approve", "no-sudo", "--mode", "warn"}, ""
@@ -170,6 +179,19 @@ func ownerCommands() []ownerCommand {
 		{"merge confirm", identity([]string{"merge"}, "confirm")},
 		{"merge reject", identity([]string{"merge"}, "reject")},
 		{"merge undo", identity([]string{"merge"}, "undo")},
+	}
+}
+
+// The fixtures pin the terminal rule, so this test reads the one that ships.
+func TestShippedOwnerRuleIsTheAgentSessionRule(t *testing.T) {
+	clearAgentEnv(t)
+	action := ownerAction{Kind: "memory.confirm"}
+	if err := requireVerifiedOwnerAction(action); err != nil {
+		t.Fatalf("outside an agent session: %v", err)
+	}
+	t.Setenv("CLAUDECODE", "1")
+	if err := requireVerifiedOwnerAction(action); !errors.Is(err, errOwnerActionInAgentSession) {
+		t.Fatalf("inside an agent session: %v", err)
 	}
 }
 
@@ -287,7 +309,13 @@ func TestOwnerDeletesUndoesAndEditsTasksUnderEveryPolicy(t *testing.T) {
 				t.Fatalf("status after tasks add = %q", got)
 			}
 			run(t, "tasks", "done", "owner task")
+			if err := os.WriteFile(filepath.Join(cfg.VaultDir, "priority-map.md"), []byte("## P0\n1. **Synced priority**\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			run(t, "tasks", "sync", "--write")
+			if live, err := os.ReadFile(filepath.Join(cfg.VaultDir, "live-tasks.md")); err != nil || !strings.Contains(string(live), "Synced priority") {
+				t.Fatalf("tasks sync --write saved nothing: %v\n%s", err, live)
+			}
 			if got := ownerTaskStatus(t); got != "done" {
 				t.Fatalf("status after tasks done = %q", got)
 			}
