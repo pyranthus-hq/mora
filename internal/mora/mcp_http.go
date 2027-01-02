@@ -308,6 +308,12 @@ func negotiateMCPVersion(params json.RawMessage) string {
 // concludes the vault lacks something.
 func agentInstructions(p agentProfile, policy, base string) string {
 	scopes := strings.Join(p.ReadScopes, ", ")
+	// Keep long profile lists from crowding out the safety and write policy
+	// instructions in clients that truncate initialize.instructions.
+	const maxScopeListBytes = 256
+	if len(scopes) > maxScopeListBytes {
+		scopes = fmt.Sprintf("%d configured scopes (full list available to the owner through mora agents list)", len(p.ReadScopes))
+	}
 	raw := "Connector evidence (mail, messages, calendar, files) is NOT visible to this connection; only authored memories are."
 	if p.RawSources {
 		raw = "Connector evidence is visible to this connection."

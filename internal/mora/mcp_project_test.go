@@ -665,6 +665,25 @@ func TestMCPProjectDirBrief(t *testing.T) {
 	}
 }
 
+func TestMCPProjectInstructionsFitLargeProfile(t *testing.T) {
+	name := strings.Repeat("p", 40)
+	scope := "project:" + strings.Repeat("s", 64)
+	profile := agentProfile{Name: name, ReadScopes: []string{scope}}
+	for i := range 40 {
+		profile.ReadScopes = append(profile.ReadScopes, fmt.Sprintf("project:%d%s", i, strings.Repeat("q", 48)))
+	}
+	const maxBytes = 4096 // Claude Code 2.1.355 initialize instruction limit.
+	for _, policy := range []string{"open", "propose", "readonly", "tentative"} {
+		base := mcppkg.InstructionsFor(policy)
+		instructions := mcppkg.ProjectInstruction(scope) + "\n\n" + agentInstructions(profile, policy, base)
+		if len(instructions) >= maxBytes ||
+			!strings.Contains(instructions, "41 configured scopes") ||
+			!strings.HasSuffix(instructions, base) {
+			t.Errorf("%s: invalid instructions for large profile (%d bytes)", policy, len(instructions))
+		}
+	}
+}
+
 func TestMCPProjectDirWithProfileInEitherOrder(t *testing.T) {
 	cfg := mcpProjectSetup(t)
 	dir, _ := mcpProjectBind(t, "project:wink")
