@@ -214,7 +214,7 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: mora setup [--plan] [--local-layout] [--committed-index] [--credential-storage] | mora setup status --json")
+		return errors.New("usage: mora setup [--plan] [--local-layout] [--committed-index] [--credential-storage] | mora setup status --json | mora setup agent-instructions install|remove CLAUDE.md|AGENTS.md")
 	}
 	if *plan && (*applyLayout || *applyIndex || *applyTokens) {
 		return errors.New("--plan cannot be combined with setup mutation flags")

@@ -272,6 +272,7 @@ USAGE: mora <command> [flags]   (every command, grouped by what you want to do)
 
 GET STARTED AND CHECK HEALTH:
   mora init --vault ~/vault/mora
+  mora setup agent-instructions install|remove CLAUDE.md|AGENTS.md
   mora setup --plan                # read-only verified-onboarding foundation plan
   mora setup status --json         # machine-readable foundation status
   mora status                      # one screen: this folder, vault and index health, notes waiting for review, what was last given to an agent

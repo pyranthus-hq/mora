@@ -31,48 +31,69 @@ func TestSetupAgentInstructionsConsentAndBytePreservation(t *testing.T) {
 				t.Fatalf("%s bytes = %q, err = %v; want %q", name, got, err, want)
 			}
 		}
-		command := func(action, answer string) {
+		command := func(action, answer string) string {
 			t.Helper()
 			var out bytes.Buffer
 			if err := cmdSetup(testCtx(t), []string{"agent-instructions", action, name}, &out, &out, strings.NewReader(answer)); err != nil {
 				t.Fatal(err)
 			}
+			return out.String()
 		}
 		command("install", "no\n")
 		command("install", "yes") // EOF without a submitted line.
 		check(original)
 		command("install", "yes\n")
-		installed := append(bytes.Clone(original), setupInstructionsBlock()...)
+		installed := append(append(bytes.Clone(original), '\n', '\n'), setupInstructionsBlock()...)
 		check(installed)
 		command("install", "yes\n")
 		check(installed)
 		command("remove", "no\n")
 		check(installed)
-		command("remove", "yes\n")
+		edited := bytes.Replace(installed, []byte("text version 2"), []byte("previous text version"), 1)
+		if err := os.WriteFile(name, edited, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out := command("install", "yes\nno\n"); !strings.Contains(out, "previous text version") || !strings.Contains(out, "Continue?") {
+			t.Fatalf("edited block not shown for renewed consent: %q", out)
+		}
+		check(edited)
+		command("install", "yes\nyes\n")
+		check(installed)
+		if err := os.WriteFile(name, edited, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		command("remove", "yes\nno\n")
+		check(edited)
+		command("remove", "yes\nyes\n")
 		command("remove", "yes\n")
 		check(original)
 	}
 }
 
-func TestSetupAgentInstructionsRefusesEditedBlockAndSymlink(t *testing.T) {
+func TestSetupAgentInstructionsNewFileAndAmbiguousMarkers(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "AGENTS.md")
-	edited := []byte(setupInstructionsBegin + "\nUser edit.\n" + setupInstructionsEnd)
-	if err := os.WriteFile(path, edited, 0o600); err != nil {
+	if _, err := updateSetupInstructions(path, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, install := range []bool{false, true} {
-		if _, err := updateSetupInstructions(path, install); err == nil {
-			t.Fatal("edited block accepted")
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(got, []byte(setupInstructionsBegin+"\n")) ||
+		!bytes.Contains(got, []byte("(text version 2)")) || bytes.Contains(got, []byte("text version 2 draft")) {
+		t.Fatalf("new instruction file has wrong header: %q, %v", got, err)
+	}
+	for _, text := range []string{setupInstructionsBegin, setupInstructionsEnd + "\n" + setupInstructionsBegin,
+		setupInstructionsBegin + "\n" + setupInstructionsBegin + "\n" + setupInstructionsEnd} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := updateSetupInstructions(path, false, func([]byte) bool { return true }); err == nil {
+			t.Fatal("ambiguous markers accepted")
 		}
 	}
 	link := filepath.Join(dir, "CLAUDE.md")
 	if err := os.Symlink(path, link); err == nil {
-		if _, err := updateSetupInstructions(link, true); err == nil {
+		if _, err := updateSetupInstructions(link, true, nil); err == nil {
 			t.Fatal("symlink accepted")
 		}
-	}
-	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, edited) {
-		t.Fatalf("file changed: %q, %v", got, err)
 	}
 }

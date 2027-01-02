@@ -1,4 +1,4 @@
-<!-- BEGIN MORA AGENT RULES (text version 2 draft, 2026-12-29) -->
+<!-- BEGIN MORA AGENT RULES (text version 2) -->
 Mora holds what earlier sessions learned. Agents that search it repeat far fewer old mistakes, so look before you act.
 
 **Read**

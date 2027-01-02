@@ -19,13 +19,11 @@ import (
 //go:embed setup-agent-instructions.md
 var setupAgentInstructions string
 
-const (
-	setupInstructionsBegin = "<!-- BEGIN MORA SETUP INSTRUCTIONS -->"
-	setupInstructionsEnd   = "<!-- END MORA SETUP INSTRUCTIONS -->"
-)
+const setupInstructionsBegin = "<!-- BEGIN MORA SETUP INSTRUCTIONS -->"
+const setupInstructionsEnd = "<!-- END MORA SETUP INSTRUCTIONS -->"
 
 func setupInstructionsBlock() []byte {
-	return []byte("\n\n" + setupInstructionsBegin + "\n" + setupAgentInstructions + setupInstructionsEnd + "\n")
+	return []byte(setupInstructionsBegin + "\n" + setupAgentInstructions + setupInstructionsEnd + "\n")
 }
 
 func cmdSetupAgentInstructions(ctx context.Context, args []string, stdout io.Writer, stdin io.Reader) error {
@@ -50,8 +48,8 @@ func cmdSetupAgentInstructions(ctx context.Context, args []string, stdout io.Wri
 		fmt.Fprint(stdout, setupAgentInstructions)
 	}
 	fmt.Fprintf(stdout, "%s Mora instructions in %s? [y/N] ", args[0], path)
-	answer, err := bufio.NewReader(stdin).ReadString('\n')
-	if answer = strings.ToLower(strings.TrimSpace(answer)); err != nil || (answer != "yes" && answer != "y") {
+	in := bufio.NewReader(stdin)
+	if !setupInstructionsYes(in) {
 		fmt.Fprintln(stdout, "No changes.")
 		return nil
 	}
@@ -61,7 +59,10 @@ func cmdSetupAgentInstructions(ctx context.Context, args []string, stdout io.Wri
 	}
 	lock := filepath.Join(cfg.StateDir, "setup-instructions", projectRuleSHA256([]byte(path))+".lock")
 	return leasefile.WithGuard(lock, func() error {
-		changed, err := updateSetupInstructions(path, args[0] == "install")
+		changed, err := updateSetupInstructions(path, args[0] == "install", func(current []byte) bool {
+			fmt.Fprintf(stdout, "The installed text differs from this version:\n%s\nContinue? [y/N] ", reviewShowText(string(current)))
+			return setupInstructionsYes(in)
+		})
 		if err != nil {
 			return err
 		}
@@ -74,7 +75,13 @@ func cmdSetupAgentInstructions(ctx context.Context, args []string, stdout io.Wri
 	})
 }
 
-func updateSetupInstructions(path string, install bool) (bool, error) {
+func setupInstructionsYes(in *bufio.Reader) bool {
+	line, err := in.ReadString('\n')
+	line = strings.ToLower(strings.TrimSpace(line))
+	return err == nil && (line == "yes" || line == "y")
+}
+
+func updateSetupInstructions(path string, install bool, approveChanged func([]byte) bool) (bool, error) {
 	mode := os.FileMode(0o644)
 	var before []byte
 	if regular, err := projectRuleRegularFile(path); !errors.Is(err, os.ErrNotExist) {
@@ -93,24 +100,56 @@ func updateSetupInstructions(path string, install bool) (bool, error) {
 	}
 
 	block := setupInstructionsBlock()
+	begin, endMarker := []byte(setupInstructionsBegin), []byte(setupInstructionsEnd)
+	start, end := bytes.Index(before, begin), bytes.Index(before, endMarker)
 	var after []byte
-	if bytes.Contains(before, []byte(setupInstructionsBegin)) || bytes.Contains(before, []byte(setupInstructionsEnd)) {
-		if bytes.Count(before, block) != 1 || bytes.Count(before, []byte(setupInstructionsBegin)) != 1 ||
-			bytes.Count(before, []byte(setupInstructionsEnd)) != 1 {
-			return false, fmt.Errorf("%s contains a changed or ambiguous Mora block; inspect it before editing", path)
+	if start >= 0 || end >= 0 {
+		if start < 0 || end < start || bytes.Count(before, begin) != 1 || bytes.Count(before, endMarker) != 1 {
+			return false, fmt.Errorf("%s contains ambiguous Mora instruction markers", path)
 		}
-		if install {
-			return false, nil
+		if (start > 0 && before[start-1] != '\n') || before[end-1] != '\n' {
+			return false, fmt.Errorf("%s contains inline Mora instruction markers", path)
 		}
-		after = bytes.Replace(before, block, nil, 1)
+		end += len(endMarker)
+		if end < len(before) && !bytes.HasPrefix(before[end:], []byte("\n")) && !bytes.HasPrefix(before[end:], []byte("\r\n")) {
+			return false, fmt.Errorf("%s contains inline Mora instruction markers", path)
+		}
+		if bytes.HasPrefix(before[end:], []byte("\r\n")) {
+			end += 2
+		} else if bytes.HasPrefix(before[end:], []byte("\n")) {
+			end++
+		}
+		existing := before[start:end]
+		if bytes.Equal(existing, block) {
+			if install {
+				return false, nil
+			}
+		} else {
+			if approveChanged == nil || !approveChanged(existing) {
+				return false, nil
+			}
+			current, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(current, before) {
+				return false, fmt.Errorf("%s changed during confirmation", path)
+			}
+		}
+		if !install {
+			block = nil
+			if bytes.HasSuffix(before[:start], []byte("\n\n")) {
+				start -= 2 // The separator added when appending to existing text.
+			}
+		}
+		after = append(append(bytes.Clone(before[:start]), block...), before[end:]...)
 	} else {
 		if !install || bytes.Contains(before, []byte(setupAgentInstructions)) {
 			return false, nil
 		}
-		after = append(bytes.Clone(before), block...)
+		after = bytes.Clone(before)
+		if len(after) > 0 {
+			after = append(after, '\n', '\n')
+		}
+		after = append(after, block...)
 	}
-	if err := atomicio.Write(path, after, mode); err != nil {
-		return false, err
-	}
-	return true, nil
+	err := atomicio.Write(path, after, mode)
+	return err == nil, err
 }
