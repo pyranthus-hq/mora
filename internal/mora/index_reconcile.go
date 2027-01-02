@@ -104,7 +104,7 @@ func scheduleAuthoredReconciliation(cfg Config) {
 func reconcileAuthoredWrites(ctx context.Context, cfg Config) error {
 	ctx = withWaitLimit(ctx, catchUpWaitLimit)
 	for range authoredReconcileElections {
-		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg, false)
 		if err != nil || !elected {
 			return err
 		}
@@ -131,7 +131,10 @@ var authoredReconcileRetry = func() <-chan time.Time { return time.After(500 * t
 
 // authoredReconcileCovered holds, for each state dir, the marker states from
 // before this process's last committed rebuild, so runs that waited together do
-// not each rebuild for a marker that no rebuild can retire.
+// not each rebuild for a marker that no rebuild can retire. It is written while
+// the lease is still held, so the next winner in this process always finds it. A
+// winner in another process has no record and rebuilds. It is written only after
+// the rebuild committed: a failed one leaves no record.
 var authoredReconcileCovered sync.Map
 
 // reconcileAuthoredWritesInBackground is reconcileAuthoredWrites for a process
@@ -140,14 +143,14 @@ var authoredReconcileCovered sync.Map
 // It looks again until this process's own writes are covered. When the process
 // wants to end it stops, and the markers stay as they are.
 func reconcileAuthoredWritesInBackground(ctx context.Context, cfg Config) error {
+	lost := false
 	for {
-		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg)
+		elected, before, err := reconcileAuthoredWritesOnce(ctx, cfg, lost)
 		if err != nil {
 			return err
 		}
-		if elected {
-			authoredReconcileCovered.Store(cfg.StateDir, before)
-		} else {
+		if !elected {
+			lost = true
 			if authoredReconcilesDraining.Load() > 0 {
 				return nil
 			}
@@ -157,7 +160,7 @@ func reconcileAuthoredWritesInBackground(ctx context.Context, cfg Config) error 
 			case <-authoredReconcileRetry():
 			}
 			if v, ok := authoredReconcileCovered.Load(cfg.StateDir); ok {
-				before = v.(map[string]string)
+				before = v.(map[string]markerState)
 			}
 		}
 		ops, err := listPendingOps(cfg)
@@ -191,23 +194,32 @@ const authoredReconcileElections = 3
 // still pending. Nothing is lost: the markers stay and health stays honest.
 var errAuthoredWritesKeepArriving = errors.New("other writes kept arriving during the index rebuilds; the next write or scheduled rebuild covers the rest")
 
+type markerState struct {
+	seen      string
+	ownerDead bool
+}
+
 // authoredMarkerStates maps each authored-write and pending-delete marker to
 // what a rebuild would see of it now: the marker's form and the bytes at its
 // path. A writer marks before it publishes, so the marker alone does not prove
-// that a rebuild which saw it could also see the file.
-func authoredMarkerStates(ops []pendingOp) map[string]string {
-	states := map[string]string{}
+// that a rebuild which saw it could also see the file. ownerDead is there because
+// some markers can be retired only after their owner died.
+func authoredMarkerStates(ops []pendingOp) map[string]markerState {
+	states := map[string]markerState{}
 	for _, op := range ops {
 		if op.Kind != opKindWrite && op.Kind != opKindDelete {
 			continue
 		}
+		// Read the owner before the disk, as the rebuild does: a dead owner changes
+		// nothing after the read below.
+		dead := op.OwnerPID > 0 && !processAlive(op.OwnerPID)
 		disk := "unreadable"
 		if b, err := os.ReadFile(op.Path); err == nil {
 			disk = indexstore.ContentSHA256(b)
 		} else if errors.Is(err, os.ErrNotExist) {
 			disk = "absent"
 		}
-		states[op.OpID] = fmt.Sprintf("%t %t %s", op.FTSCommitted, op.Unlinked, disk)
+		states[op.OpID] = markerState{fmt.Sprintf("%t %t %s", op.FTSCommitted, op.Unlinked, disk), dead}
 	}
 	return states
 }
@@ -216,12 +228,19 @@ func authoredMarkerStates(ops []pendingOp) map[string]string {
 // since before was taken. Such a marker deserves another rebuild. While the
 // process waits to end, only its own markers count: it writes no more, so they
 // need at most one more rebuild.
-func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
+func authoredMarkersMoved(ops []pendingOp, before map[string]markerState) bool {
 	if authoredReconcilesDraining.Load() > 0 {
 		ops = ownPendingOps(ops)
 	}
+	return anyMarkerMoved(ops, before)
+}
+
+// anyMarkerMoved counts the death of an owner as a move, but not the way back: a
+// dead owner looks alive again when the system gives its process id to another
+// process, and a rebuild for that could retire nothing.
+func anyMarkerMoved(ops []pendingOp, before map[string]markerState) bool {
 	for id, state := range authoredMarkerStates(ops) {
-		if was, seen := before[id]; !seen || was != state {
+		if was, known := before[id]; !known || was.seen != state.seen || (state.ownerDead && !was.ownerDead) {
 			return true
 		}
 	}
@@ -230,8 +249,10 @@ func authoredMarkersMoved(ops []pendingOp, before map[string]string) bool {
 
 // reconcileAuthoredWritesOnce runs one election. It reports whether it won and,
 // if so, the authored marker states from just before its last rebuild started:
-// the ones that rebuild had the chance to cover.
-func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool, before map[string]string, err error) {
+// the ones that rebuild had the chance to cover. lost says that this run lost an
+// election before: the winner may have finished between this run's last look and
+// this election, so it looks once more before it rebuilds.
+func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config, lost bool) (elected bool, before map[string]markerState, err error) {
 	if err := os.MkdirAll(filepath.Dir(authoredReconcileLockPath(cfg)), 0o700); err != nil {
 		return false, nil, err
 	}
@@ -278,6 +299,18 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		}
 	}()
 
+	if v, ok := authoredReconcileCovered.Load(cfg.StateDir); lost && ok {
+		ops, err := listPendingOps(cfg)
+		if err != nil {
+			return true, nil, err
+		}
+		// Every process's markers count here, also while this one waits to end: their
+		// writers lost to this lease and may have returned already.
+		if covered := v.(map[string]markerState); !anyMarkerMoved(ops, covered) {
+			return true, covered, nil
+		}
+	}
+
 	// Let simultaneously-started writers finish their tiny FTS transactions so a
 	// single rebuild usually covers the whole burst. This is intentionally far
 	// shorter than the writer busy timeout and never runs while holding index.db.
@@ -299,6 +332,7 @@ func reconcileAuthoredWritesOnce(ctx context.Context, cfg Config) (elected bool,
 		if _, err := refreshIndex(ctx, cfg); err != nil {
 			return true, nil, fmt.Errorf("reconciling authored write projections: %w", err)
 		}
+		authoredReconcileCovered.Store(cfg.StateDir, before)
 		if ops, err = listPendingOps(cfg); err != nil {
 			return true, nil, err
 		}
