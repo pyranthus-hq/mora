@@ -282,15 +282,15 @@ func mcpProjectAllowsTool(ctx context.Context, name string) bool {
 	return mcpProjectSafeTools[name]
 }
 
-// withProjectInstruction appends the project sentence to the handshake
+// withProjectInstruction prepends project guidance to the handshake
 // instructions. Only the scope can appear, and only when it is a plain name.
-func withProjectInstruction(ctx context.Context, result map[string]any, configOK bool) map[string]any {
+func withProjectInstruction(ctx context.Context, result map[string]any, configOK bool, policy string) map[string]any {
 	p, ok := mcpProjectFrom(ctx)
 	instr, isStr := result["instructions"].(string)
 	if !ok || !configOK || !isStr {
 		return result
 	}
-	result["instructions"] = instr + " " + mcppkg.ProjectInstruction(p.scope)
+	result["instructions"] = mcppkg.ProjectInstruction(p.scope, policy) + "\n\n" + instr
 	return result
 }
 

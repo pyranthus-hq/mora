@@ -66,3 +66,15 @@ func TestInstructionsExplainOwnerConfirmedRows(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializeInstructionsFitClaudeCode(t *testing.T) {
+	// Claude Code 2.1.355 retained the first 4096 ASCII characters in a
+	// loopback-only prompt capture. Bound the UTF-8 byte length conservatively.
+	const maxBytes = 4096
+	project := ProjectInstruction("project:"+strings.Repeat("s", 64), WritePolicyOpen)
+	for _, policy := range []string{WritePolicyOpen, WritePolicyPropose, WritePolicyReadonly, WritePolicyTentative} {
+		if n := len(project + "\n\n" + InstructionsFor(policy)); n >= maxBytes {
+			t.Errorf("%s bound instructions use %d bytes, need fewer than %d", policy, n, maxBytes)
+		}
+	}
+}

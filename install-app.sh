@@ -404,3 +404,10 @@ case ":$PATH:" in
 	*":$LINK_DIR:"*) : ;;
 	*) printf '\nTo use mora in Terminal, paste this line, then open a new Terminal window:\n  echo '\''export PATH="%s:$PATH"'\'' >> ~/.zshrc\n' "$LINK_DIR" ;;
 esac
+
+cat <<'EOF'
+
+Optional, from your project folder, with a confirmation prompt:
+  mora setup agent-instructions install CLAUDE.md
+  # Use AGENTS.md for Codex. To undo, use remove in place of install.
+EOF

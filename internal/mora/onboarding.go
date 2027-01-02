@@ -173,6 +173,9 @@ func setupRemainingChecks() []string {
 }
 
 func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {
+	if len(args) > 0 && args[0] == "agent-instructions" {
+		return cmdSetupAgentInstructions(ctx, args[1:], stdout, stdin)
+	}
 	if len(args) > 0 && args[0] == "status" {
 		fs := flag.NewFlagSet("setup status", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -211,7 +214,7 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: mora setup [--plan] [--local-layout] [--committed-index] [--credential-storage] | mora setup status --json")
+		return errors.New("usage: mora setup [--plan] [--local-layout] [--committed-index] [--credential-storage] | mora setup status --json | mora setup agent-instructions install|remove CLAUDE.md|AGENTS.md")
 	}
 	if *plan && (*applyLayout || *applyIndex || *applyTokens) {
 		return errors.New("--plan cannot be combined with setup mutation flags")

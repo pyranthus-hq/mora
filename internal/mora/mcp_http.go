@@ -283,7 +283,7 @@ func handleAgentMCP(ctx context.Context, p agentProfile, req jsonRPCRequest) jso
 			if instr, ok := result["instructions"].(string); ok && err == nil {
 				result["instructions"] = agentInstructions(p, policy, instr)
 			}
-			return withProjectInstruction(ctx, result, err == nil)
+			return withProjectInstruction(ctx, result, err == nil, policy)
 		},
 		func() any { return map[string]any{"tools": mcppkg.RenderTools(mcpSessionToolCatalog(ctx))} },
 		func(ctx context.Context, name string, args map[string]any) any {
@@ -307,7 +307,33 @@ func negotiateMCPVersion(params json.RawMessage) string {
 // profile's boundary, so the agent knows what it cannot see before it
 // concludes the vault lacks something.
 func agentInstructions(p agentProfile, policy, base string) string {
-	scopes := strings.Join(p.ReadScopes, ", ")
+	// Keep scope names visible without crowding out policy instructions.
+	const maxScopeListBytes = 256
+	var listed []string
+	used := 0
+	for i, scope := range p.ReadScopes {
+		suffix := ""
+		if more := len(p.ReadScopes) - i - 1; more > 0 {
+			suffix = fmt.Sprintf(" and %d more", more)
+		}
+		width := len(scope)
+		if i > 0 {
+			width += len(", ")
+		}
+		if used+width+len(suffix) > maxScopeListBytes {
+			break
+		}
+		listed = append(listed, scope)
+		used += width
+	}
+	scopes := strings.Join(listed, ", ")
+	if more := len(p.ReadScopes) - len(listed); more > 0 {
+		if len(listed) == 0 {
+			scopes = fmt.Sprintf("%d configured scopes", more)
+		} else {
+			scopes += fmt.Sprintf(" and %d more", more)
+		}
+	}
 	raw := "Connector evidence (mail, messages, calendar, files) is NOT visible to this connection; only authored memories are."
 	if p.RawSources {
 		raw = "Connector evidence is visible to this connection."

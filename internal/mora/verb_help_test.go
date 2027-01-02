@@ -19,6 +19,7 @@ func TestVerbHelpPrintsUsageAndSucceeds(t *testing.T) {
 		{[]string{"backup", "--help"}, "usage: mora backup [flags]"},
 		{[]string{"hook", "install", "--help"}, "usage for mora hook install:"},
 		{[]string{"setup", "--help"}, "mora setup --plan"},
+		{[]string{"setup", "--help"}, "mora setup agent-instructions install|remove CLAUDE.md|AGENTS.md"},
 		{[]string{"write", "--help"}, "usage for mora write:"},
 	}
 	for _, tc := range cases {
